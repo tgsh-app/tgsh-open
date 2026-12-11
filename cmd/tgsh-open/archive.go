@@ -17,11 +17,11 @@ import (
 
 func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("archive requires fetch, import, coverage, show, search, context or extract"))
+		return finish(errors.New("archive requires fetch, update, import, coverage, show, search, context or extract"))
 	}
 	switch args[0] {
-	case "fetch":
-		return runArchiveFetch(ctx, args[1:], out, diagnostics)
+	case "fetch", "update":
+		return runArchiveLive(ctx, args[0], args[1:], out, diagnostics)
 	case "help", "--help", "-h":
 		_, err := io.WriteString(out, usage)
 		return finish(err)
@@ -139,9 +139,9 @@ func archiveWindowFlags(flags *flag.FlagSet, window *archivedb.Window) {
 	flags.StringVar(&window.Timezone, "timezone", "", "IANA time zone for date bounds")
 }
 
-func runArchiveFetch(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
+func runArchiveLive(ctx context.Context, command string, args []string, out, diagnostics io.Writer) (int, error) {
 	var opts archivefetch.Options
-	flags := flag.NewFlagSet("archive fetch", flag.ContinueOnError)
+	flags := flag.NewFlagSet("archive "+command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&opts.DB, "db", "", "local archive SQLite file")
 	flags.StringVar(&opts.Account, "account", "", "explicit gotd/cli user-session label")
@@ -167,10 +167,17 @@ func runArchiveFetch(ctx context.Context, args []string, out, diagnostics io.Wri
 		return finish(err)
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
-		return finish(errors.New("archive fetch accepts flags only and requires a positive --timeout"))
+		return finish(fmt.Errorf("archive %s accepts flags only and requires a positive --timeout", command))
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
+	if command == "update" {
+		result, err := archivefetch.Update(ctx, opts, diagnostics)
+		if result != nil {
+			err = errors.Join(err, inventory.WriteJSON(out, result))
+		}
+		return finish(err)
+	}
 	result, err := archivefetch.Fetch(ctx, opts, diagnostics)
 	if err != nil {
 		return finish(err)

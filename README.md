@@ -109,6 +109,35 @@ A live fetch records the verified owner and channel before reading history. The 
 
 Use `--confirm-complete` only when you have verified that the export covers the entire declared window for that account. The same flags work with gotd JSON. This attests to message history. Attachment availability is recorded separately, and the import has no verified owner ID. Without attestation, imports appear as `saved`. A Desktop export without date flags has an unknown range, and gotd header dates are retained as export metadata when valid. Coverage and other readers open v1 archive files read-only. The first committed write migrates the archive to v2 and keeps v1 observations as legacy evidence with unknown account attribution.
 
+### Update an existing archive after a pause
+
+```bash
+./tgsh-open archive update --db var/history.sqlite --account default --channel @PUBLIC_USERNAME \
+  --from 2026-04-14 --to 2026-04-15 --timezone Asia/Novosibirsk
+```
+
+`update` uses the same public-channel, session, proxy, and timeout settings as `fetch`. Optional flags are `--config FILE`, `--proxy URL`, `--expect-owner ID`, and `--timeout DURATION`. It verifies the Telegram session owner and resolves the username to a channel ID before reading coverage from the existing archive. Each day in the inclusive local range needs full coverage for that exact channel ID, account label, and verified owner. Partial coverage, imports without a verified owner, and coverage from other accounts or owners leave the day eligible for checking. Dates skipped by the local calendar within the range require no history read.
+
+The command prints the plan to stderr before reading history and processes one missing day per window, oldest first. Stdout receives a JSON report once a plan is available. If April 14 was already confirmed and April 15 was fetched successfully, the report looks like this.
+
+```json
+{
+  "channel_id": 725,
+  "account": "default",
+  "owner_id": 101,
+  "from": "2026-04-14",
+  "to": "2026-04-15",
+  "timezone": "Asia/Novosibirsk",
+  "planned": [{"from": "2026-04-15", "to": "2026-04-15", "timezone": "Asia/Novosibirsk"}],
+  "completed": [{"from": "2026-04-15", "to": "2026-04-15", "timezone": "Asia/Novosibirsk"}],
+  "remaining": []
+}
+```
+
+Each day commits atomically. On error or cancellation, the command exits with status 1 and keeps committed days in `completed`. The current day is included in `remaining` if its commit failed or never started, followed by any later planned days. If the session fails after the last commit, the command still exits with status 1 and `remaining` is empty. Errors before planning produce no JSON report. Use `archive coverage` to inspect the recorded attempts.
+
+Rerun the same `archive update` command to resume. Once all days are confirmed, all three window arrays are empty. The repeat still verifies the owner and resolves the username, then exits without reading history, downloading files, or changing the archive. To deliberately read an explicit range again, including confirmed days, use `archive fetch` with that range.
+
 ### Find a post and save its attachment
 
 ```bash

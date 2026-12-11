@@ -4,13 +4,69 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 )
+
+type stagedFetch struct {
+	dir     string
+	attempt *archivedb.FetchAttempt
+	skipped int
+}
+
+func newStagedFetch() (*stagedFetch, error) {
+	dir, err := os.MkdirTemp("", "tgsh-archive-fetch-")
+	if err != nil {
+		return nil, fmt.Errorf("create archive staging directory: %w", err)
+	}
+	return &stagedFetch{dir: dir}, nil
+}
+
+func (s *stagedFetch) read(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
+	db string, scope archivedb.CoverageOptions, username string, dates dateRange) error {
+	var err error
+	s.attempt, err = archivedb.BeginFetch(ctx, db, scope)
+	if err != nil {
+		return err
+	}
+	s.skipped, err = stageExport(ctx, api, channel, scope.Window, username, dates, filepath.Join(s.dir, "export.json"))
+	if err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func (s *stagedFetch) publish(ctx context.Context) (archivedb.ImportResult, error) {
+	if err := ctx.Err(); err != nil {
+		return archivedb.ImportResult{}, err
+	}
+	result, err := s.attempt.Publish(ctx, filepath.Join(s.dir, "export.json"))
+	if err != nil {
+		return archivedb.ImportResult{}, err
+	}
+	result.SkippedService = s.skipped
+	return result, nil
+}
+
+func (s *stagedFetch) cleanup(ctx context.Context, err error) error {
+	defer os.RemoveAll(s.dir)
+	if s.attempt == nil || err == nil {
+		return err
+	}
+	cancelled := ctx.Err() != nil
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if finishErr := s.attempt.Abort(cleanup, cancelled); finishErr != nil {
+		return errors.Join(err, fmt.Errorf("record unsuccessful archive fetch: %w", finishErr))
+	}
+	return err
+}
 
 type exportHeader struct {
 	Channel   string `json:"channel"`
@@ -30,7 +86,7 @@ type exportMessage struct {
 	Size         *int64 `json:"size,omitempty"`
 }
 
-func stageExport(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, opts Options, username string,
+func stageExport(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, window archivedb.Window, username string,
 	dates dateRange, path string) (skipped int, err error) {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -40,7 +96,7 @@ func stageExport(ctx context.Context, api *tg.Client, channel *tg.InputPeerChann
 
 	w := &limitWriter{w: file, remaining: archivedb.MaxExportBytes, tooLarge: "archive JSON exceeds 32 MiB"}
 	header, err := json.Marshal(exportHeader{Channel: username, ChannelID: channel.ChannelID,
-		From: opts.From, To: opts.To, Timezone: opts.Timezone})
+		From: window.From, To: window.To, Timezone: window.Timezone})
 	if err != nil {
 		return 0, err
 	}
