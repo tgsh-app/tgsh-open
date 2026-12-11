@@ -17,7 +17,7 @@ import (
 
 func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("archive requires fetch, import, show, search, context or extract"))
+		return finish(errors.New("archive requires fetch, import, coverage, show, search, context or extract"))
 	}
 	switch args[0] {
 	case "fetch":
@@ -31,10 +31,24 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	path := flags.String("db", "", "local archive SQLite file")
 	var source, channel, message string
 	var search archivedb.SearchOptions
+	var imported archivedb.ImportOptions
+	var coverage archivedb.CoverageOptions
 	var before, after int
 	switch args[0] {
 	case "import":
 		flags.StringVar(&source, "source", "", "gotd or desktop")
+		flags.StringVar(&imported.Account, "account", "", "account label for this export")
+		flags.BoolVar(&imported.ConfirmComplete, "confirm-complete", false, "attest that the export covers the declared dates")
+		archiveWindowFlags(flags, &imported.Window)
+	case "coverage":
+		flags.StringVar(&channel, "channel", "", "positive decimal channel ID")
+		flags.StringVar(&coverage.Account, "account", "", "filter by account label")
+		flags.Func("owner", "filter by verified Telegram user ID", func(value string) error {
+			id, err := archiveID(value, "--owner")
+			coverage.OwnerID = id
+			return err
+		})
+		archiveWindowFlags(flags, &coverage.Window)
 	case "show", "context", "extract":
 		flags.StringVar(&channel, "channel", "", "positive decimal channel ID")
 		if args[0] != "show" {
@@ -70,7 +84,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		if flags.NArg() != 1 {
 			return finish(errors.New("archive import requires one export JSON file"))
 		}
-		result, err := archivedb.Import(ctx, *path, source, flags.Arg(0))
+		result, err := archivedb.ImportWithOptions(ctx, *path, source, flags.Arg(0), imported)
 		if err != nil {
 			return finish(err)
 		}
@@ -89,6 +103,14 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	channelID, err := archiveID(channel, "--channel")
 	if err != nil {
 		return finish(err)
+	}
+	if args[0] == "coverage" {
+		coverage.ChannelID = channelID
+		result, err := archivedb.Coverage(ctx, *path, coverage)
+		if err != nil {
+			return finish(err)
+		}
+		return finish(inventory.WriteJSON(out, result))
 	}
 	if args[0] == "extract" || args[0] == "context" {
 		messageID, err := archiveID(message, "--message")
@@ -109,6 +131,12 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		return finish(err)
 	}
 	return finish(inventory.WriteJSON(out, view))
+}
+
+func archiveWindowFlags(flags *flag.FlagSet, window *archivedb.Window) {
+	flags.StringVar(&window.From, "from", "", "first local date (YYYY-MM-DD)")
+	flags.StringVar(&window.To, "to", "", "last local date (YYYY-MM-DD)")
+	flags.StringVar(&window.Timezone, "timezone", "", "IANA time zone for date bounds")
 }
 
 func runArchiveFetch(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {

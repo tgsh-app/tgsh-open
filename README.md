@@ -68,7 +68,7 @@ mkdir -p var
 
 Supply the public broadcast channel's username, with an optional `@`. Fetch reads the channel without joining it. Both dates are inclusive calendar days in the specified IANA time zone. The bounds must fit signed 32-bit Unix seconds. `--account` selects one session. Add `--config FILE` for a custom gotd/cli YAML path and `--expect-owner ID` to check the session's Telegram user ID. Application credentials are read from YAML or `APP_ID` and `APP_HASH`, as with `collect`. SOCKS5 settings come from `--proxy URL`, then `TG_PROXY`, then the account configuration. The default `--timeout` is five minutes. Telegram flood waits are reported and honored when time remains for a retry.
 
-Fetch saves plain text, the largest downloadable photo, and the primary document. Link previews are recorded without files. Service entries are skipped and counted. Alternate video qualities and cover thumbnails are outside this first version. Unsupported primary media, failed or incomplete downloads, and expired file references fail the fetch. JSON and attachments are staged privately in the system temp directory (`TMPDIR` on Unix) and removed on exit. SQLite is updated atomically after the full read succeeds. Fetch returns the import summary with the numeric channel ID and counts. Use that ID to read the archive offline.
+Fetch saves plain text, the largest downloadable photo, and the primary document. Link previews are recorded without files. Service entries are skipped and counted. Alternate video qualities and cover thumbnails are outside this first version. Unsupported primary media, failed or incomplete downloads, and expired file references fail the fetch. JSON and attachments are staged privately in the system temp directory (`TMPDIR` on Unix) and removed on normal or graceful exit. Fetch commits messages, files, and successful coverage together and returns the numeric channel ID and counts.
 
 You can also import JSON and media from an individual Telegram Desktop public channel export or from a gotd exporter using the format below. Use the same SQLite archive to combine observations for the same numeric channel ID. The following commands use only local files.
 
@@ -89,6 +89,25 @@ Each message can have one primary photo or file. The importer skips gotd link pr
 Keep the files relative to the JSON directory, with slash-separated paths. Illegal paths, symlink escapes, non-regular files, malformed input, and size mismatches fail the import. Each JSON export can be up to 32 MiB, and each actual attachment up to 64 MiB. The exported original filename is kept as metadata. Creating an archive requires hard-link support in its destination directory.
 
 For gotd input, use an export with `channel`, `channel_id`, and a `messages` array. Each message contains numeric `id` and Unix `date` plus string `text`. For a photo or document, include `media` (`photo` or `document`), its relative `file` path if available, its `size` in bytes, and optionally `original_name`. The top-level `from`, `to`, and `timezone` are kept when present.
+
+### Check which dates are covered
+
+```bash
+./tgsh-open archive coverage --db var/history.sqlite --channel 725 --account default \
+  --from 2026-04-13 --to 2026-04-15 --timezone Asia/Novosibirsk
+```
+
+In the offline JSON report, `days` lists each inclusive local date as `confirmed`, `need_check`, or `skipped` for a date absent from the calendar in that zone. A date is confirmed when one account/owner scope covers its entire day, including 23- or 25-hour days. `scopes` lists confirmed intervals and remaining gaps for each scope. UTC bounds are Unix seconds with an exclusive end. Omit `--account` to see all labels, or add `--owner ID` to select evidence from a verified Telegram user. A label reused by multiple owners has separate scopes. Evidence without an account appears under `unattributed_observations`.
+
+A live fetch records the verified owner and channel before reading history. The first attempt can create a metadata-only archive. Successful reads produce `complete` or `empty` when there are no archivable posts. Both confirm coverage. Once an attempt is recorded, graceful Ctrl-C, SIGTERM, or timeout records `cancelled` when cleanup can commit. Other known failures record `failed`. These appear under `interrupted_attempts` and leave earlier coverage and archived contents intact. A hard kill or failed cleanup can leave a `running` row under `unfinished_attempts`, where active fetches also appear. A hard kill can leave the private staging directory behind. If SQLite needs to recover a rollback journal, it may require a write before read-only commands can reopen the archive.
+
+```bash
+./tgsh-open archive import --db var/history.sqlite --source desktop --account default \
+  --from 2026-04-14 --to 2026-04-14 --timezone Asia/Novosibirsk \
+  --confirm-complete /path/to/desktop/result.json
+```
+
+Use `--confirm-complete` only when you have verified that the export covers the entire declared window for that account. The same flags work with gotd JSON. This attests to message history. Attachment availability is recorded separately, and the import has no verified owner ID. Without attestation, imports appear as `saved`. A Desktop export without date flags has an unknown range, and gotd header dates are retained as export metadata when valid. Coverage and other readers open v1 archive files read-only. The first committed write migrates the archive to v2 and keeps v1 observations as legacy evidence with unknown account attribution.
 
 ### Find a post and save its attachment
 

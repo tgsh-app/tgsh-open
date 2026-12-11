@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
@@ -21,26 +23,31 @@ type Options struct {
 	Config, Proxy, ExpectedOwner             string
 }
 
-type runSession func(context.Context, func(context.Context, *tg.Client) error) error
+type runSession func(context.Context, func(context.Context, *tg.Client, int64) error) error
 
 func Fetch(ctx context.Context, opts Options, diagnostics io.Writer) (archivedb.ImportResult, error) {
-	return fetch(ctx, opts, func(ctx context.Context, read func(context.Context, *tg.Client) error) error {
+	return fetch(ctx, opts, func(ctx context.Context, read func(context.Context, *tg.Client, int64) error) error {
 		client, err := gotdconfig.NewClient(ctx, opts.Config, opts.Account, opts.Proxy, floodWait(diagnostics, floodMargin))
 		if err != nil {
 			return err
 		}
 		return client.Run(ctx, func(ctx context.Context) error {
-			if _, err := gotdconfig.ConfirmOwner(ctx, client, opts.ExpectedOwner); err != nil {
+			owner, err := gotdconfig.ConfirmOwner(ctx, client, opts.ExpectedOwner)
+			if err != nil {
 				return err
 			}
-			return read(ctx, client.API())
+			ownerID, err := strconv.ParseInt(owner, 10, 64)
+			if err != nil {
+				return err
+			}
+			return read(ctx, client.API(), ownerID)
 		})
 	})
 }
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_]*[A-Za-z][A-Za-z0-9_]*$`)
 
-func fetch(ctx context.Context, opts Options, run runSession) (archivedb.ImportResult, error) {
+func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.ImportResult, err error) {
 	if strings.TrimSpace(opts.DB) == "" {
 		return archivedb.ImportResult{}, errors.New("archive fetch requires --db FILE")
 	}
@@ -65,10 +72,29 @@ func fetch(ctx context.Context, opts Options, run runSession) (archivedb.ImportR
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "export.json")
 
+	var attempt *archivedb.FetchAttempt
+	defer func() {
+		if attempt == nil || err == nil {
+			return
+		}
+		cancelled := ctx.Err() != nil
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if finishErr := attempt.Abort(cleanup, cancelled); finishErr != nil {
+			err = errors.Join(err, fmt.Errorf("record unsuccessful archive fetch: %w", finishErr))
+		}
+	}()
 	var completed bool
 	var skipped int
-	if err := run(ctx, func(ctx context.Context, api *tg.Client) error {
+	if err := run(ctx, func(ctx context.Context, api *tg.Client, ownerID int64) error {
 		channel, err := resolveChannel(ctx, api, username)
+		if err != nil {
+			return err
+		}
+		attempt, err = archivedb.BeginFetch(ctx, opts.DB, archivedb.CoverageOptions{
+			ChannelID: channel.ChannelID, CoverageScope: archivedb.CoverageScope{Account: opts.Account, OwnerID: ownerID},
+			Window: archivedb.Window{From: opts.From, To: opts.To, Timezone: opts.Timezone},
+		})
 		if err != nil {
 			return err
 		}
@@ -88,7 +114,7 @@ func fetch(ctx context.Context, opts Options, run runSession) (archivedb.ImportR
 		return archivedb.ImportResult{}, errors.New("Telegram connection ended before the archive fetch completed")
 	}
 
-	result, err := archivedb.ImportFetched(ctx, opts.DB, path)
+	result, err := attempt.Publish(ctx, path)
 	if err != nil {
 		return archivedb.ImportResult{}, err
 	}

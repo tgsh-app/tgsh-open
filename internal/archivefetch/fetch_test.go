@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -32,7 +33,11 @@ func TestFetchPublication(t *testing.T) {
 	failed := errors.New("synthetic connection failure")
 	var historyCalls, fileCalls int
 	var scenario string
-	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+	var cancelRead context.CancelFunc
+	scope := archivedb.CoverageOptions{ChannelID: channelID,
+		CoverageScope: archivedb.CoverageScope{Account: opts.Account, OwnerID: 101},
+		Window:        archivedb.Window{From: opts.From, To: opts.To, Timezone: opts.Timezone}}
+	api := tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
 		switch req := in.(type) {
 		case *tg.ContactsResolveUsernameRequest:
 			if req.Username != "sample" {
@@ -54,6 +59,10 @@ func TestFetchPublication(t *testing.T) {
 					break
 				}
 				msg := post(10, sampleDayStart)
+				msg.Message = "archived body"
+				if scenario == "cancel history" {
+					msg.ID, msg.Message = 20, "unpublished body"
+				}
 				doc := &tg.Document{ID: 1, AccessHash: 2, Size: int64(len(payload)),
 					Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: "../paper.pdf"}}}
 				msg.Media = &tg.MessageMediaDocument{Document: doc}
@@ -67,6 +76,15 @@ func TestFetchPublication(t *testing.T) {
 			case 2:
 				if scenario == "page failure" {
 					return failed
+				}
+				if scenario == "cancel history" {
+					report, err := archivedb.Coverage(t.Context(), db, scope)
+					if err != nil || len(report.Unfinished) != 1 || report.Unfinished[0].Outcome != "running" ||
+						report.Days[0].Status != "confirmed" {
+						t.Fatalf("report during history read: %+v, %v", report, err)
+					}
+					cancelRead()
+					return ctx.Err()
 				}
 			default:
 				t.Fatalf("unexpected history page %d", historyCalls)
@@ -83,6 +101,8 @@ func TestFetchPublication(t *testing.T) {
 				return tgerr.New(400, "FILE_REFERENCE_EXPIRED")
 			case "short attachment":
 				out.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: payload[:2]}
+			case "cancel history":
+				out.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{9, 8, 7, 6}}
 			default:
 				out.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: payload}
 			}
@@ -91,12 +111,12 @@ func TestFetchPublication(t *testing.T) {
 		}
 		return nil
 	}))
-	run := func(ctx context.Context, read func(context.Context, *tg.Client) error) error {
+	run := func(ctx context.Context, read func(context.Context, *tg.Client, int64) error) error {
 		historyCalls, fileCalls = 0, 0
 		if scenario == "no callback" {
 			return nil
 		}
-		if err := read(ctx, api); err != nil {
+		if err := read(ctx, api, scope.OwnerID); err != nil {
 			return err
 		}
 		if scenario == "late failure" {
@@ -119,7 +139,22 @@ func TestFetchPublication(t *testing.T) {
 			t.Fatalf("staging files left behind: %v %v", dirs, err)
 		}
 	}
+	checkCounts := func(t *testing.T, wantMessages, wantBlobs int) {
+		t.Helper()
+		conn, err := sql.Open("sqlite", db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		var messages, blobs int
+		err = conn.QueryRow(`SELECT (SELECT count(*) FROM message_observations), (SELECT count(*) FROM blobs)`).
+			Scan(&messages, &blobs)
+		if err != nil || messages != wantMessages || blobs != wantBlobs {
+			t.Fatalf("archive contains %d observations and %d blobs: %v", messages, blobs, err)
+		}
+	}
 
+	failedAttempts := 0
 	for _, test := range []struct {
 		name, wantError string
 		fileCalls       int
@@ -140,34 +175,35 @@ func TestFetchPublication(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), test.wantError) || fileCalls != test.fileCalls {
 				t.Fatalf("fetch failed with %v and %d file calls, want %q and %d", err, fileCalls, test.wantError, test.fileCalls)
 			}
-			if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("archive exists after failed fetch: %v", err)
+			if scenario == "no callback" || scenario == "non-broadcast peer" {
+				if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("archive exists before target verification: %v", err)
+				}
+			} else {
+				failedAttempts++
+				report, err := archivedb.Coverage(t.Context(), db, scope)
+				if err != nil || len(report.Interrupted) != failedAttempts ||
+					report.Interrupted[failedAttempts-1].Outcome != "failed" ||
+					len(report.Unfinished) != 0 || report.Days[0].Status != "need_check" {
+					t.Fatalf("failed fetch coverage: %+v, %v", report, err)
+				}
+				checkCounts(t, 0, 0)
 			}
 			checkCleanup(t)
 		})
 	}
-
-	scenario = "complete"
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	_, err := fetch(ctx, opts, func(ctx context.Context, read func(context.Context, *tg.Client) error) error {
-		err := run(ctx, read)
-		cancel()
-		return err
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("fetch after cancellation: %v", err)
-	}
-	if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("archive exists after cancellation: %v", err)
-	}
-	checkCleanup(t)
 
 	scenario = "empty history"
 	if result, err := fetch(t.Context(), opts, run); err != nil || result.ChannelID != channelID ||
 		result.Messages != 0 || historyCalls != 1 || fileCalls != 0 {
 		t.Fatalf("empty fetch: %+v %v", result, err)
 	}
+	report, err := archivedb.Coverage(t.Context(), db, scope)
+	if err != nil || len(report.Observations) != 1 || report.Observations[0].Outcome != "empty" ||
+		report.Days[0].Status != "confirmed" {
+		t.Fatalf("empty fetch coverage: %+v, %v", report, err)
+	}
+	checkCounts(t, 0, 0)
 
 	scenario = "complete"
 	for range 2 {
@@ -182,13 +218,37 @@ func TestFetchPublication(t *testing.T) {
 		t.Fatalf("unexpected archive view: %+v %v", view, err)
 	}
 	msg := view.Messages[0]
-	if msg.Text != "" || len(msg.Observations) != 1 || msg.Attachment == nil || msg.Attachment.Path != "10.pdf" ||
+	if msg.Text != "archived body" || len(msg.Observations) != 1 || msg.Attachment == nil || msg.Attachment.Path != "10.pdf" ||
 		msg.Attachment.OriginalName != "../paper.pdf" || msg.Attachment.SHA256 != fmt.Sprintf("%x", sha256.Sum256(payload)) {
 		t.Fatalf("unexpected message after replay: %+v", msg)
 	}
 	var extracted bytes.Buffer
 	if err := archivedb.Extract(t.Context(), db, channelID, msg.ID, &extracted); err != nil || !bytes.Equal(extracted.Bytes(), payload) {
 		t.Fatalf("offline extract: %x %v", extracted.Bytes(), err)
+	}
+
+	scenario = "cancel history"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancelRead = cancel
+	if _, err := fetch(ctx, opts, run); !errors.Is(err, context.Canceled) || historyCalls != 2 || fileCalls != 1 {
+		t.Fatalf("cancelled fetch: %v (%d history, %d files)", err, historyCalls, fileCalls)
+	}
+	checkCleanup(t)
+	report, err = archivedb.Coverage(t.Context(), db, scope)
+	if err != nil || len(report.Interrupted) != failedAttempts+1 || len(report.Unfinished) != 0 ||
+		len(report.Observations) != 3 || len(report.Scopes) != 1 ||
+		len(report.Scopes[0].ConfirmedIntervals) != 1 || report.Days[0].Status != "confirmed" {
+		t.Fatalf("coverage after cancellation: %+v, %v", report, err)
+	}
+	cancelled := 0
+	for _, o := range report.Interrupted {
+		if o.Outcome == "cancelled" {
+			cancelled++
+		}
+	}
+	if cancelled != 1 {
+		t.Fatalf("cancelled attempts = %d, want 1", cancelled)
 	}
 
 	scenario = "missing staged file"
@@ -200,6 +260,7 @@ func TestFetchPublication(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(view, after) {
 		t.Fatalf("failed fetch changed the existing archive: %+v %v", after, err)
 	}
+	checkCounts(t, 1, 1)
 }
 
 func TestDownloadCapChecksActualBytes(t *testing.T) {

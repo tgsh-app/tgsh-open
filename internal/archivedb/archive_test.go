@@ -281,6 +281,10 @@ func TestRejectOtherSQLiteSchemas(t *testing.T) {
 		if _, err := Show(t.Context(), path, 741); err == nil {
 			t.Fatal("show accepted a foreign or unsupported SQLite schema")
 		}
+		if _, err := Coverage(t.Context(), path, CoverageOptions{ChannelID: 741,
+			Window: Window{From: "2026-04-14", To: "2026-04-14", Timezone: "UTC"}}); err == nil {
+			t.Fatal("coverage accepted a foreign or unsupported SQLite schema")
+		}
 		after, err := os.ReadFile(path)
 		if err != nil || !bytes.Equal(before, after) {
 			t.Fatalf("archive altered a foreign or unsupported SQLite file: %v", err)

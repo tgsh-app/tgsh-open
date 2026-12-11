@@ -43,6 +43,8 @@ func TestArchiveCommandsOffline(t *testing.T) {
 		result.ChannelID != 725 || result.Messages != 1 || result.StoredFiles != 1 {
 		t.Fatalf("archive import result = %+v, %v", result, err)
 	}
+	runArchive("import", "--db", path, "--source", "desktop", "--account", "sample",
+		"--from", "1970-01-01", "--to", "1970-01-01", "--timezone", "UTC", "--confirm-complete", input)
 	if err := os.RemoveAll(exportDir); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +54,21 @@ func TestArchiveCommandsOffline(t *testing.T) {
 	}
 	if err := os.Chmod(path, 0400); err != nil {
 		t.Fatal(err)
+	}
+	coverageArgs := []string{"coverage", "--db", path, "--channel", "725", "--account", "sample",
+		"--from", "1970-01-01", "--to", "1970-01-02", "--timezone", "UTC"}
+	var coverage archivedb.CoverageReport
+	coverageJSON := runArchive(coverageArgs...)
+	if err := json.Unmarshal(coverageJSON, &coverage); err != nil || len(coverage.Days) != 2 ||
+		coverage.Days[0].Status != "confirmed" || coverage.Days[1].Status != "need_check" ||
+		len(coverage.Unattributed) != 1 || bytes.Contains(coverageJSON, []byte("payload.bin")) ||
+		bytes.Contains(coverageJSON, []byte("Example")) {
+		t.Fatalf("archive coverage = %s, %v", coverageJSON, err)
+	}
+	coverageJSON = runArchive(append(coverageArgs, "--owner", "101")...)
+	if err := json.Unmarshal(coverageJSON, &coverage); err != nil || len(coverage.Days) != 2 ||
+		coverage.Days[0].Status != "need_check" || len(coverage.Unattributed) != 1 {
+		t.Fatalf("archive coverage for verified owner = %s, %v", coverageJSON, err)
 	}
 	var view archivedb.View
 	out := runArchive("show", "--db", path, "--channel", "725")
