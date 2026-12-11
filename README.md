@@ -1,18 +1,20 @@
 # tgsh-open
 
-**tgsh-open** — открытый инструмент для работы с Telegram из терминала. Мы развиваем его для трёх задач.
+**English** · [Русский](README.ru.md)
 
-- Сохранять историю и вложения на своём компьютере, обновлять архив и искать в нём офлайн.
-- Читать, отправлять и редактировать сообщения от выбранного аккаунта.
-- Работать с несколькими аккаунтами. Видеть, какие чаты есть у каждого, и управлять чатами, группами и каналами.
+**tgsh-open** is an open-source command-line tool for working with Telegram. The project is developing in three directions.
 
-## Что уже работает
+- Save message history and attachments on your computer, keep the archive up to date, and search it offline.
+- Read, send, and edit messages from the account you choose.
+- Work with multiple accounts. See which chats each account can access and manage its chats, groups, and channels.
 
-Можно сохранить основной список чатов и архив каждого аккаунта в JSON, открыть файл офлайн, найти чат по названию или ID и сравнить списки двух аккаунтов. Например, узнать, какие каналы видны в обоих списках. В каждом файле видно, когда он получен и удалось ли собрать список целиком.
+## What works today
 
-## Попробовать на примерах
+Export the main chat list and archived chats for any of your accounts as a JSON file. Open it offline, find a chat by name or ID, or compare the lists from two accounts. For example, you can see which channels appear in both lists. Each file tells you when it was collected and whether the list is complete.
 
-Соберите программу из исходников с Go 1.26 или новее.
+## Try it with sample data
+
+Build the program from source with Go 1.26 or later.
 
 ```bash
 git clone https://github.com/tgsh-app/tgsh-open.git
@@ -20,7 +22,7 @@ cd tgsh-open
 CGO_ENABLED=0 go build -trimpath -o tgsh-open ./cmd/tgsh-open
 ```
 
-В репозитории есть два вымышленных аккаунта. Можно сразу проверить поиск и сравнение без входа в Telegram.
+The repository includes chat lists from two fictional accounts. You can try search and comparison without signing in to Telegram.
 
 ```bash
 examples=docs/contracts/inventory-v1/examples
@@ -28,15 +30,15 @@ examples=docs/contracts/inventory-v1/examples
 ./tgsh-open compare "$examples/a-complete.json" "$examples/b-complete.json"
 ```
 
-Поиск найдёт чат «Клуб». В результате сравнения `common` содержит один общий канал, а `only_first` и `only_second` — по два чата, которые есть только у одного из аккаунтов. Чтобы открыть весь сохранённый список, используйте `./tgsh-open list ПУТЬ_К_ФАЙЛУ`.
+The search finds the chat named «Клуб». In the comparison, `common` contains one shared channel. `only_first` and `only_second` contain two chats each. To open the full saved list, run `./tgsh-open list PATH_TO_FILE`.
 
-## Сохранить список своего аккаунта
+## Save your own chat list
 
-Для подключения к Telegram нужна файловая сессия [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1). Это отдельная программа с командой `tg`, через которую один раз выполняется вход. Дальше `tgsh-open` открывает готовую сессию.
+Connecting to Telegram requires a file-based session from [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1). Its command, `tg`, handles the initial sign-in. After that, `tgsh-open` can read the saved session.
 
-Если `tg` уже настроен, используйте существующую сессию. Для первой настройки создайте реквизиты приложения в Telegram, выполните `tg init --app-id ВАШ_API_ID --app-hash ВАШ_API_HASH`, затем запустите `tg login` и отсканируйте QR-код в Telegram. На macOS перед входом задайте `keychain: false` в конфигурации `tg`, чтобы сессия сохранялась в файл. [Как получить API ID](https://core.telegram.org/api/obtaining_api_id) · [Настройка и вход в gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start)
+If you already use `tg`, use your existing session. For a first-time setup, create Telegram application credentials, run `tg init --app-id YOUR_API_ID --app-hash YOUR_API_HASH`, then run `tg login` and scan the QR code in Telegram. On macOS, set `keychain: false` in the `tg` configuration before signing in to store the session as a file. [Get a Telegram API ID](https://core.telegram.org/api/obtaining_api_id) · [Set up gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start)
 
-Сохраните чаты из основной сессии `tg`. В этом примере она называется `default`.
+Save the chat list from the main `tg` session, called `default` in this example.
 
 ```bash
 (
@@ -46,32 +48,32 @@ examples=docs/contracts/inventory-v1/examples
 )
 ```
 
-Если конфигурация `tg` лежит по другому пути, добавьте `--config ПУТЬ_К_КОНФИГУ`. Для второго аккаунта укажите его имя в `--account` и сохраните вывод под другим именем. После этого передайте оба файла в `compare`, как в примере выше.
+If your `tg` configuration is in a different location, add `--config PATH_TO_CONFIG`. For a second account, pass its name with `--account` and save the output under a different name. Then pass both files to `compare`, as shown above.
 
-Сохранённые списки остаются у вас. В них есть названия и идентификаторы чатов. Храните их вместе с файлами сессий вне публичных репозиториев. Локальный каталог `var/` уже добавлен в `.gitignore`.
+The saved lists stay on your computer. They contain chat names and IDs. Keep them and your session files outside public repositories. Git already ignores the local `var/` directory.
 
-## Как понять, что список полный
+## Check whether the list is complete
 
-Код завершения `collect` показывает результат сбора.
+The `collect` exit code reports the outcome.
 
-| Код | Что получилось |
+| Code | Outcome |
 | --- | --- |
-| `0` | Сохранены полный основной список и архив. |
-| `2` | Сохранена доступная часть списка. В файле указана причина, например обрыв чтения архива. |
-| `1` | Сбор завершился ошибкой. Посмотрите сообщение в терминале. |
+| `0` | The main list and the archive were saved in full. |
+| `2` | The file contains the available portion of the list and the reason it is incomplete. |
+| `1` | Collection failed. See the message in the terminal. |
 
-Поиск и сравнение работают и с частичным списком. В таком файле может отсутствовать чат, который есть у аккаунта.
+Search and comparison also work with partial lists. A partial file may omit chats that the account can access.
 
 <details>
-<summary>Настройки подключения и сбора</summary>
+<summary>Connection and collection options</summary>
 
-- По умолчанию программа ищет конфигурацию `gotd/gotd.cli.yaml` в пользовательском каталоге конфигурации. Файл сессии должен лежать рядом с ней. `default` соответствует основному аккаунту, остальные имена берутся из раздела `accounts`.
-- Полная пара `app_id` и `app_hash` в конфигурации имеет приоритет. Если пары нет, можно передать `APP_ID` своего приложения через окружение и при необходимости задать `APP_HASH`. При отсутствии `APP_ID` используется положительный `app_id` из конфигурации. Пустой хеш допустим для чтения уже авторизованной сессии.
-- Для SOCKS-прокси укажите `--proxy` или переменную `TG_PROXY`. Если они отсутствуют, применяется прокси из конфигурации аккаунта. Явное `--proxy=` выбирает значение из конфигурации.
-- `--expect-owner ID` проверяет ID аккаунта перед чтением чатов. `--limit N` ограничивает число чатов в каждом списке, включая закреплённые. `--timeout` задаёт время на весь сбор.
+- The default configuration is `gotd/gotd.cli.yaml` in your user configuration directory. The session file belongs next to it. `default` selects the main account. Other names come from the `accounts` section.
+- A complete `app_id` and `app_hash` pair in the configuration takes precedence. Otherwise, you can set your own application's `APP_ID` in the environment and supply `APP_HASH` if needed. If `APP_ID` is absent, the positive `app_id` from the configuration is used. An empty hash is supported for reading an already authorized session.
+- For a SOCKS proxy, use `--proxy` or the `TG_PROXY` environment variable. If both are absent, the account's configured proxy is used. Passing `--proxy=` explicitly selects the account configuration.
+- `--expect-owner ID` checks the account ID before reading chats. `--limit N` limits the number of chats in each list, including pinned chats. `--timeout` sets the time limit for the entire collection.
 
 </details>
 
-## Формат и лицензия
+## Format and license
 
-Описание JSON для разработчиков и скриптов находится в [спецификации Inventory v1](docs/contracts/inventory-v1/README.md). Код доступен по [лицензии MIT](LICENSE).
+See the [Inventory v1 specification](docs/contracts/inventory-v1/README.md) for the JSON format used by scripts and integrations. The code is available under the [MIT license](LICENSE).

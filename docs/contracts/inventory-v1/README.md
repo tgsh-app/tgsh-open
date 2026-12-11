@@ -1,27 +1,29 @@
 # Inventory v1
 
-Один файл описывает один проход сбора диалогов одной сессии Telegram. Нормативная форма — [JSON Schema](schema.json) и правила ниже. Кодировка UTF-8. Сетевой сборщик, офлайн-клиент и импортёр используют одни и те же файлы без преобразования. Формат не содержит имени целевого профиля, реквизитов приложения, сессии или текста сообщений.
+**English** · [Русский](README.ru.md)
 
-## Наблюдение
+Each UTF-8 file records one collection run for a single Telegram session. The [JSON Schema](schema.json) and the rules below define the format. The collector, offline commands, and importer use the same files directly. The format excludes the target profile name, application credentials, session data, and message text.
 
-- `format` равен `inventory`, `version` — числу `1`, `source` — `gotd`. Неизвестная версия, неизвестное поле и неверный тип в v1 означают ошибку формата. Некорректный файл отклоняется целиком до изменения базы.
-- `owner_user_id` — ID, полученный в той же авторизованной сессии, которой читали диалоги. Все ID в файле передаются десятичными строками без знака и ведущих нулей в диапазоне от 1 до 9223372036854775807. Числа читаются без округления. Файл описывает наблюдение сборщика. Сам по себе JSON не удостоверяет личность криптографически.
-- `started_at` и `finished_at` — время UTC в RFC 3339 с суффиксом Z, начало не позже завершения. Оба списка относятся к этому окну. `folders.main` соответствует папке Telegram 0, `folders.archive` — папке 1.
-- У каждой папки есть `status`, `count` и `dialogs`. `count` равен длине массива. `complete` означает успешное исчерпание итератора. Для `partial` обязательно машиночитаемое `reason`: `limit`, `read_error`, `not_started` или `inconsistent`. При `not_started` массив пуст. Нулевая длина допустима и для успешно прочитанной пустой папки. При обрыве можно выдать пригодный JSON с прочитанными строками и частичным статусом. Без валидного JSON результат попытки считается неизвестным.
-- Строка диалога имеет ключ `(peer_type, peer_id)`. Пространства ID — `user`, `chat` (обычная группа) и `channel` (канал или супергруппа). Обязательный `kind` уточняет тип. Для `user` допустимы `dm`, `bot`, `unknown`; для `chat` — `group`, `unknown`; для `channel` — `broadcast`, `supergroup`, `unknown`. Неизвестный подтип не мешает сравнению по ключу.
-- Необязательные поля — наблюдаемые `title`, `username` без @, `unread`, `pinned`, `muted`, `forbidden`. Отсутствие означает «сведений нет». Существующее известное значение при импорте сохраняется. Папка строки определяется её массивом. Наличие в списке описывает видимость диалога и само по себе не подтверждает права или членство.
-- Внутри папки ключ уникален. Если один ключ встретился в обеих папках, сборщик сохраняет обе строки и помечает как минимум одну папку `partial` (при обнаруженном перемещении — `inconsistent`). Две папки `complete` с общим ключом противоречат формату. Офлайн-сравнение считает уникальные ключи, показывает конфликт и полноту. Полный проход требует двух `complete` и непротиворечивого размещения.
+## Observation
 
-## Чтение и импорт
+- `format` is `inventory`, `version` is the number `1`, and `source` is `gotd`. An unknown version or field, or a value of the wrong type, is a format error in v1. The importer rejects the entire invalid file before changing the database.
+- `owner_user_id` is the ID obtained from the same authorized session that was used to read the chats. All IDs are decimal strings with no sign or leading zeros, between 1 and 9223372036854775807. Numeric values are read without rounding. The file records what the collector observed. Cryptographic proof of identity is outside the format.
+- `started_at` and `finished_at` are RFC 3339 UTC timestamps ending in Z. The start must be at or before the finish. Both lists cover this observation window. `folders.main` corresponds to Telegram folder 0 and `folders.archive` to folder 1.
+- Each folder has `status`, `count`, and `dialogs`. `count` equals the length of the array. `complete` means the collector reached the end of the list successfully. `partial` requires a machine-readable `reason` of `limit`, `read_error`, `not_started`, or `inconsistent`. A `not_started` folder has an empty array. A successfully read empty folder also has an empty array. An interrupted run may still return valid JSON with the rows already read and a partial status. The outcome is unknown if the run returns no valid JSON.
+- Each row is identified by `(peer_type, peer_id)`. The ID namespaces are `user`, `chat` for basic groups, and `channel` for channels and supergroups. The required `kind` refines the type. A `user` can be `dm`, `bot`, or `unknown`. A `chat` can be `group` or `unknown`. A `channel` can be `broadcast`, `supergroup`, or `unknown`. Rows can be compared by key even when the subtype is unknown.
+- Optional fields capture observed values for `title`, `username` without @, `unread`, `pinned`, `muted`, and `forbidden`. An omitted field means its value is unknown. The importer preserves any previously known value. A row's folder is determined by the array that contains it. Listing a chat establishes visibility. Rights and membership require separate evidence.
+- A key is unique within each folder. If a key appears in both folders, the collector retains both rows and marks at least one folder `partial`, with reason `inconsistent` when a move was detected. Two `complete` folders that share a key violate the format. Offline comparison counts unique keys and reports conflicts and completeness. A full run requires two `complete` folders with consistent placement.
 
-Поиск по части названия без учёта регистра или по точному ID читает файл без сети. Сравнение двух аккаунтов требует разных `owner_user_id` и возвращает общие ключи и ключи только первого или второго файла. Имена и папки могут различаться. В отчёте видны оба владельца, время и полнота. При частичном результате вывод об отсутствии ограничивается содержимым файла.
+## Reading and importing
 
-Импортёр получает профиль назначения отдельно и сверяет ожидаемого владельца до записи. Подключение профиля к новому владельцу — явная операция. Повтор одного файла даёт тот же результат. Для упорядочивания проходов одного владельца используется `finished_at` как момент UTC. Старый проход, частичный проход или конфликт разных результатов с одинаковым временем завершения не заменяют последний подтверждённый полный перечень. При отсутствии полного прохода показывается «полного перечня нет». Частичная попытка видна отдельно. Публикация полного перечня атомарна для выбранного профиля.
+Case-insensitive title search and exact ID search read a local file. Comparing two accounts requires different `owner_user_id` values and returns shared keys and keys exclusive to each file. Names and folders can differ. The report shows each owner, collection time, and completeness. When a file is partial, a missing key describes only the saved observation.
 
-## Три синтетических примера
+The importer takes the destination profile separately and checks the expected owner before writing. Binding a profile to a new owner requires an explicit action. Importing the same file again gives the same result. To order runs for one owner, compare `finished_at` as a UTC instant. A stale run, a partial run, or conflicting results with the same finish time leave the last confirmed full list in place. If there has been no full run, the reader reports that state. It shows partial attempts separately. Publishing a full list is atomic for the selected profile.
 
-| Файл | Ожидаемый результат |
-|---|---|
-| [A, полный](examples/a-complete.json) | Владелец 101, основной список из двух строк и архив из одной. |
-| [B, полный](examples/b-complete.json) | Владелец 202. При сравнении с A один общий ключ — `channel:1000123456`, хотя название и папка различаются. Только в A два ключа, только в B два. Одноимённые группы имеют разные ID; число 733 встречается и в другом пространстве ID. |
-| [A, архив оборвался](examples/a-partial.json) | Более поздний проход владельца 101. Основной список прочитан, архив — `partial/read_error`. После импорта поверх полного A текущий перечень по-прежнему содержит три ключа. Время и причина неполной попытки доступны отдельно; данные B остаются прежними. |
+## Sample files
+
+| File | Expected result |
+| --- | --- |
+| [A, complete](examples/a-complete.json) | Owner 101. Two chats in the main list and one in the archive. |
+| [B, complete](examples/b-complete.json) | Owner 202. A and B have one key in common, `channel:1000123456`, with different names and folders. Each file has two exclusive keys. Groups with the same title have different IDs. The number 733 also appears in another ID namespace. |
+| [A, archive read interrupted](examples/a-partial.json) | A later run for owner 101. The main list was read and the archive is `partial/read_error`. When imported after the complete A file, the current list still has three keys. The partial attempt's time and reason are available separately. B's data stays as it was. |
