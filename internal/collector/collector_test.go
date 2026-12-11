@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,11 +21,20 @@ import (
 type dialogRPC struct {
 	getDialogs       func(context.Context, *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error)
 	getPinnedDialogs func(context.Context, *tg.MessagesGetPinnedDialogsRequest) (*tg.MessagesPeerDialogs, error)
+	filters          *tg.MessagesDialogFilters
 }
 
 func (f dialogRPC) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 	switch req := input.(type) {
+	case *tg.MessagesGetDialogFiltersRequest:
+		if f.filters == nil {
+			return errors.New("unexpected folder rules RPC")
+		}
+		*output.(*tg.MessagesDialogFilters) = *f.filters
 	case *tg.MessagesGetDialogsRequest:
+		if f.getDialogs == nil {
+			return errors.New("unexpected dialogs RPC")
+		}
 		page, err := f.getDialogs(ctx, req)
 		if err != nil {
 			return err
@@ -40,6 +52,170 @@ func (f dialogRPC) Invoke(ctx context.Context, input bin.Encoder, output bin.Dec
 		return fmt.Errorf("unexpected RPC %T", input)
 	}
 	return nil
+}
+
+func TestCollectCustomFolderRulesAndMembers(t *testing.T) {
+	user := func(id int64) *tg.Dialog { return &tg.Dialog{Peer: &tg.PeerUser{UserID: id}} }
+	channel := func(id int64) *tg.Dialog { return &tg.Dialog{Peer: &tg.PeerChannel{ChannelID: id}} }
+	rpc := dialogRPC{
+		filters: &tg.MessagesDialogFilters{Filters: []tg.DialogFilterClass{
+			&tg.DialogFilterDefault{},
+			&tg.DialogFilter{
+				ID: 2, Title: tg.TextWithEntities{Text: "Synthetic"},
+				Contacts: true, NonContacts: true, Groups: true, Bots: true, ExcludeRead: true, ExcludeMuted: true, ExcludeArchived: true,
+				PinnedPeers:  []tg.InputPeerClass{&tg.InputPeerChannel{ChannelID: 8}, &tg.InputPeerUser{UserID: 4}},
+				IncludePeers: []tg.InputPeerClass{&tg.InputPeerUser{UserID: 4}, &tg.InputPeerUser{UserID: 2}},
+				ExcludePeers: []tg.InputPeerClass{&tg.InputPeerUser{UserID: 4}},
+			},
+			&tg.DialogFilter{ID: 3, NonContacts: true, Broadcasts: true},
+			&tg.DialogFilterChatlist{ID: 4, IncludePeers: []tg.InputPeerClass{&tg.InputPeerChannelFromMessage{ChannelID: 8}}},
+		}},
+		getDialogs: func(_ context.Context, req *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error) {
+			if req.FolderID == 1 {
+				return &tg.MessagesDialogs{Dialogs: []tg.DialogClass{chat(88)}}, nil
+			}
+			contact, bot, excluded, basic, group := user(1), user(3), user(4), chat(4), channel(7)
+			contact.UnreadMark = true
+			contact.NotifySettings.SetMuteUntil(0)
+			bot.UnreadMentionsCount = 1 // The observed mention overrides unknown mute state in main.
+			excluded.UnreadCount = 1
+			excluded.NotifySettings.SetMuteUntil(0)
+			basic.UnreadCount = 1
+			basic.NotifySettings.SetMuteUntil(0)
+			group.UnreadCount = 3
+			group.NotifySettings.SetMuteUntil(0)
+			return &tg.MessagesDialogs{
+				Dialogs: []tg.DialogClass{contact, user(2), bot, excluded, basic, group, channel(8), user(9), &tg.DialogCommunity{CommunityID: 8}},
+				Users: []tg.UserClass{
+					&tg.User{ID: 1, Contact: true}, &tg.User{ID: 2}, &tg.User{ID: 3, Contact: true, Bot: true},
+					&tg.User{ID: 4}, &tg.User{ID: 9, Deleted: true},
+				},
+				Chats: []tg.ChatClass{
+					&tg.Channel{ID: 7, Megagroup: true},
+					&tg.Channel{ID: 8, Broadcast: true, Title: "Broadcast", Usernames: []tg.Username{{Active: true, Username: "synthetic"}}},
+				},
+			}, nil
+		},
+	}
+	conn := fakeConnection{api: tg.NewClient(rpc), owner: &tg.User{ID: 42}}
+	owner, got, err := observeFolders(t.Context(), conn, "42", io.Discard)
+	if err != nil || owner != "42" || got == nil || !got.Complete || len(got.Folders) != 3 || got.ObservedAt.IsZero() {
+		t.Fatalf("folders = %+v, owner=%q, err=%v", got, owner, err)
+	}
+	f := got.Folders[0]
+	if f.ID != 2 || f.Title != "Synthetic" || len(f.Rules.Pinned) != 2 ||
+		f.Rules.Pinned[0].Key != dialogKey("channel", 8) || f.Rules.Pinned[1].Key != dialogKey("user", 4) {
+		t.Fatalf("folder rules = %+v", f)
+	}
+	gotMembers := make(map[inventory.Key]string)
+	for _, row := range f.Members {
+		gotMembers[row.Key] = row.Evidence
+		if row.Evidence == "pinned" && (row.Title == nil || *row.Title != "Broadcast" ||
+			row.Username == nil || *row.Username != "synthetic" || row.Kind != "broadcast") {
+			t.Fatalf("missing channel metadata: %+v", row)
+		}
+	}
+	want := map[inventory.Key]string{
+		dialogKey("user", 1): "category", dialogKey("user", 2): "include", dialogKey("user", 3): "category",
+		dialogKey("chat", 4): "category", dialogKey("channel", 7): "category", dialogKey("channel", 8): "pinned",
+	}
+	if !reflect.DeepEqual(gotMembers, want) {
+		t.Fatalf("members = %v, want %v", gotMembers, want)
+	}
+	if f := got.Folders[1]; len(f.Members) != 4 || f.Members[0].Key != dialogKey("channel", 8) ||
+		f.Members[1].Key != dialogKey("user", 2) || f.Members[2].Key != dialogKey("user", 4) ||
+		f.Members[3].Key != dialogKey("user", 9) || f.Members[3].Evidence != "category" {
+		t.Fatalf("broadcast and non-contact members = %+v", f.Members)
+	}
+	if f := got.Folders[2]; f.Kind != "shared" || len(f.Members) != 1 || f.Members[0].Key != dialogKey("channel", 8) {
+		t.Fatalf("shared folder = %+v", f)
+	}
+}
+
+func TestCustomFoldersEmptyAndConflictingObservations(t *testing.T) {
+	for _, scenario := range []string{
+		"default only", "confirmed empty", "partial read", "unknown mute", "unknown read",
+		"placement conflict", "unsupported peer", "unsupported filter", "unobserved explicit peer",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			wire := &tg.DialogFilter{ID: 2, Groups: true, ExcludeArchived: true}
+			filters := []tg.DialogFilterClass{&tg.DialogFilterDefault{}, wire}
+			switch scenario {
+			case "default only":
+				filters = filters[:1]
+			case "unsupported peer":
+				wire.ExcludePeers = []tg.InputPeerClass{&tg.InputPeerEmpty{}}
+			case "unsupported filter":
+				filters[1] = nil
+			case "unobserved explicit peer":
+				wire.Groups = false
+				wire.IncludePeers = []tg.InputPeerClass{&tg.InputPeerSelf{}}
+			case "unknown mute":
+				wire.ExcludeMuted = true
+			case "unknown read":
+				wire.ExcludeRead = true
+			}
+			rpc := dialogRPC{
+				filters: &tg.MessagesDialogFilters{Filters: filters},
+				getDialogs: func(_ context.Context, req *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error) {
+					if scenario == "default only" {
+						t.Error("default filter triggered a dialog scan")
+					}
+					if scenario == "partial read" && req.FolderID == 1 {
+						return nil, errors.New("synthetic read failure")
+					}
+					if scenario == "placement conflict" || (scenario == "unknown mute" && req.FolderID == 0) {
+						return &tg.MessagesDialogs{Dialogs: []tg.DialogClass{chat(41)}}, nil
+					}
+					if scenario == "unknown read" && req.FolderID == 0 {
+						dialog := chat(41)
+						dialog.UnreadCount, dialog.UnreadMentionsCount = -1, -1
+						return &tg.MessagesDialogs{Dialogs: []tg.DialogClass{dialog}}, nil
+					}
+					return &tg.MessagesDialogs{}, nil
+				},
+			}
+			if scenario == "placement conflict" {
+				filters = append(filters, &tg.DialogFilter{ID: 3, Groups: true})
+				rpc.filters.Filters = filters
+			}
+			conn := fakeConnection{api: tg.NewClient(rpc), owner: &tg.User{ID: 42}}
+			_, got, err := observeFolders(t.Context(), conn, "42", io.Discard)
+			complete := scenario == "default only" || scenario == "confirmed empty"
+			if err != nil || got == nil || got.Complete != complete {
+				t.Fatalf("folders = %+v, err=%v", got, err)
+			}
+			if scenario == "default only" {
+				if got.Folders == nil || len(got.Folders) != 0 || got.DialogScan != nil {
+					t.Fatalf("default-only account = %+v", got)
+				}
+				return
+			}
+			if got.Folders[0].Members == nil || len(got.Folders[0].Members) != 0 {
+				t.Fatalf("first folder members = %+v", got.Folders[0])
+			}
+			reason := map[string]string{
+				"partial read": "incomplete_dialog_scan", "unknown mute": "unknown_mute_state",
+				"placement conflict": "unknown_archive_placement", "unsupported peer": "unsupported_rule_peer",
+				"unobserved explicit peer": "unobserved_explicit_peer", "unknown read": "unknown_read_state",
+				"unsupported filter": "unsupported_filter",
+			}[scenario]
+			if reason != "" && !slices.Contains(got.Folders[0].Reasons, reason) {
+				t.Fatalf("reasons = %v, want %s", got.Folders[0].Reasons, reason)
+			}
+			if scenario == "placement conflict" {
+				other := got.Folders[1]
+				if other.Status != inventory.Partial || len(other.Members) != 1 || other.Members[0].Archived != nil ||
+					got.DialogScan.Main.Reason != inventory.Inconsistent || got.DialogScan.Archive.Reason != inventory.Inconsistent {
+					t.Fatalf("conflicting scans = %+v, folder = %+v", got.DialogScan, other)
+				}
+			}
+		})
+	}
+	conn := fakeConnection{owner: &tg.User{ID: 42}} // A filter call would dereference the nil API.
+	if _, got, err := observeFolders(t.Context(), conn, "43", io.Discard); got != nil || err == nil || !strings.Contains(err.Error(), "owner mismatch") {
+		t.Fatalf("wrong owner: got %+v, err=%v", got, err)
+	}
 }
 
 func chat(id int64) *tg.Dialog {

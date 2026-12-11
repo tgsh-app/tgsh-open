@@ -14,13 +14,91 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tgsh-app/tgsh-open"
+	"github.com/tgsh-app/tgsh-open/internal/folderinventory"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const examples = "../../docs/contracts/inventory-v1/examples"
+
+func TestFolderSnapshotsAndInventoryMigration(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "inventory.sqlite")
+	importStatus(t, path, "A", "101", sample("a-complete"), "published")
+	before := readBytes(t, path)
+	dialogs := view(t, path, "A")
+	if _, err := ShowFolders(ctx, path, "A"); err == nil || !strings.Contains(err.Error(), "no folder snapshot") {
+		t.Fatalf("folders show on v2: %v", err)
+	}
+	if owner, err := FolderOwner(ctx, path, "A"); err != nil || owner != "101" {
+		t.Fatalf("v2 folder owner = %q, %v", owner, err)
+	}
+	empty := folderinventory.Snapshot{
+		ObservedAt: time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC), Complete: true, Folders: []folderinventory.Folder{},
+	}
+	if _, err := SaveFolders(ctx, path, "A", "202", empty); err == nil || !strings.Contains(err.Error(), "bound to owner") {
+		t.Fatalf("wrong owner save: %v", err)
+	}
+	if _, err := SaveFolders(ctx, path, "alias", "101", empty); err == nil || !strings.Contains(err.Error(), "already bound") {
+		t.Fatalf("alias save: %v", err)
+	}
+	if !bytes.Equal(before, readBytes(t, path)) {
+		t.Fatal("folder reads and rejected saves changed the v2 database")
+	}
+	snapshot := empty
+	snapshot.ObservedAt = empty.ObservedAt.Add(time.Nanosecond)
+	key := inventory.Key{PeerType: "channel", PeerID: "123"}
+	snapshot.Folders = []folderinventory.Folder{{
+		ID: 2, Title: "Example", Kind: "shared", Status: inventory.Complete,
+		Rules:   folderinventory.Rules{Pinned: []folderinventory.RulePeer{{Key: key}}},
+		Members: []folderinventory.Member{{Key: key, Kind: "broadcast", Username: new("example"), Evidence: "pinned"}},
+	}}
+	saved, err := SaveFolders(ctx, path, "A", "101", snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offline, err := ShowFolders(ctx, path, "A")
+	if err != nil || !reflect.DeepEqual(saved, offline) {
+		t.Fatalf("offline snapshot = %+v, %v, want %+v", offline, err, saved)
+	}
+	if got := view(t, path, "A"); !reflect.DeepEqual(got, dialogs) {
+		t.Fatalf("migration changed existing dialog inventory: %+v", got)
+	}
+	if _, err := SaveFolders(ctx, path, "A", "101", empty); err == nil || !strings.Contains(err.Error(), "newer") {
+		t.Fatalf("stale folder save: %v", err)
+	}
+	partial := empty
+	partial.ObservedAt = snapshot.ObservedAt.Add(time.Nanosecond)
+	partial.Complete = false
+	partial.Folders = []folderinventory.Folder{{
+		ID: 2, Kind: "ordinary", Status: inventory.Partial,
+		Members: []folderinventory.Member{}, Reasons: []string{"unknown_mute_state"},
+	}}
+	if _, err := SaveFolders(ctx, path, "A", "101", partial); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ShowFolders(ctx, path, "A"); err != nil || !reflect.DeepEqual(got.Snapshot, partial) {
+		t.Fatalf("newest partial snapshot = %+v, %v", got, err)
+	}
+
+	folderFirst := filepath.Join(t.TempDir(), "folders-first.sqlite")
+	if _, err := SaveFolders(ctx, folderFirst, "B", "202", empty); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Show(ctx, folderFirst, "B"); err == nil || !strings.Contains(err.Error(), "no dialog inventory snapshot") {
+		t.Fatalf("dialog show for folders-only profile: %v", err)
+	}
+	importStatus(t, folderFirst, "B", "", sample("b-complete"), "published")
+	if got, err := ShowFolders(ctx, folderFirst, "B"); err != nil || !reflect.DeepEqual(got.Snapshot, empty) {
+		t.Fatalf("empty snapshot after dialog import = %+v, %v", got, err)
+	}
+	if _, err := ShowFolders(ctx, folderFirst, "A"); err == nil || !strings.Contains(err.Error(), "unknown profile") {
+		t.Fatalf("folders show crossed profiles: %v", err)
+	}
+}
 
 func sample(name string) string {
 	return filepath.Join(examples, name+".json")

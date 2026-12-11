@@ -23,6 +23,9 @@ const usage = `Usage:
   tgsh-open compare FIRST_FILE SECOND_FILE
   tgsh-open db import --db FILE --profile LABEL [--bind-owner ID] SNAPSHOT.json
   tgsh-open db show --db FILE --profile LABEL
+  tgsh-open folders collect --db FILE --profile LABEL --account LABEL
+                            [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
+  tgsh-open folders show --db FILE --profile LABEL
   tgsh-open archive fetch --db FILE --account LABEL --channel USERNAME
                           --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
@@ -41,7 +44,7 @@ const usage = `Usage:
   tgsh-open archive extract --db FILE --channel ID --message ID
 
 Output is JSON except for archive extract, which writes raw bytes.
-A successful collect returns 0 for complete or 2 for partial.
+A successful collect or folders collect returns 0 for complete or 2 for partial.
 `
 
 func main() {
@@ -65,6 +68,9 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 	}
 	if args[0] == "db" {
 		return runDB(ctx, args[1:], out)
+	}
+	if args[0] == "folders" {
+		return runFolders(ctx, args[1:], out, diagnostics)
 	}
 	if args[0] == "archive" {
 		return runArchive(ctx, args[1:], out, diagnostics)

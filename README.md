@@ -56,6 +56,22 @@ For direct SQLite queries, use `SELECT * FROM dialogs WHERE profile = 'sample-a'
 
 Databases from the schema v1 development build require reimporting the original snapshots into a new database path.
 
+## Collect custom Telegram folders
+
+```bash
+mkdir -p var
+./tgsh-open folders collect --db var/inventory.sqlite --profile personal --account personal
+./tgsh-open folders show --db var/inventory.sqlite --profile personal
+```
+
+`collect` uses read-only Telegram calls to fetch ordinary and shared folder rules. It loads an [existing gotd/cli user session](#save-your-own-chat-list) into memory and skips the built-in All Chats view. Use `--config FILE`, `--proxy URL`, `--expect-owner ID`, or `--timeout DURATION` as needed. The proxy setting follows `--proxy`, `TG_PROXY`, then the account configuration. The network timeout defaults to five minutes. Collection verifies the session owner, binds an unused profile to that owner, and refuses a different owner for a bound profile.
+
+Both commands return the saved observation as JSON. It includes `observed_at`, each folder's ID and title, the ordered pins and explicit include and exclude rules, category and exclusion flags, and observed members with typed IDs and evidence. Exclusions win over pins and includes. A pin or include confirms membership when the dialog was observed. Dynamic membership uses the main and archive lists. Missing category, read, mute, or archive evidence can leave a folder `partial`. Membership reflects the dialog state observed by this client. For example, a folder filtered by unread state can differ from the view in another client. Account-wide notification defaults and temporary client UI state are outside the observation. See the [Telegram folder API](https://core.telegram.org/api/folders) and [Telegram Desktop's membership rules](https://github.com/telegramdesktop/tdesktop/blob/dev/Telegram/SourceFiles/data/data_chat_filters.cpp).
+
+A `complete` folder with `members: []` is confirmed empty for that observation. A `partial` folder can have an empty member list and reports its reasons. A successful account with zero custom folders has `complete: true` and `folders: []`. Collection exits with `0` for complete, `2` for saved partial, or `1` on error. `folders show` works offline and exits with `0` for either saved status.
+
+The latest observation is saved atomically in the inventory SQLite file. The first folder save migrates schema v2 to v3 by adding `folder_snapshots`. If a profile starts with folder collection, `db show` reports that it has no dialog inventory snapshot until the first `db import`.
+
 ## Archive public channel history offline
 
 Use a separate SQLite file for channel history. Fetch from Telegram with an existing [file-backed gotd/cli user session](#save-your-own-chat-list).

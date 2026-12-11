@@ -9,9 +9,34 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tgsh-app/tgsh-open/internal/folderinventory"
 	"github.com/tgsh-app/tgsh-open/internal/inventorydb"
 )
+
+func TestFoldersShowOfflineAndCollectOwnerGuard(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "inventory.sqlite")
+	snapshot := folderinventory.Snapshot{ObservedAt: time.Now().UTC(), Complete: true, Folders: []folderinventory.Folder{}}
+	if _, err := inventorydb.SaveFolders(t.Context(), db, "A", "101", snapshot); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostics bytes.Buffer
+	code, err := run(t.Context(), []string{"folders", "show", "--db", db, "--profile", "A"}, &out, &diagnostics)
+	var view inventorydb.FolderView
+	if code != 0 || err != nil || json.Unmarshal(out.Bytes(), &view) != nil || diagnostics.Len() != 0 {
+		t.Fatalf("offline folders show: code=%d err=%v stdout=%s stderr=%s", code, err, &out, &diagnostics)
+	}
+	if view.OwnerUserID != "101" || !view.Complete || view.Folders == nil || len(view.Folders) != 0 || !view.ObservedAt.Equal(snapshot.ObservedAt) {
+		t.Fatalf("offline folders show = %+v", view)
+	}
+	out.Reset()
+	code, err = run(t.Context(), []string{"folders", "collect", "--db", db, "--profile", "A",
+		"--account", "unused", "--config", filepath.Join(t.TempDir(), "missing"), "--expect-owner", "202"}, &out, &diagnostics)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "bound to owner 101") || out.Len() != 0 {
+		t.Fatalf("collect owner guard: code=%d err=%v stdout=%s", code, err, &out)
+	}
+}
 
 func TestDBCommands(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "inventory.sqlite")
