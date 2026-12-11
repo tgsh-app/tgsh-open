@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
@@ -44,6 +46,13 @@ func TestArchiveCommandsOffline(t *testing.T) {
 	if err := os.RemoveAll(exportDir); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
 	var view archivedb.View
 	out := runArchive("show", "--db", path, "--channel", "725")
 	if err := json.Unmarshal(out, &view); err != nil || view.ChannelID != 725 || len(view.Messages) != 1 {
@@ -53,8 +62,38 @@ func TestArchiveCommandsOffline(t *testing.T) {
 		bytes.Contains(out, []byte("AAEC/w==")) {
 		t.Fatalf("unexpected archive show output: %s", out)
 	}
-	if out := runArchive("extract", "--db", path, "--channel", "725", "--message", "2"); !bytes.Equal(out, payload) {
-		t.Fatalf("archive extract result = %v", out)
+	for _, query := range []string{"EXAMPLE", "PAYLOAD.BIN", "IGNORED"} {
+		out := runArchive("search", "--db", path, "--query", query, "--kind", "document", "--limit", "1")
+		var search archivedb.SearchResult
+		if err := json.Unmarshal(out, &search); err != nil || len(search.Matches) != 1 {
+			t.Fatalf("archive search result = %s, %v", out, err)
+		}
+		hit := search.Matches[0]
+		if hit.ChannelID != 725 || hit.MessageID != 2 || !hit.Extractable || hit.PostURL != "" ||
+			!reflect.DeepEqual(hit.Attachment, view.Messages[0].Attachment) {
+			t.Fatalf("unexpected archive search result: %s", out)
+		}
+		channelID, messageID := strconv.FormatInt(hit.ChannelID, 10), strconv.FormatInt(hit.MessageID, 10)
+		out = runArchive("context", "--db", path, "--channel", channelID, "--message", messageID,
+			"--before", "1", "--after", "1")
+		var thread archivedb.ContextResult
+		if err := json.Unmarshal(out, &thread); err != nil || thread.ChannelID != hit.ChannelID ||
+			!reflect.DeepEqual(thread.Target, view.Messages[0]) || thread.Before == nil || len(thread.Before) != 0 ||
+			thread.After == nil || len(thread.After) != 0 {
+			t.Fatalf("archive context result = %s, %v", out, err)
+		}
+		if out := runArchive("extract", "--db", path, "--channel", channelID, "--message", messageID); !bytes.Equal(out, payload) {
+			t.Fatalf("archive extract result = %v", out)
+		}
+	}
+	var empty archivedb.SearchResult
+	out = runArchive("search", "--db", path, "--query", "unknown", "--channel", "725")
+	if err := json.Unmarshal(out, &empty); err != nil || empty.Matches == nil || len(empty.Matches) != 0 {
+		t.Fatalf("archive search result for no hits = %s, %v", out, err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("offline commands changed archive bytes: %v", err)
 	}
 	var stdout, diagnostics bytes.Buffer
 	if code, err := run(t.Context(), []string{"archive", "extract", "--db", path, "--channel", "725", "--message", "99"},

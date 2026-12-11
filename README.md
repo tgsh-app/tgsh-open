@@ -12,7 +12,7 @@
 
 Export the main chat list and archived chats for any of your accounts as a JSON file. Open it offline, find a chat by name or ID, or compare the lists from two accounts. For example, you can see which channels appear in both lists. Each file tells you when it was collected and whether the list is complete.
 
-Fetch a public channel by username or import an existing export into a local SQLite archive. Read its messages and extract attachments offline. [Archive a public channel](#archive-public-channel-history-offline).
+Fetch a public channel by username or import an existing export into a local SQLite archive. Search and read its messages and extract attachments offline. [Archive a public channel](#archive-public-channel-history-offline).
 
 ## Try it with sample data
 
@@ -89,6 +89,21 @@ Each message can have one primary photo or file. The importer skips gotd link pr
 Keep the files relative to the JSON directory, with slash-separated paths. Illegal paths, symlink escapes, non-regular files, malformed input, and size mismatches fail the import. Each JSON export can be up to 32 MiB, and each actual attachment up to 64 MiB. The exported original filename is kept as metadata. Creating an archive requires hard-link support in its destination directory.
 
 For gotd input, use an export with `channel`, `channel_id`, and a `messages` array. Each message contains numeric `id` and Unix `date` plus string `text`. For a photo or document, include `media` (`photo` or `document`), its relative `file` path if available, its `size` in bytes, and optionally `original_name`. The top-level `from`, `to`, and `timezone` are kept when present.
+
+### Find a post and save its attachment
+
+```bash
+./tgsh-open archive search --db var/history.sqlite --query 'annual report'
+./tgsh-open archive search --db var/history.sqlite --query 'Отчёт.pdf' --kind document
+./tgsh-open archive context --db var/history.sqlite --channel 725 --message 42 --before 2 --after 2
+./tgsh-open archive extract --db var/history.sqlite --channel 725 --message 42 > var/report.pdf
+```
+
+Use the `channel_id` and `message_id` from the search result in the last two commands. Search matches literal substrings without regard to case in archived text, captions, original filenames, and export basenames. Each post appears once, with a `text_match` snippet or `filename_match` (or both) from the matching observations. Those matches use the same source preference as `show`. The hit's `attachment` describes the file selected by `extract`. Check `extractable` for byte availability and `filename_match.status` for the status of the matching filename's attachment. The JSON `date` fields are Unix seconds. A `post_url` is included when gotd metadata supplies an unambiguous public username observed at export time.
+
+Use `--channel ID` to search one channel, `--kind photo|document` to filter by attachment type, and either or both of `--from YYYY-MM-DD` and `--to YYYY-MM-DD` to include whole calendar days. Dates use UTC by default or the IANA zone selected with `--timezone`. Date and kind filters apply to each matching observation. Results are ordered by channel ID, then message ID, both ascending. Set `--limit N` between 1 and 500 (default 50). No hits returns `{"matches":[]}`.
+
+Context returns `target`, `before`, and `after` as JSON with the same message fields as `show`. Neighbours are the closest archived IDs in that channel, in ascending order. `--before` and `--after` each accept 0 through 50 (default 3). An absent channel or context target produces an error. Search, context, and extract use the existing archive offline.
 
 ## Save your own chat list
 
