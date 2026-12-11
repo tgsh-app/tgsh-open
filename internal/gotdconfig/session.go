@@ -1,4 +1,4 @@
-package collector
+package gotdconfig
 
 import (
 	"bytes"
@@ -15,9 +15,69 @@ import (
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/dcs"
+	"github.com/gotd/td/tg"
 	"github.com/gotd/td/transport"
+	"github.com/tgsh-app/tgsh-open"
 	xproxy "golang.org/x/net/proxy"
 )
+
+// NewClient loads one existing file-backed session into memory.
+func NewClient(ctx context.Context, config, account, proxy string, middlewares ...telegram.Middleware) (*telegram.Client, error) {
+	acc, path, err := Select(config, account)
+	if err != nil {
+		return nil, err
+	}
+	storage, err := loadSession(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	id, hash, err := acc.Credentials()
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := resolver(acc.Proxy, proxy)
+	if err != nil {
+		return nil, err
+	}
+	settings := telegram.Options{
+		Device:         telegram.DeviceTDesktopWindows(),
+		SessionStorage: storage,
+		Resolver:       resolver,
+		NoUpdates:      true,
+		Middlewares:    middlewares,
+	}
+	if acc.Test {
+		settings.DCList = dcs.Test()
+	}
+	return telegram.NewClient(id, hash, settings), nil
+}
+
+func ValidateExpectedOwner(expected string) error {
+	if expected != "" && !inventory.ValidID(expected) {
+		return errors.New("--expect-owner must be a positive decimal inventory ID")
+	}
+	return nil
+}
+
+var ErrOwnerMismatch = errors.New("selected session owner does not match --expect-owner")
+
+// ConfirmOwner checks that the session belongs to a user and matches any requested owner.
+func ConfirmOwner(ctx context.Context, client interface {
+	Self(context.Context) (*tg.User, error)
+}, expected string) (string, error) {
+	self, err := client.Self(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read self with the selected session: %w", err)
+	}
+	if self == nil || self.ID <= 0 || self.Bot {
+		return "", errors.New("selected session did not resolve to a valid user account")
+	}
+	owner := strconv.FormatInt(self.ID, 10)
+	if expected != "" && owner != expected {
+		return owner, ErrOwnerMismatch
+	}
+	return owner, nil
+}
 
 func resolver(configured, override string) (dcs.Resolver, error) {
 	raw := override

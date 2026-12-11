@@ -6,17 +6,22 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
+	"time"
 
 	"github.com/tgsh-app/tgsh-open"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
+	"github.com/tgsh-app/tgsh-open/internal/archivefetch"
 )
 
-func runArchive(ctx context.Context, args []string, out io.Writer) (int, error) {
+func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("archive requires import, show or extract"))
+		return finish(errors.New("archive requires fetch, import, show or extract"))
 	}
 	switch args[0] {
+	case "fetch":
+		return runArchiveFetch(ctx, args[1:], out, diagnostics)
 	case "help", "--help", "-h":
 		_, err := io.WriteString(out, usage)
 		return finish(err)
@@ -72,6 +77,45 @@ func runArchive(ctx context.Context, args []string, out io.Writer) (int, error) 
 		return finish(err)
 	}
 	return finish(inventory.WriteJSON(out, view))
+}
+
+func runArchiveFetch(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
+	var opts archivefetch.Options
+	flags := flag.NewFlagSet("archive fetch", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&opts.DB, "db", "", "local archive SQLite file")
+	flags.StringVar(&opts.Account, "account", "", "explicit gotd/cli user-session label")
+	flags.StringVar(&opts.Config, "config", "", "gotd/cli YAML configuration file")
+	flags.StringVar(&opts.Proxy, "proxy", os.Getenv("TG_PROXY"), "SOCKS5 proxy URL")
+	flags.StringVar(&opts.Channel, "channel", "", "public broadcast channel username")
+	flags.StringVar(&opts.From, "from", "", "first local date (YYYY-MM-DD)")
+	flags.StringVar(&opts.To, "to", "", "last local date (YYYY-MM-DD)")
+	flags.StringVar(&opts.Timezone, "timezone", "", "IANA time zone for date bounds")
+	flags.Func("expect-owner", "optional positive decimal user ID", func(value string) error {
+		if !inventory.ValidID(value) {
+			return errors.New("--expect-owner must be a positive decimal inventory ID")
+		}
+		opts.ExpectedOwner = value
+		return nil
+	})
+	timeout := flags.Duration("timeout", 5*time.Minute, "command time budget")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, err := io.WriteString(out, usage)
+			return finish(err)
+		}
+		return finish(err)
+	}
+	if flags.NArg() != 0 || *timeout <= 0 {
+		return finish(errors.New("archive fetch accepts flags only and requires a positive --timeout"))
+	}
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	result, err := archivefetch.Fetch(ctx, opts, diagnostics)
+	if err != nil {
+		return finish(err)
+	}
+	return finish(inventory.WriteJSON(out, result))
 }
 
 func archiveID(value, option string) (int64, error) {

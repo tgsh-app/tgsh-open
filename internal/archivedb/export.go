@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	maxJSON = 32 << 20
-	maxFile = 64 << 20
+	MaxExportBytes     = 32 << 20
+	MaxAttachmentBytes = 64 << 20
 )
 
 const (
@@ -62,9 +62,9 @@ type Observation struct {
 }
 
 func readExport(root *os.Root, name, source string) (export, error) {
-	data, _, err := readRegular(root, name, maxJSON, nil)
+	data, _, err := readRegular(root, name, MaxExportBytes, nil)
 	if err != nil {
-		return export{}, fmt.Errorf("read export JSON (limit %d MiB): %w", maxJSON>>20, err)
+		return export{}, fmt.Errorf("read export JSON (limit %d MiB): %w", MaxExportBytes>>20, err)
 	}
 	var raw struct {
 		Channel   string            `json:"channel"`
@@ -242,13 +242,13 @@ func readAttachment(root *os.Root, a *Attachment) ([]byte, error) {
 		!filepath.IsLocal(filepath.FromSlash(a.Path)) {
 		return nil, errors.New("invalid relative attachment path")
 	}
-	data, size, err := readRegular(root, filepath.FromSlash(a.Path), maxFile, a.Size)
+	data, size, err := readRegular(root, filepath.FromSlash(a.Path), MaxAttachmentBytes, a.Size)
 	if errors.Is(err, fs.ErrNotExist) {
 		a.Status = missing
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read attachment (limit %d MiB): %w", maxFile>>20, err)
+		return nil, fmt.Errorf("read attachment (limit %d MiB): %w", MaxAttachmentBytes>>20, err)
 	}
 	a.Status, a.Size, a.SHA256 = stored, &size, digest(data)
 	return data, nil
