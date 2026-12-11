@@ -17,7 +17,8 @@ import (
 
 const (
 	applicationID = 0x54474152 // TGAR
-	schemaVersion = 1
+	legacyVersion = 1
+	schemaVersion = 2
 )
 
 const schema = `
@@ -96,20 +97,20 @@ type schemaReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func checkSchema(ctx context.Context, db schemaReader) error {
+func readSchemaVersion(ctx context.Context, db schemaReader) (int64, error) {
 	var app, version int64
 	err := db.QueryRowContext(ctx,
 		"SELECT application_id, user_version FROM pragma_application_id(), pragma_user_version()").Scan(&app, &version)
 	if err != nil {
-		return fmt.Errorf("read archive database identity: %w", err)
+		return 0, fmt.Errorf("read archive database identity: %w", err)
 	}
 	if app != applicationID {
-		return errors.New("SQLite file does not belong to tgsh-open archive")
+		return 0, errors.New("SQLite file does not belong to tgsh-open archive")
 	}
-	if version != schemaVersion {
-		return fmt.Errorf("unsupported tgsh-open archive schema version %d", version)
+	if version != legacyVersion && version != schemaVersion {
+		return 0, fmt.Errorf("unsupported tgsh-open archive schema version %d", version)
 	}
-	return nil
+	return version, nil
 }
 
 func inspect(ctx context.Context, path string, immutable bool) error {
@@ -118,7 +119,8 @@ func inspect(ctx context.Context, path string, immutable bool) error {
 		return err
 	}
 	defer db.Close()
-	return checkSchema(ctx, db)
+	_, err = readSchemaVersion(ctx, db)
+	return err
 }
 
 func transaction(ctx context.Context, path, mode string, initialize bool, work func(*sql.Tx) error) error {
@@ -134,11 +136,19 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 	defer tx.Rollback()
 	if initialize {
 		identity := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, schemaVersion)
-		if _, err := tx.ExecContext(ctx, schema+identity); err != nil {
+		if _, err := tx.ExecContext(ctx, schema+coverageSchema+identity); err != nil {
 			return err
 		}
-	} else if err := checkSchema(ctx, tx); err != nil {
-		return err
+	} else {
+		version, err := readSchemaVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if mode == "rw" && version == legacyVersion {
+			if err := migrateCoverage(ctx, tx); err != nil {
+				return err
+			}
+		}
 	}
 	if err := work(tx); err != nil {
 		return err
@@ -167,7 +177,7 @@ func importTransaction(ctx context.Context, path string, work func(*sql.Tx) erro
 	return transaction(ctx, path, "rw", false, work)
 }
 
-// Publish only a complete first import. A concurrent creator can then use
+// Publish only a committed transaction. A concurrent creator can then use
 // the winning database without replacing it.
 func create(ctx context.Context, path string, work func(*sql.Tx) error) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".tgsh-archive-*.sqlite")

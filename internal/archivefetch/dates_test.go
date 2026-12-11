@@ -12,6 +12,7 @@ func TestDateRange(t *testing.T) {
 		{"2026-03-08", "America/New_York", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z"},
 		{"2026-11-01", "America/New_York", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z"},
 		{"2018-11-04", "America/Sao_Paulo", "2018-11-04T03:00:00Z", "2018-11-05T02:00:00Z"},
+		{"2036-12-31", "Australia/Sydney", "2036-12-30T13:00:00Z", "2036-12-31T13:00:00Z"},
 	} {
 		t.Run(test.day, func(t *testing.T) {
 			dates, err := parseDates(test.day, test.day, test.zone)

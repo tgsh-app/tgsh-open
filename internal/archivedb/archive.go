@@ -40,20 +40,38 @@ type View struct {
 }
 
 func Import(ctx context.Context, path, source, exportPath string) (ImportResult, error) {
-	return importExport(ctx, path, source, exportPath, false)
+	return ImportWithOptions(ctx, path, source, exportPath, ImportOptions{})
 }
 
-// ImportFetched imports a staged gotd export and requires every attachment to be stored.
-func ImportFetched(ctx context.Context, path, exportPath string) (ImportResult, error) {
-	return importExport(ctx, path, gotd, exportPath, true)
+type ImportOptions struct {
+	Account string
+	Window
+	ConfirmComplete bool
 }
 
-func importExport(ctx context.Context, path, source, exportPath string, requireFiles bool) (ImportResult, error) {
+func ImportWithOptions(ctx context.Context, path, source, exportPath string, opts ImportOptions) (ImportResult, error) {
+	o := CoverageObservation{Source: source, Origin: "import", Outcome: "saved",
+		CoverageScope: CoverageScope{Account: opts.Account}, RangeOrigin: "unknown"}
+	if opts.Window != (Window{}) {
+		dates, err := opts.Window.parse()
+		if err != nil {
+			return ImportResult{}, err
+		}
+		bounds := dates.Bounds()
+		o.Window, o.RangeOrigin, o.Interval = opts.Window, "declared", &bounds
+	}
+	if opts.ConfirmComplete && (o.Interval == nil || strings.TrimSpace(opts.Account) == "") {
+		return ImportResult{}, errors.New("--confirm-complete requires --account, --from, --to and --timezone")
+	}
+	return importExport(ctx, path, exportPath, o, opts.ConfirmComplete)
+}
+
+func importExport(ctx context.Context, path, exportPath string, coverage CoverageObservation, confirm bool) (ImportResult, error) {
 	if strings.TrimSpace(path) == "" || strings.TrimSpace(exportPath) == "" {
 		return ImportResult{}, errors.New("archive import requires --db FILE and one export JSON file")
 	}
 	var parse func(json.RawMessage) (int64, Observation, error)
-	switch source {
+	switch coverage.Source {
 	case gotd:
 		parse = parseGotd
 	case desktop:
@@ -67,15 +85,24 @@ func importExport(ctx context.Context, path, source, exportPath string, requireF
 		return ImportResult{}, fmt.Errorf("open export directory: %w", err)
 	}
 	defer root.Close()
-	e, err := readExport(root, filepath.Base(exportPath), source)
+	e, err := readExport(root, filepath.Base(exportPath), coverage.Source)
 	if err != nil {
 		return ImportResult{}, err
 	}
+	header := Window{From: e.channel.From, To: e.channel.To, Timezone: e.channel.Timezone}
+	live := coverage.Origin == "live"
+	if live && (coverage.ChannelID != e.id || coverage.Window != header) {
+		return ImportResult{}, errors.New("staged export does not match the verified fetch scope")
+	}
+	if coverage.Interval == nil {
+		setSavedWindow(&coverage, header, "export_header")
+	}
+	coverage.ChannelID = e.id
 	var result ImportResult
 	err = importTransaction(ctx, path, func(tx *sql.Tx) error {
 		// This callback may run again if another import first publishes the
 		// archive at the requested path.
-		result = ImportResult{ChannelID: e.id, Source: source}
+		result = ImportResult{ChannelID: e.id, Source: coverage.Source}
 		if err := writeChannel(ctx, tx, e.id, e.channel); err != nil {
 			return err
 		}
@@ -92,6 +119,10 @@ func importExport(ctx context.Context, path, source, exportPath string, requireF
 				result.SkippedService++
 				continue
 			}
+			if (live || coverage.RangeOrigin == "declared") &&
+				(observation.Date < coverage.Interval.Start || observation.Date >= coverage.Interval.End) {
+				return fmt.Errorf("messages row %d: timestamp falls outside the archive date range", i+1)
+			}
 			if _, duplicate := seen[id]; duplicate {
 				return fmt.Errorf("messages row %d: duplicate message ID", i+1)
 			}
@@ -100,7 +131,7 @@ func importExport(ctx context.Context, path, source, exportPath string, requireF
 			if err != nil {
 				return fmt.Errorf("messages row %d: %w", i+1, err)
 			}
-			if a := observation.Attachment; requireFiles && a != nil && a.Status != stored {
+			if a := observation.Attachment; live && a != nil && a.Status != stored {
 				return fmt.Errorf("messages row %d: staged attachment is unavailable", i+1)
 			}
 			if err := writeMessage(ctx, tx, e.id, id, observation, data); err != nil {
@@ -118,7 +149,20 @@ func importExport(ctx context.Context, path, source, exportPath string, requireF
 				}
 			}
 		}
-		return nil
+		o := coverage
+		if confirm {
+			o.Outcome = "complete"
+			if result.Messages == 0 {
+				o.Outcome = "empty"
+			}
+		}
+		if live {
+			return finishFetch(ctx, tx, o.ID, o.Outcome)
+		}
+		if err := setSavedID(&o); err != nil {
+			return err
+		}
+		return writeCoverage(ctx, tx, o)
 	})
 	if err != nil {
 		return ImportResult{}, err
