@@ -26,6 +26,9 @@ const usage = `Usage:
   tgsh-open archive fetch --db FILE --account LABEL --channel USERNAME
                           --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
+  tgsh-open archive update --db FILE --account LABEL --channel USERNAME
+                           --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
   tgsh-open archive import --db FILE --source gotd|desktop [--account LABEL]
                            [--from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA] [--confirm-complete] EXPORT.json
   tgsh-open archive coverage --db FILE --channel ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
