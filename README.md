@@ -12,6 +12,8 @@
 
 Export the main chat list and archived chats for any of your accounts as a JSON file. Open it offline, find a chat by name or ID, or compare the lists from two accounts. For example, you can see which channels appear in both lists. Each file tells you when it was collected and whether the list is complete.
 
+You can also turn a public channel export into a local SQLite archive. Read the messages and recover the actual files offline. [Build an archive from an export](#archive-public-channel-history-offline).
+
 ## Try it with sample data
 
 Build the program from source with Go 1.26 or later.
@@ -53,6 +55,28 @@ For `sample-a`, `last_attempt` reports the latest finish time and `partial/read_
 For direct SQLite queries, use `SELECT * FROM dialogs WHERE profile = 'sample-a'` to read the current complete list. The `known_dialogs` table retains values by `(profile, peer_type, peer_id)` so optional fields can carry forward when a dialog returns to the list. IDs and unread counts are stored as text to preserve their exact values. `observations` stores the summaries of imported snapshots.
 
 Databases from the schema v1 development build require reimporting the original snapshots into a new database path.
+
+## Archive public channel history offline
+
+Start with a JSON export of an individual public channel from Telegram Desktop and keep its media files next to it in the export directory. You can also import JSON from a gotd exporter that writes the format described below. Use the same archive file to combine exports with the same numeric channel ID. The commands work entirely offline with files you already have. Use a new SQLite path for the first import and keep it separate from the inventory database.
+
+```bash
+mkdir -p var
+./tgsh-open archive import --db var/history.sqlite --source gotd /path/to/gotd/export.json
+./tgsh-open archive import --db var/history.sqlite --source desktop /path/to/desktop/result.json
+./tgsh-open archive show --db var/history.sqlite --channel 725
+./tgsh-open archive extract --db var/history.sqlite --channel 725 --message 2 > var/attachment.bin
+```
+
+Replace `725` and `2` with the channel and message IDs from your exports. Desktop text formatting is flattened to plain text, and Desktop service messages are skipped and counted in the import summary. Unix timestamps supply the message dates. Each import is atomic, and importing the same observations again leaves the archive contents the same.
+
+`archive show` returns JSON ordered by message ID with source observations and attachment metadata, including SHA-256 for stored files. When message observations differ, gotd takes precedence over Desktop. The preferred attachment is chosen independently, with stored bytes first, then the same source preference. Within a source, a stable digest breaks ties. The `observations` array retains distinct values from both sources. `archive extract` writes the preferred file's raw bytes to stdout, using the destination you choose when redirecting it.
+
+Each message can have one primary photo or file. The importer skips gotd link previews as attachments and ignores Desktop thumbnails. An attachment has status `stored` when its bytes are in SQLite, `omitted` when the export leaves out the path or uses a recognized English Desktop placeholder (`File not included`, `File exceeds maximum size`, or `File unavailable`), and `missing` when a valid relative path has no file. The import summary counts each status for the current export.
+
+Keep the files relative to the JSON directory, with slash-separated paths. Illegal paths, symlink escapes, non-regular files, malformed input, and size mismatches fail the import. Each JSON export can be up to 32 MiB, and each actual attachment up to 64 MiB. The exported original filename is kept as metadata. Creating an archive requires hard-link support in its destination directory.
+
+For gotd input, use an export with `channel`, `channel_id`, and a `messages` array. Each message contains numeric `id` and Unix `date` plus string `text`. For a photo or document, include `media` (`photo` or `document`), its relative `file` path if available, its `size` in bytes, and optionally `original_name`. The top-level `from`, `to`, and `timezone` are kept when present.
 
 ## Save your own chat list
 
