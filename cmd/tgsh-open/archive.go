@@ -17,7 +17,7 @@ import (
 
 func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("archive requires fetch, import, show or extract"))
+		return finish(errors.New("archive requires fetch, import, show, search, context or extract"))
 	}
 	switch args[0] {
 	case "fetch":
@@ -30,14 +30,32 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	flags.SetOutput(io.Discard)
 	path := flags.String("db", "", "local archive SQLite file")
 	var source, channel, message string
+	var search archivedb.SearchOptions
+	var before, after int
 	switch args[0] {
 	case "import":
 		flags.StringVar(&source, "source", "", "gotd or desktop")
-	case "show", "extract":
+	case "show", "context", "extract":
 		flags.StringVar(&channel, "channel", "", "positive decimal channel ID")
-		if args[0] == "extract" {
+		if args[0] != "show" {
 			flags.StringVar(&message, "message", "", "positive decimal message ID")
 		}
+		if args[0] == "context" {
+			flags.IntVar(&before, "before", archivedb.DefaultContextCount, "number of earlier archived messages")
+			flags.IntVar(&after, "after", archivedb.DefaultContextCount, "number of later archived messages")
+		}
+	case "search":
+		flags.StringVar(&search.Query, "query", "", "case-insensitive substring in text or attachment names")
+		flags.Func("channel", "optional positive decimal channel ID", func(value string) error {
+			id, err := archiveID(value, "--channel")
+			search.Channel = id
+			return err
+		})
+		flags.StringVar(&search.From, "from", "", "first local date (YYYY-MM-DD)")
+		flags.StringVar(&search.To, "to", "", "last local date (YYYY-MM-DD)")
+		flags.StringVar(&search.Timezone, "timezone", "", "IANA time zone for date bounds (default UTC)")
+		flags.StringVar(&search.Kind, "kind", "", "attachment kind (photo or document)")
+		flags.IntVar(&search.Limit, "limit", archivedb.DefaultSearchLimit, "maximum number of posts")
 	default:
 		return finish(fmt.Errorf("unknown archive command %q; run tgsh-open archive help", args[0]))
 	}
@@ -61,16 +79,30 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	if flags.NArg() != 0 {
 		return finish(fmt.Errorf("archive %s accepts flags only", args[0]))
 	}
+	if args[0] == "search" {
+		result, err := archivedb.Search(ctx, *path, search)
+		if err != nil {
+			return finish(err)
+		}
+		return finish(inventory.WriteJSON(out, result))
+	}
 	channelID, err := archiveID(channel, "--channel")
 	if err != nil {
 		return finish(err)
 	}
-	if args[0] == "extract" {
+	if args[0] == "extract" || args[0] == "context" {
 		messageID, err := archiveID(message, "--message")
 		if err != nil {
 			return finish(err)
 		}
-		return finish(archivedb.Extract(ctx, *path, channelID, messageID, out))
+		if args[0] == "extract" {
+			return finish(archivedb.Extract(ctx, *path, channelID, messageID, out))
+		}
+		result, err := archivedb.Context(ctx, *path, channelID, messageID, before, after)
+		if err != nil {
+			return finish(err)
+		}
+		return finish(inventory.WriteJSON(out, result))
 	}
 	view, err := archivedb.Show(ctx, *path, channelID)
 	if err != nil {

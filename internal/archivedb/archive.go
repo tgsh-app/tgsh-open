@@ -177,7 +177,14 @@ func Show(ctx context.Context, path string, channel int64) (View, error) {
 		if len(view.ChannelSources) == 0 {
 			return errors.New("channel is not in the archive")
 		}
-		return readMessages(ctx, tx, &view)
+		rows, err := tx.QueryContext(ctx, `
+			SELECT message_id, `+observationColumns+`
+			FROM message_observations WHERE channel_id = ? ORDER BY message_id, `+observationOrder, channel)
+		if err != nil {
+			return err
+		}
+		view.Messages, err = readMessages(rows)
+		return err
 	})
 	if err != nil {
 		return View{}, err
@@ -207,15 +214,13 @@ func readChannelSources(ctx context.Context, tx *sql.Tx, view *View) error {
 // a stable tie breaker for distinct observations from the same source.
 const observationOrder = "source DESC, digest"
 
-func readMessages(ctx context.Context, tx *sql.Tx, view *View) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT message_id, source, date, text, media, file_status, file_path, original_name,
-			mime_type, size, width, height, coalesce(sha256, '')
-		FROM message_observations WHERE channel_id = ? ORDER BY message_id, `+observationOrder, view.ChannelID)
-	if err != nil {
-		return err
-	}
+const attachmentColumns = `media, file_status, file_path, original_name,
+	mime_type, size, width, height, coalesce(sha256, '')`
+const observationColumns = "source, date, text, " + attachmentColumns
+
+func readMessages(rows *sql.Rows) ([]Message, error) {
 	defer rows.Close()
+	messages := []Message{}
 	var message *Message
 	for rows.Next() {
 		var id int64
@@ -223,15 +228,15 @@ func readMessages(ctx context.Context, tx *sql.Tx, view *View) error {
 		var a Attachment
 		if err := rows.Scan(&id, &o.Source, &o.Date, &o.Text, &o.Media, &a.Status,
 			&a.Path, &a.OriginalName, &a.MIMEType, &a.Size, &a.Width, &a.Height, &a.SHA256); err != nil {
-			return err
+			return nil, err
 		}
 		if a.Status != "" {
 			a.Kind = o.Media
 			o.Attachment = &a
 		}
 		if message == nil || message.ID != id {
-			view.Messages = append(view.Messages, Message{ID: id, Date: o.Date, Text: o.Text, Media: o.Media})
-			message = &view.Messages[len(view.Messages)-1]
+			messages = append(messages, Message{ID: id, Date: o.Date, Text: o.Text, Media: o.Media})
+			message = &messages[len(messages)-1]
 		}
 		message.Observations = append(message.Observations, o)
 		if o.Attachment != nil && (message.Attachment == nil ||
@@ -239,7 +244,7 @@ func readMessages(ctx context.Context, tx *sql.Tx, view *View) error {
 			message.Attachment = o.Attachment
 		}
 	}
-	return rows.Err()
+	return messages, rows.Err()
 }
 
 // Extract writes the preferred stored attachment to out without consulting

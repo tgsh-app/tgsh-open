@@ -28,6 +28,10 @@ const usage = `Usage:
                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
   tgsh-open archive import --db FILE --source gotd|desktop EXPORT.json
   tgsh-open archive show --db FILE --channel ID
+  tgsh-open archive search --db FILE --query TEXT [--channel ID]
+                           [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--timezone IANA]
+                           [--kind photo|document] [--limit N]
+  tgsh-open archive context --db FILE --channel ID --message ID [--before N] [--after N]
   tgsh-open archive extract --db FILE --channel ID --message ID
 
 Output is JSON except for archive extract, which writes raw bytes.
