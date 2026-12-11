@@ -23,6 +23,9 @@ const usage = `Usage:
   tgsh-open compare FIRST_FILE SECOND_FILE
   tgsh-open db import --db FILE --profile LABEL [--bind-owner ID] SNAPSHOT.json
   tgsh-open db show --db FILE --profile LABEL
+  tgsh-open archive fetch --db FILE --account LABEL --channel USERNAME
+                          --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                          [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
   tgsh-open archive import --db FILE --source gotd|desktop EXPORT.json
   tgsh-open archive show --db FILE --channel ID
   tgsh-open archive extract --db FILE --channel ID --message ID
@@ -54,7 +57,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 		return runDB(ctx, args[1:], out)
 	}
 	if args[0] == "archive" {
-		return runArchive(ctx, args[1:], out)
+		return runArchive(ctx, args[1:], out, diagnostics)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(diagnostics)

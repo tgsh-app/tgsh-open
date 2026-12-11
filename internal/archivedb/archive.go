@@ -40,6 +40,15 @@ type View struct {
 }
 
 func Import(ctx context.Context, path, source, exportPath string) (ImportResult, error) {
+	return importExport(ctx, path, source, exportPath, false)
+}
+
+// ImportFetched imports a staged gotd export and requires every attachment to be stored.
+func ImportFetched(ctx context.Context, path, exportPath string) (ImportResult, error) {
+	return importExport(ctx, path, gotd, exportPath, true)
+}
+
+func importExport(ctx context.Context, path, source, exportPath string, requireFiles bool) (ImportResult, error) {
 	if strings.TrimSpace(path) == "" || strings.TrimSpace(exportPath) == "" {
 		return ImportResult{}, errors.New("archive import requires --db FILE and one export JSON file")
 	}
@@ -90,6 +99,9 @@ func Import(ctx context.Context, path, source, exportPath string) (ImportResult,
 			data, err := readAttachment(root, observation.Attachment)
 			if err != nil {
 				return fmt.Errorf("messages row %d: %w", i+1, err)
+			}
+			if a := observation.Attachment; requireFiles && a != nil && a.Status != stored {
+				return fmt.Errorf("messages row %d: staged attachment is unavailable", i+1)
 			}
 			if err := writeMessage(ctx, tx, e.id, id, observation, data); err != nil {
 				return fmt.Errorf("store messages row %d: %w", i+1, err)

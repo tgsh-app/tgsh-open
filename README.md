@@ -12,7 +12,7 @@
 
 Export the main chat list and archived chats for any of your accounts as a JSON file. Open it offline, find a chat by name or ID, or compare the lists from two accounts. For example, you can see which channels appear in both lists. Each file tells you when it was collected and whether the list is complete.
 
-You can also turn a public channel export into a local SQLite archive. Read the messages and recover the actual files offline. [Build an archive from an export](#archive-public-channel-history-offline).
+Fetch a public channel by username or import an existing export into a local SQLite archive. Read its messages and extract attachments offline. [Archive a public channel](#archive-public-channel-history-offline).
 
 ## Try it with sample data
 
@@ -58,7 +58,19 @@ Databases from the schema v1 development build require reimporting the original 
 
 ## Archive public channel history offline
 
-Start with a JSON export of an individual public channel from Telegram Desktop and keep its media files next to it in the export directory. You can also import JSON from a gotd exporter that writes the format described below. Use the same archive file to combine exports with the same numeric channel ID. The commands work entirely offline with files you already have. Use a new SQLite path for the first import and keep it separate from the inventory database.
+Use a separate SQLite file for channel history. Fetch from Telegram with an existing [file-backed gotd/cli user session](#save-your-own-chat-list).
+
+```bash
+mkdir -p var
+./tgsh-open archive fetch --db var/history.sqlite --account default --channel @PUBLIC_USERNAME \
+  --from 2026-01-01 --to 2026-01-07 --timezone Europe/Berlin
+```
+
+Supply the public broadcast channel's username, with an optional `@`. Fetch reads the channel without joining it. Both dates are inclusive calendar days in the specified IANA time zone. The bounds must fit signed 32-bit Unix seconds. `--account` selects one session. Add `--config FILE` for a custom gotd/cli YAML path and `--expect-owner ID` to check the session's Telegram user ID. Application credentials are read from YAML or `APP_ID` and `APP_HASH`, as with `collect`. SOCKS5 settings come from `--proxy URL`, then `TG_PROXY`, then the account configuration. The default `--timeout` is five minutes. Telegram flood waits are reported and honored when time remains for a retry.
+
+Fetch saves plain text, the largest downloadable photo, and the primary document. Link previews are recorded without files. Service entries are skipped and counted. Alternate video qualities and cover thumbnails are outside this first version. Unsupported primary media, failed or incomplete downloads, and expired file references fail the fetch. JSON and attachments are staged privately in the system temp directory (`TMPDIR` on Unix) and removed on exit. SQLite is updated atomically after the full read succeeds. Fetch returns the import summary with the numeric channel ID and counts. Use that ID to read the archive offline.
+
+You can also import JSON and media from an individual Telegram Desktop public channel export or from a gotd exporter using the format below. Use the same SQLite archive to combine observations for the same numeric channel ID. The following commands use only local files.
 
 ```bash
 mkdir -p var
@@ -68,7 +80,7 @@ mkdir -p var
 ./tgsh-open archive extract --db var/history.sqlite --channel 725 --message 2 > var/attachment.bin
 ```
 
-Replace `725` and `2` with the channel and message IDs from your exports. Desktop text formatting is flattened to plain text, and Desktop service messages are skipped and counted in the import summary. Unix timestamps supply the message dates. Each import is atomic, and importing the same observations again leaves the archive contents the same.
+Replace `725` and `2` with the channel and message IDs in your archive. Desktop text formatting is flattened to plain text, and Desktop service messages are skipped and counted in the import summary. Unix timestamps supply the message dates. Each import is atomic, and importing the same observations again leaves the archive contents the same.
 
 `archive show` returns JSON ordered by message ID with source observations and attachment metadata, including SHA-256 for stored files. When message observations differ, gotd takes precedence over Desktop. The preferred attachment is chosen independently, with stored bytes first, then the same source preference. Within a source, a stable digest breaks ties. The `observations` array retains distinct values from both sources. `archive extract` writes the preferred file's raw bytes to stdout, using the destination you choose when redirecting it.
 

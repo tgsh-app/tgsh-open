@@ -158,7 +158,7 @@ func TestImportRollback(t *testing.T) {
 	writeFixture(t, filepath.Join(dir, "ok.bin"), "test")
 	writeFixture(t, filepath.Join(dir, "subdir", "child.bin"), "test")
 	large := writeFixture(t, filepath.Join(dir, "large.bin"), "")
-	if err := os.Truncate(large, maxFile+1); err != nil {
+	if err := os.Truncate(large, MaxAttachmentBytes+1); err != nil {
 		t.Fatal(err)
 	}
 	outside := writeFixture(t, filepath.Join(t.TempDir(), "outside.bin"), "test")
@@ -242,7 +242,7 @@ func TestMalformedDesktopExport(t *testing.T) {
 		})
 	}
 	input := writeFixture(t, filepath.Join(dir, "large.json"), "")
-	if err := os.Truncate(input, maxJSON+1); err != nil {
+	if err := os.Truncate(input, MaxExportBytes+1); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Import(t.Context(), path, desktop, input)

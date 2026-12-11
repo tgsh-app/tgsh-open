@@ -13,8 +13,6 @@ import (
 	"github.com/tgsh-app/tgsh-open"
 	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 
-	"github.com/gotd/td/telegram"
-	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/telegram/message/peer"
 	"github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/tg"
@@ -29,38 +27,16 @@ type Options struct {
 }
 
 func Collect(ctx context.Context, opts Options, diagnostics io.Writer) (*inventory.Observation, error) {
-	if opts.ExpectedOwner != "" && !inventory.ValidID(opts.ExpectedOwner) {
-		return nil, errors.New("--expect-owner must be a positive decimal inventory ID")
+	if err := gotdconfig.ValidateExpectedOwner(opts.ExpectedOwner); err != nil {
+		return nil, err
 	}
 	if opts.Limit < 0 {
 		return nil, errors.New("--limit must be nonnegative")
 	}
-	acc, path, err := gotdconfig.Select(opts.Config, opts.Account)
+	client, err := gotdconfig.NewClient(ctx, opts.Config, opts.Account, opts.Proxy)
 	if err != nil {
 		return nil, err
 	}
-	storage, err := loadSession(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	id, hash, err := acc.Credentials()
-	if err != nil {
-		return nil, err
-	}
-	resolver, err := resolver(acc.Proxy, opts.Proxy)
-	if err != nil {
-		return nil, err
-	}
-	settings := telegram.Options{
-		Device:         telegram.DeviceTDesktopWindows(),
-		SessionStorage: storage,
-		Resolver:       resolver,
-		NoUpdates:      true,
-	}
-	if acc.Test {
-		settings.DCList = dcs.Test()
-	}
-	client := telegram.NewClient(id, hash, settings)
 	return observe(ctx, client, opts, diagnostics)
 }
 
@@ -74,16 +50,12 @@ func observe(ctx context.Context, client connection, opts Options, diagnostics i
 	var observation *inventory.Observation
 	err := client.Run(ctx, func(ctx context.Context) error {
 		started := time.Now().UTC()
-		self, err := client.Self(ctx)
-		if err != nil {
-			return fmt.Errorf("read self with the selected session: %w", err)
-		}
-		if self == nil || self.ID <= 0 || self.Bot {
-			return errors.New("selected session did not resolve to a valid user account")
-		}
-		owner := strconv.FormatInt(self.ID, 10)
-		if opts.ExpectedOwner != "" && owner != opts.ExpectedOwner {
+		owner, err := gotdconfig.ConfirmOwner(ctx, client, opts.ExpectedOwner)
+		if errors.Is(err, gotdconfig.ErrOwnerMismatch) {
 			return fmt.Errorf("owner mismatch: got %s, expected %s", owner, opts.ExpectedOwner)
+		}
+		if err != nil {
+			return err
 		}
 
 		main := readFolder(ctx, client.API(), 0, opts.Limit)
