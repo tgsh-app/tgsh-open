@@ -50,7 +50,9 @@ For `sample-a`, `last_attempt` reports the latest finish time and `partial/read_
 
 `db import` returns JSON with the observation and a status of `published`, `partial`, `stale` (an older complete snapshot), or `replay` (the same file bytes). Each successful outcome exits with code `0`. Different bytes at the same finish instant for a profile cause an error. A complete snapshot can update the list if it is newer than the last complete snapshot, even after a more recent partial attempt. `db show` opens an existing database read-only. Errors go to stderr with exit code `1`.
 
-For direct SQLite queries, `dialogs` stores the published rows keyed by `(profile, peer_type, peer_id)`. IDs and unread counts are stored as text to preserve their exact values. `observations` stores the summaries of imported snapshots.
+For direct SQLite queries, use `SELECT * FROM dialogs WHERE profile = 'sample-a'` to read the current complete list. The `known_dialogs` table retains values by `(profile, peer_type, peer_id)` so optional fields can carry forward when a dialog returns to the list. IDs and unread counts are stored as text to preserve their exact values. `observations` stores the summaries of imported snapshots.
+
+Databases from the schema v1 development build require reimporting the original snapshots into a new database path.
 
 ## Save your own chat list
 

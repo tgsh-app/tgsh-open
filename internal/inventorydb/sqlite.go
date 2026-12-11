@@ -4,21 +4,29 @@ package inventorydb
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const (
 	applicationID = 0x5447494E // TGIN
-	schemaVersion = 1
+	schemaVersion = 2
 )
+
+// On Unix, closing a raw file descriptor can release SQLite locks held by this
+// process on the same file. Read the recovery header with no connections open.
+var sqliteFiles sync.RWMutex
 
 const schema = `
 CREATE TABLE profiles (
@@ -37,7 +45,7 @@ CREATE TABLE observations (
 
 CREATE INDEX observations_complete ON observations(profile, finished_key) WHERE complete = 1;
 
-CREATE TABLE dialogs (
+CREATE TABLE known_dialogs (
     profile TEXT NOT NULL,
     finished_key TEXT NOT NULL,
     peer_type TEXT NOT NULL,
@@ -53,6 +61,15 @@ CREATE TABLE dialogs (
     PRIMARY KEY (profile, peer_type, peer_id),
     FOREIGN KEY (profile, finished_key) REFERENCES observations(profile, finished_key)
 ) STRICT;
+
+CREATE INDEX known_dialogs_by_snapshot ON known_dialogs(profile, finished_key);
+
+CREATE VIEW dialogs AS
+SELECT d.* FROM profiles AS p JOIN known_dialogs AS d
+ON d.profile = p.profile AND d.finished_key = (
+    SELECT max(o.finished_key) FROM observations AS o
+    WHERE o.profile = p.profile AND o.complete = 1
+);
 `
 
 func open(path string, write bool) (*sql.DB, error) {
@@ -88,13 +105,17 @@ type queryRower interface {
 }
 
 func checkSchema(ctx context.Context, db queryRower) error {
-	var app, version int
+	var app, version int32
 	err := db.QueryRowContext(ctx,
 		"SELECT application_id, user_version FROM pragma_application_id(), pragma_user_version()").
 		Scan(&app, &version)
 	if err != nil {
 		return fmt.Errorf("read SQLite schema version: %w", err)
 	}
+	return checkIdentity(app, version)
+}
+
+func checkIdentity(app, version int32) error {
 	if app != applicationID {
 		return errors.New("SQLite file does not belong to tgsh-open inventory")
 	}
@@ -106,12 +127,36 @@ func checkSchema(ctx context.Context, db queryRower) error {
 
 // Inspect the schema in read-only mode before taking a write lock.
 func inspect(ctx context.Context, path string) error {
+	sqliteFiles.RLock()
+	defer sqliteFiles.RUnlock()
 	db, err := open(path, false)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	return checkSchema(ctx, db)
+}
+
+// Read the page-one header without entering SQLite's recovery path.
+func checkRecoveryHeader(path string) error {
+	sqliteFiles.Lock()
+	defer sqliteFiles.Unlock()
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	// See https://www.sqlite.org/fileformat2.html#the_database_header.
+	var header [100]byte
+	if _, err := io.ReadFull(f, header[:]); err != nil {
+		return err
+	}
+	if string(header[:16]) != "SQLite format 3\x00" || header[18] != 1 || header[19] != 1 {
+		return errors.New("invalid SQLite rollback-mode header")
+	}
+	version := int32(binary.BigEndian.Uint32(header[60:64]))
+	app := int32(binary.BigEndian.Uint32(header[68:72]))
+	return checkIdentity(app, version)
 }
 
 // Build a new database privately and publish it only if the path is still free.
@@ -136,6 +181,8 @@ func create(ctx context.Context, path string, write func(*sql.Tx) error) error {
 }
 
 func writeTransaction(ctx context.Context, path string, initialize bool, write func(*sql.Tx) error) error {
+	sqliteFiles.RLock()
+	defer sqliteFiles.RUnlock()
 	db, err := open(path, true)
 	if err != nil {
 		return err
@@ -180,7 +227,13 @@ func importTransaction(ctx context.Context, path, bindOwner string, write func(*
 		err = inspect(ctx, path)
 	}
 	if err != nil {
-		return err
+		var sqliteErr *sqlite.Error
+		if !errors.As(err, &sqliteErr) || sqliteErr.Code() != sqlite3.SQLITE_READONLY_ROLLBACK {
+			return err
+		}
+		if err := checkRecoveryHeader(path); err != nil {
+			return fmt.Errorf("verify database before SQLite rollback: %w", err)
+		}
 	}
 	return writeTransaction(ctx, path, false, write)
 }

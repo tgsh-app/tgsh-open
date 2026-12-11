@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -15,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/tgsh-app/tgsh-open"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const examples = "../../docs/contracts/inventory-v1/examples"
@@ -140,9 +143,18 @@ func TestPublishTypedRowsAndEmptyComplete(t *testing.T) {
 	o := snapshot(t, "a-complete")
 	old := o.Folders.Main.Dialogs[1]
 	unread := json.Number("18446744073709551616")
+	username, pinned, muted := "sample_a", true, false
+	old.Username, old.Pinned, old.Muted = &username, &pinned, &muted
 	old.Unread = &unread
 	o.Folders.Main.Dialogs[1] = old
 	importStatus(t, db, "A", "101", save(t, o), "published")
+
+	b := snapshot(t, "b-complete")
+	bUsername := "sample_b"
+	b.Folders.Main.Dialogs[0].Key = old.Key // The same typed key in a different profile.
+	b.Folders.Main.Dialogs[0].Username = &bUsername
+	importStatus(t, db, "B", "202", save(t, b), "published")
+	bView := view(t, db, "B")
 
 	o.FinishedAt = "2026-12-10T09:00:11Z"
 	o.Folders.Main.Count = "1"
@@ -179,6 +191,28 @@ WHERE profile = 'A' AND peer_type = 'chat' AND peer_id = '733'`).Scan(&peerType,
 		got.Dialogs == nil || len(got.Dialogs) != 0 {
 		t.Fatalf("empty complete: %+v", got)
 	}
+	conn, err = open(db, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var aRows, bRows int
+	err = conn.QueryRow(`SELECT count(*) FILTER (WHERE profile = 'A'),
+    count(*) FILTER (WHERE profile = 'B') FROM dialogs`).Scan(&aRows, &bRows)
+	conn.Close()
+	if err != nil || aRows != 0 || bRows != 3 {
+		t.Fatalf("direct rows after disappearance: A = %d, B = %d, %v", aRows, bRows, err)
+	}
+
+	o.FinishedAt = "2026-12-10T09:00:13Z"
+	o.Folders.Main.Count = "1"
+	o.Folders.Main.Dialogs = []inventory.Dialog{{Key: old.Key, Kind: old.Kind}}
+	importStatus(t, db, "A", "", save(t, o), "published")
+	if got, want := view(t, db, "A").Dialogs, []inventory.LocatedDialog{{Folder: "main", Dialog: old}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("returning rows = %+v, want %+v", got, want)
+	}
+	if got := view(t, db, "B"); !reflect.DeepEqual(got, bView) {
+		t.Fatalf("profile B changed: %+v", got)
+	}
 }
 
 func TestFinishTimeOrder(t *testing.T) {
@@ -209,7 +243,8 @@ func TestFinishTimeOrder(t *testing.T) {
 
 func TestRejectUnsupportedDatabases(t *testing.T) {
 	for _, tt := range []struct{ name, setup, message string }{
-		{"foreign", "CREATE TABLE unrelated(x)", "does not belong"},
+		{"foreign", "", "does not belong"},
+		{"candidate-v1", fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = 1", applicationID), "schema version 1"},
 		{"version", fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = 99", applicationID), "schema version 99"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -218,7 +253,8 @@ func TestRejectUnsupportedDatabases(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = conn.Exec(tt.setup)
+			_, err = conn.Exec(`CREATE TABLE observations(summary_json TEXT);
+INSERT INTO observations VALUES ('committed'); ` + tt.setup)
 			conn.Close()
 			if err != nil {
 				t.Fatal(err)
@@ -233,8 +269,92 @@ func TestRejectUnsupportedDatabases(t *testing.T) {
 			if after := readBytes(t, db); !bytes.Equal(before, after) {
 				t.Fatal("unsupported database changed")
 			}
+
+			makeHotJournal(t, db)
+			before = readBytes(t, db)
+			journal := readBytes(t, db+"-journal")
+			if _, err := Import(t.Context(), db, "A", "101", sample("a-complete")); err == nil || !strings.Contains(err.Error(), tt.message) {
+				t.Fatalf("import with hot journal returned %v, want %q", err, tt.message)
+			}
+			if !bytes.Equal(before, readBytes(t, db)) || !bytes.Equal(journal, readBytes(t, db+"-journal")) {
+				t.Fatal("import changed unsupported database or journal")
+			}
 		})
 	}
+}
+
+func TestImportRecoversHotJournal(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "inventory.sqlite")
+	importStatus(t, db, "A", "101", sample("a-complete"), "published")
+	want := view(t, db, "A")
+
+	makeHotJournal(t, db)
+	before, journal := readBytes(t, db), readBytes(t, db+"-journal")
+	if _, err := Show(t.Context(), db, "A"); err == nil {
+		t.Fatal("show succeeded on a database requiring rollback")
+	}
+	if !bytes.Equal(before, readBytes(t, db)) || !bytes.Equal(journal, readBytes(t, db+"-journal")) {
+		t.Fatal("show changed the database or journal")
+	}
+
+	importStatus(t, db, "A", "", sample("a-partial"), "partial")
+	want.LastAttempt = snapshot(t, "a-partial").Summary()
+	if got := view(t, db, "A"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("view after recovery = %+v, want %+v", got, want)
+	}
+	if _, err := os.Stat(db + "-journal"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("hot journal remained after recovery: %v", err)
+	}
+}
+
+const (
+	hotJournalDBEnv = "TGSH_OPEN_TEST_HOT_JOURNAL_DB"
+	hotJournalExit  = 42
+	spillMarker     = "interrupted inventory write"
+)
+
+func makeHotJournal(t *testing.T, path string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHotJournalWriter$")
+	cmd.Env = append(os.Environ(), hotJournalDBEnv+"="+path)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != hotJournalExit {
+		t.Fatalf("interrupted writer: %v\n%s", err, out)
+	}
+	if !bytes.Contains(readBytes(t, path), []byte(spillMarker)) {
+		t.Fatal("uncommitted update never reached the database file")
+	}
+	var sqliteErr *sqlite.Error
+	if err := inspect(t.Context(), path); !errors.As(err, &sqliteErr) || sqliteErr.Code() != sqlite3.SQLITE_READONLY_ROLLBACK {
+		t.Fatalf("read-only inspect: %v, want SQLITE_READONLY_ROLLBACK", err)
+	}
+}
+
+func TestHotJournalWriter(t *testing.T) {
+	path := os.Getenv(hotJournalDBEnv)
+	if path == "" {
+		t.Skip("subprocess fixture")
+	}
+	conn, err := open(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.ExecContext(t.Context(), `
+PRAGMA journal_mode = DELETE;
+PRAGMA synchronous = FULL;
+PRAGMA cache_size = 1;
+PRAGMA cache_spill = ON;
+BEGIN IMMEDIATE;
+UPDATE observations SET summary_json = '`+spillMarker+`';
+CREATE TABLE spill (payload BLOB);
+WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 128)
+INSERT INTO spill SELECT zeroblob(4096) FROM n;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exit without committing, rolling back, or closing the connection.
+	os.Exit(hotJournalExit)
 }
 
 func readBytes(t *testing.T, path string) []byte {

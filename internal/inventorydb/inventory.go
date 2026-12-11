@@ -125,16 +125,16 @@ func bindProfile(ctx context.Context, tx *sql.Tx, profile, owner string, confirm
 
 func publish(ctx context.Context, tx *sql.Tx, profile, key string, folders inventory.Folders) error {
 	stmt, err := tx.PrepareContext(ctx, `
-INSERT INTO dialogs (profile, finished_key, peer_type, peer_id, folder, kind, title, username, unread, pinned, muted, forbidden)
+INSERT INTO known_dialogs (profile, finished_key, peer_type, peer_id, folder, kind, title, username, unread, pinned, muted, forbidden)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (profile, peer_type, peer_id) DO UPDATE SET
     finished_key = excluded.finished_key, folder = excluded.folder, kind = excluded.kind,
-    title = COALESCE(excluded.title, dialogs.title),
-    username = COALESCE(excluded.username, dialogs.username),
-    unread = COALESCE(excluded.unread, dialogs.unread),
-    pinned = COALESCE(excluded.pinned, dialogs.pinned),
-    muted = COALESCE(excluded.muted, dialogs.muted),
-    forbidden = COALESCE(excluded.forbidden, dialogs.forbidden)`)
+    title = COALESCE(excluded.title, known_dialogs.title),
+    username = COALESCE(excluded.username, known_dialogs.username),
+    unread = COALESCE(excluded.unread, known_dialogs.unread),
+    pinned = COALESCE(excluded.pinned, known_dialogs.pinned),
+    muted = COALESCE(excluded.muted, known_dialogs.muted),
+    forbidden = COALESCE(excluded.forbidden, known_dialogs.forbidden)`)
 	if err != nil {
 		return err
 	}
@@ -150,8 +150,7 @@ ON CONFLICT (profile, peer_type, peer_id) DO UPDATE SET
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM dialogs WHERE profile = ? AND finished_key <> ?", profile, key)
-	return err
+	return nil
 }
 
 func Show(ctx context.Context, path, profile string) (View, error) {
@@ -166,6 +165,8 @@ func Show(ctx context.Context, path, profile string) (View, error) {
 }
 
 func show(ctx context.Context, path, profile string) (View, error) {
+	sqliteFiles.RLock()
+	defer sqliteFiles.RUnlock()
 	db, err := open(path, false)
 	if err != nil {
 		return View{}, err
