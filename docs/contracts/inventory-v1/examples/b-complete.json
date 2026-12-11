@@ -1,0 +1,41 @@
+{
+  "format": "inventory",
+  "version": 1,
+  "source": "gotd",
+  "owner_user_id": "202",
+  "started_at": "2026-12-10T09:05:00Z",
+  "finished_at": "2026-12-10T09:05:10Z",
+  "folders": {
+    "main": {
+      "status": "complete",
+      "count": 2,
+      "dialogs": [
+        {
+          "peer_type": "chat",
+          "peer_id": "744",
+          "kind": "group",
+          "title": "Клуб",
+          "forbidden": false
+        },
+        {
+          "peer_type": "user",
+          "peer_id": "733",
+          "kind": "dm",
+          "title": "Собеседник B"
+        }
+      ]
+    },
+    "archive": {
+      "status": "complete",
+      "count": 1,
+      "dialogs": [
+        {
+          "peer_type": "channel",
+          "peer_id": "1000123456",
+          "kind": "broadcast",
+          "title": "Заметки · новое имя"
+        }
+      ]
+    }
+  }
+}

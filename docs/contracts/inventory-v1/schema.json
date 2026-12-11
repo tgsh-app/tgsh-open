@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Inventory v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "source",
+    "owner_user_id",
+    "started_at",
+    "finished_at",
+    "folders"
+  ],
+  "properties": {
+    "format": {
+      "const": "inventory"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "source": {
+      "const": "gotd"
+    },
+    "owner_user_id": {
+      "$ref": "#/$defs/id"
+    },
+    "started_at": {
+      "$ref": "#/$defs/instant"
+    },
+    "finished_at": {
+      "$ref": "#/$defs/instant"
+    },
+    "folders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "main",
+        "archive"
+      ],
+      "properties": {
+        "main": {
+          "$ref": "#/$defs/folder"
+        },
+        "archive": {
+          "$ref": "#/$defs/folder"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,18}$"
+    },
+    "instant": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "dialog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peer_type",
+        "peer_id",
+        "kind"
+      ],
+      "properties": {
+        "peer_type": {
+          "enum": [
+            "user",
+            "chat",
+            "channel"
+          ]
+        },
+        "peer_id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string",
+          "pattern": "^[^@\\s]+$"
+        },
+        "unread": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "forbidden": {
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "peer_type": {
+                "const": "user"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "dm",
+                  "bot",
+                  "unknown"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "peer_type": {
+                "const": "chat"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "group",
+                  "unknown"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "peer_type": {
+                "const": "channel"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "broadcast",
+                  "supergroup",
+                  "unknown"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "folder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "count",
+        "dialogs"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "limit",
+            "read_error",
+            "not_started",
+            "inconsistent"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dialogs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dialog"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "partial"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "reason"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "const": "not_started"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "count": {
+                "const": 0
+              },
+              "dialogs": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

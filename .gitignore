@@ -1,0 +1,32 @@
+# Local runtime data and build output.
+/var/
+/dist/
+/tgsh-open
+/tgsh-open.exe
+
+# Local credentials and gotd session files.
+.env
+.env.*
+!.env.example
+gotd.yml
+gotd.yaml
+gotd.cli.yml
+gotd.cli.yaml
+gotd.session.*
+*.session
+*.session.json
+*.session-journal
+*.key
+*.pem
+
+# Local databases and export names used by the CLI documentation.
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+observation.json
+inventory.json
+inventory-*.json
+*.inventory.json
