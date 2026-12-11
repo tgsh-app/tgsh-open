@@ -108,6 +108,12 @@ type folderResult struct {
 }
 
 func readFolder(ctx context.Context, api *tg.Client, folderID, limit int) folderResult {
+	return readFolderWithFacts(ctx, api, folderID, limit, nil)
+}
+
+func readFolderWithFacts(ctx context.Context, api *tg.Client, folderID, limit int,
+	observe func(dialogs.Elem, inventory.Dialog, *bool),
+) folderResult {
 	result := folderResult{folder: inventory.Folder{
 		Status: inventory.Partial, Reason: inventory.NotStarted, Count: "0", Dialogs: []inventory.Dialog{},
 	}}
@@ -121,17 +127,34 @@ func readFolder(ctx context.Context, api *tg.Client, folderID, limit int) folder
 		if _, isFolder := elem.Dialog.(*tg.DialogFolder); isFolder {
 			return false
 		}
+		if community, isCommunity := elem.Dialog.(*tg.DialogCommunity); observe != nil && isCommunity {
+			// Communities are explicit-only. This layer has no community InputPeer,
+			// and a community ID cannot be compared to a channel ID.
+			key := dialogKey("community", community.CommunityID)
+			if _, duplicate := result.seen[key]; duplicate || !inventory.ValidID(key.PeerID) || community.Pinned != pinned {
+				inconsistent = true
+			}
+			result.seen[key] = struct{}{}
+			return false
+		}
 		row, valid := mapDialog(elem, forbidden, time.Now())
 		if !valid {
 			inconsistent = true
 			return false
 		}
 		dialog := elem.Dialog.(*tg.Dialog)
+		var archived *bool
 		if id, present := dialog.GetFolderID(); present && id != folderID {
 			inconsistent = true
+		} else if observe != nil {
+			// Both RPCs scope the response to an explicit physical folder.
+			archived = new(folderID == 1)
 		}
 		if dialog.Pinned != pinned {
 			inconsistent = true
+		}
+		if observe != nil {
+			observe(elem, row, archived)
 		}
 		if _, duplicate := result.seen[row.Key]; duplicate {
 			inconsistent = true

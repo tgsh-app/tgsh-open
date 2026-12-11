@@ -46,7 +46,7 @@ func Import(ctx context.Context, path, profile, bindOwner, snapshot string) (Imp
 
 	result := ImportResult{Profile: profile, Observation: o.Summary()}
 	key := o.FinishedAtSortKey()
-	err = importTransaction(ctx, path, bindOwner, func(tx *sql.Tx) error {
+	err = writeInventory(ctx, path, bindOwner != "", func(tx *sql.Tx) error {
 		if err := bindProfile(ctx, tx, profile, o.OwnerUserID, bindOwner != ""); err != nil {
 			return err
 		}
@@ -193,6 +193,9 @@ FROM profiles AS p WHERE p.profile = ?`, profile).Scan(&view.OwnerUserID, &lastA
 	}
 	if err != nil {
 		return View{}, err
+	}
+	if lastAttempt == nil {
+		return View{}, fmt.Errorf("profile %q has no dialog inventory snapshot; use db import to add one", profile)
 	}
 	if err := json.Unmarshal(lastAttempt, &view.LastAttempt); err != nil {
 		return View{}, err

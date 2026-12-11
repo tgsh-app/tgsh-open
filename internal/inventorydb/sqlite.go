@@ -1,4 +1,4 @@
-// Package inventorydb stores validated Inventory v1 observations in local SQLite.
+// Package inventorydb stores dialog and custom folder observations in local SQLite.
 package inventorydb
 
 import (
@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	applicationID = 0x5447494E // TGIN
-	schemaVersion = 2
+	applicationID       = 0x5447494E // TGIN
+	dialogSchemaVersion = 2
+	schemaVersion       = 3
 )
 
 // On Unix, closing a raw file descriptor can release SQLite locks held by this
@@ -105,21 +106,26 @@ type queryRower interface {
 }
 
 func checkSchema(ctx context.Context, db queryRower) error {
+	_, err := readSchemaVersion(ctx, db)
+	return err
+}
+
+func readSchemaVersion(ctx context.Context, db queryRower) (int32, error) {
 	var app, version int32
 	err := db.QueryRowContext(ctx,
 		"SELECT application_id, user_version FROM pragma_application_id(), pragma_user_version()").
 		Scan(&app, &version)
 	if err != nil {
-		return fmt.Errorf("read SQLite schema version: %w", err)
+		return 0, fmt.Errorf("read SQLite schema version: %w", err)
 	}
-	return checkIdentity(app, version)
+	return version, checkIdentity(app, version)
 }
 
 func checkIdentity(app, version int32) error {
 	if app != applicationID {
 		return errors.New("SQLite file does not belong to tgsh-open inventory")
 	}
-	if version != schemaVersion {
+	if version != dialogSchemaVersion && version != schemaVersion {
 		return fmt.Errorf("unsupported tgsh-open database schema version %d", version)
 	}
 	return nil
@@ -194,7 +200,7 @@ func writeTransaction(ctx context.Context, path string, initialize bool, write f
 	}
 	defer tx.Rollback()
 	if initialize {
-		pragmas := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, schemaVersion)
+		pragmas := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, dialogSchemaVersion)
 		if _, err := tx.ExecContext(ctx, schema+pragmas); err != nil {
 			return err
 		}
@@ -214,10 +220,10 @@ func validateTarget(path, profile string) error {
 	return nil
 }
 
-func importTransaction(ctx context.Context, path, bindOwner string, write func(*sql.Tx) error) error {
+func writeInventory(ctx context.Context, path string, allowCreate bool, write func(*sql.Tx) error) error {
 	err := inspect(ctx, path)
 	if errors.Is(err, fs.ErrNotExist) {
-		if bindOwner == "" {
+		if !allowCreate {
 			return errors.New("first import requires --bind-owner ID")
 		}
 		err = create(ctx, path, write)
