@@ -21,6 +21,8 @@ const usage = `Usage:
   tgsh-open list FILE
   tgsh-open search (--title SUBSTRING | --id ID) FILE
   tgsh-open compare FIRST_FILE SECOND_FILE
+  tgsh-open db import --db FILE --profile LABEL [--bind-owner ID] SNAPSHOT.json
+  tgsh-open db show --db FILE --profile LABEL
 
 Output is JSON. A successful collect returns 0 for complete or 2 for partial.
 `
@@ -43,6 +45,9 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		_, err := io.WriteString(out, usage)
 		return finish(err)
+	}
+	if args[0] == "db" {
+		return runDB(ctx, args[1:], out)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(diagnostics)

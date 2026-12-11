@@ -1,0 +1,186 @@
+// Package inventorydb stores validated Inventory v1 observations in local SQLite.
+package inventorydb
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	_ "modernc.org/sqlite"
+)
+
+const (
+	applicationID = 0x5447494E // TGIN
+	schemaVersion = 1
+)
+
+const schema = `
+CREATE TABLE profiles (
+    profile TEXT PRIMARY KEY NOT NULL,
+    owner_user_id TEXT UNIQUE NOT NULL
+) STRICT;
+
+CREATE TABLE observations (
+    profile TEXT NOT NULL REFERENCES profiles(profile),
+    finished_key TEXT NOT NULL,
+    digest BLOB NOT NULL,
+    complete INTEGER NOT NULL,
+    summary_json TEXT NOT NULL,
+    PRIMARY KEY (profile, finished_key)
+) STRICT;
+
+CREATE INDEX observations_complete ON observations(profile, finished_key) WHERE complete = 1;
+
+CREATE TABLE dialogs (
+    profile TEXT NOT NULL,
+    finished_key TEXT NOT NULL,
+    peer_type TEXT NOT NULL,
+    peer_id TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT,
+    username TEXT,
+    unread TEXT,
+    pinned INTEGER,
+    muted INTEGER,
+    forbidden INTEGER,
+    PRIMARY KEY (profile, peer_type, peer_id),
+    FOREIGN KEY (profile, finished_key) REFERENCES observations(profile, finished_key)
+) STRICT;
+`
+
+func open(path string, write bool) (*sql.DB, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q is not a regular database file", path)
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	uriPath := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	query := url.Values{
+		"mode":    {"ro"},
+		"_pragma": {"busy_timeout(5000)", "foreign_keys(ON)", "trusted_schema(OFF)"},
+	}
+	if write {
+		query.Set("mode", "rw")
+		query.Set("_txlock", "immediate")
+	}
+	uri := url.URL{Scheme: "file", Path: uriPath, RawQuery: query.Encode()}
+	return sql.Open("sqlite", uri.String())
+}
+
+type queryRower interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func checkSchema(ctx context.Context, db queryRower) error {
+	var app, version int
+	err := db.QueryRowContext(ctx,
+		"SELECT application_id, user_version FROM pragma_application_id(), pragma_user_version()").
+		Scan(&app, &version)
+	if err != nil {
+		return fmt.Errorf("read SQLite schema version: %w", err)
+	}
+	if app != applicationID {
+		return errors.New("SQLite file does not belong to tgsh-open inventory")
+	}
+	if version != schemaVersion {
+		return fmt.Errorf("unsupported tgsh-open database schema version %d", version)
+	}
+	return nil
+}
+
+// Inspect the schema in read-only mode before taking a write lock.
+func inspect(ctx context.Context, path string) error {
+	db, err := open(path, false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return checkSchema(ctx, db)
+}
+
+// Build a new database privately and publish it only if the path is still free.
+// The loser of a concurrent creation can then import into the winner's database.
+func create(ctx context.Context, path string, write func(*sql.Tx) error) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tgsh-open-*.sqlite")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := writeTransaction(ctx, f.Name(), true, write); err != nil {
+		return err
+	}
+	return os.Link(f.Name(), path)
+}
+
+func writeTransaction(ctx context.Context, path string, initialize bool, write func(*sql.Tx) error) error {
+	db, err := open(path, true)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if initialize {
+		pragmas := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, schemaVersion)
+		if _, err := tx.ExecContext(ctx, schema+pragmas); err != nil {
+			return err
+		}
+	} else if err := checkSchema(ctx, tx); err != nil {
+		return err
+	}
+	if err := write(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func validateTarget(path, profile string) error {
+	if strings.TrimSpace(path) == "" || strings.TrimSpace(profile) == "" {
+		return errors.New("--db and --profile require non-empty values")
+	}
+	return nil
+}
+
+func importTransaction(ctx context.Context, path, bindOwner string, write func(*sql.Tx) error) error {
+	err := inspect(ctx, path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if bindOwner == "" {
+			return errors.New("first import requires --bind-owner ID")
+		}
+		err = create(ctx, path, write)
+		if !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		err = inspect(ctx, path)
+	}
+	if err != nil {
+		return err
+	}
+	return writeTransaction(ctx, path, false, write)
+}

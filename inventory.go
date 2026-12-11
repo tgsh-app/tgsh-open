@@ -3,6 +3,7 @@ package inventory
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -96,15 +97,30 @@ func ValidUsername(name string) bool {
 }
 
 func ReadFile(path string) (*Observation, error) {
+	o, _, err := readFile(path)
+	return o, err
+}
+
+// ReadFileWithDigest returns a validated observation and the SHA-256 of the
+// same bytes that were parsed.
+func ReadFileWithDigest(path string) (*Observation, [sha256.Size]byte, error) {
+	o, data, err := readFile(path)
+	if err != nil {
+		return nil, [sha256.Size]byte{}, err
+	}
+	return o, sha256.Sum256(data), nil
+}
+
+func readFile(path string) (*Observation, []byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	observation, err := Parse(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return observation, nil
+	return observation, data, nil
 }
 
 func Parse(data []byte) (*Observation, error) {
@@ -206,6 +222,12 @@ func (o *Observation) validate() error {
 		}
 	}
 	return nil
+}
+
+// FinishedAtSortKey returns a lexical UTC sort key for a validated observation.
+// Equivalent timestamps have the same key regardless of fractional precision.
+func (o *Observation) FinishedAtSortKey() string {
+	return instantSortKey(o.FinishedAt)
 }
 
 // The schema has checked the calendar and fixed UTC layout. Removing Z and

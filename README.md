@@ -32,6 +32,26 @@ examples=docs/contracts/inventory-v1/examples
 
 The search finds the chat named «Клуб». In the comparison, `common` contains one shared channel. `only_first` and `only_second` contain two chats each. To open the full saved list, run `./tgsh-open list PATH_TO_FILE`.
 
+## Import and read chat lists in SQLite
+
+Both `db` commands work offline with local files. The first import for each profile requires `--bind-owner` with the snapshot's `owner_user_id`. Each Telegram user ID can be bound to one profile per database. Later imports can omit the flag and must match the bound owner.
+
+```bash
+examples=docs/contracts/inventory-v1/examples
+mkdir -p var
+./tgsh-open db import --db var/inventory.sqlite --profile sample-a --bind-owner 101 "$examples/a-complete.json"
+./tgsh-open db import --db var/inventory.sqlite --profile sample-b --bind-owner 202 "$examples/b-complete.json"
+./tgsh-open db import --db var/inventory.sqlite --profile sample-a "$examples/a-partial.json"
+./tgsh-open db show --db var/inventory.sqlite --profile sample-a
+./tgsh-open db show --db var/inventory.sqlite --profile sample-b
+```
+
+For `sample-a`, `last_attempt` reports the latest finish time and `partial/read_error` for the archive. `last_complete` describes the earlier complete snapshot, and `dialogs` contains its three rows with their folders and typed IDs. A profile with only partial attempts has `last_complete: null` and `dialogs: null`. A complete empty list has `dialogs: []`. Rows describe what was visible to the account when collected. Membership and permissions require separate evidence.
+
+`db import` returns JSON with the observation and a status of `published`, `partial`, `stale` (an older complete snapshot), or `replay` (the same file bytes). Each successful outcome exits with code `0`. Different bytes at the same finish instant for a profile cause an error. A complete snapshot can update the list if it is newer than the last complete snapshot, even after a more recent partial attempt. `db show` opens an existing database read-only. Errors go to stderr with exit code `1`.
+
+For direct SQLite queries, `dialogs` stores the published rows keyed by `(profile, peer_type, peer_id)`. IDs and unread counts are stored as text to preserve their exact values. `observations` stores the summaries of imported snapshots.
+
 ## Save your own chat list
 
 Connecting to Telegram requires a file-based session from [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1). Its command, `tg`, handles the initial sign-in. After that, `tgsh-open` can read the saved session.
