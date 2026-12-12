@@ -96,6 +96,38 @@ A `complete` folder with `members: []` is confirmed empty for that observation. 
 
 The latest observation is saved atomically in the inventory SQLite file. If a profile starts with folder collection, `db show` reports that it has no dialog inventory snapshot until the first `db import`.
 
+### Edit one chat in a custom folder
+
+Use the exact ordinary folder ID from `folders collect` and the peer type and positive decimal ID from the same account's inventory. Choose an existing test folder and one public channel already present in the selected account's dialogs. For the workflow below, use an unpinned channel with no initial explicit inclusion or exclusion and keep another included chat in the test folder. Substitute your own IDs for the synthetic values. Create a private parent directory outside the checkout on a local Unix filesystem.
+
+```bash
+./tgsh-open folders edit --help
+plan_root=$(mktemp -d /tmp/tgsh-folders.XXXXXXXXXX)
+target=(--account personal --expect-owner 101 --folder 2 --peer-type channel --peer-id 1201)
+
+./tgsh-open folders edit "${target[@]}" --action include --plan "$plan_root/include"
+# Review the preview and paste its confirmation.
+include_confirm='PASTE_INCLUDE_CONFIRMATION'
+./tgsh-open folders edit "${target[@]}" --action include --plan "$plan_root/include" --confirm "$include_confirm"
+
+./tgsh-open folders edit "${target[@]}" --action exclude --plan "$plan_root/exclude"
+exclude_confirm='PASTE_EXCLUDE_CONFIRMATION'
+./tgsh-open folders edit "${target[@]}" --action exclude --plan "$plan_root/exclude" --confirm "$exclude_confirm"
+
+./tgsh-open folders edit "${target[@]}" --action restore --plan "$plan_root/restore" \
+  --from-plan "$plan_root/include" --after-plan "$plan_root/exclude"
+restore_confirm='PASTE_RESTORE_CONFIRMATION'
+./tgsh-open folders edit "${target[@]}" --action restore --plan "$plan_root/restore" --confirm "$restore_confirm"
+```
+
+In each preview check the account label, verified owner, folder ID and title, typed peer, and the `before` and `expected` rules and membership. Save each plan directory intact. The plan holds the target's original list position and a fingerprint of the remaining filter, with access hashes kept in memory. An inclusion moves the peer out of the exclusion list, and an exclusion moves it out of the inclusion list. Restore takes the original rule and position from `--from-plan` and requires the current state to match the verified result of `--after-plan`. Omit `--after-plan` when undoing just the edit from `--from-plan`. The two source flags are needed only at preview. A restored `neither` follows the folder's current dynamic rules.
+
+After each confirmation check `observed` for the target and `folder.members` for the freshly observed composition. In the official Telegram client, open the same folder and its settings after each step. Check that the channel is included, then excluded, and that following restore both explicit lists and the pins, title, and category and exclusion settings match the original. For a test folder with dynamic rules, check whether those rules currently admit the channel. Repeat one confirmation to verify the state again. The synthetic checks run offline with `go test ./internal/collector -run TestFolderEdit` and `go test ./cmd/tgsh-open -run TestFolderEdit`.
+
+Exit codes are 0 for `preview`, `confirmed` or `already_current`, 1 for `conflict`, `refused` or a local error, and 2 for `uncertain`. A partial folder observation reports its reasons separately from the target membership check. The command checks for stale rules before the update and compares the complete selected filter with the expected result in a fresh read. Telegram's update has no version guard, so a change or deletion between the last check and the update can escape detection. Run the test with the folder idle in other clients. Repeating the same confirmation only reads, including after a lost reply or a FloodWait. A FloodWait can report `retry_after_seconds`.
+
+The command edits ordinary folders and requires the peer to be resolvable in the selected account's main or archived dialogs. It refuses edits to a pinned target's rule and stops if the filter has ambiguous target entries or unsupported peer references. Telegram can reject lists that leave a folder without any eligible inclusion rule. `--config FILE`, `--proxy URL` and `--timeout DURATION` follow `folders collect`, including the five-minute default timeout.
+
 ## Read recent messages
 
 Use an existing file-backed gotd/cli session. Take the positive decimal `peer_id` and `peer_type` from that account's `collect` output. Use `channel` for broadcast channels and supergroups, `chat` for basic groups, and `user` for private conversations and Saved Messages. These examples use synthetic IDs.
