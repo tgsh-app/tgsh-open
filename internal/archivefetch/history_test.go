@@ -64,6 +64,7 @@ func TestHistoryCompletionAndFailures(t *testing.T) {
 		}}, nil, "inconsistent"},
 		{"empty constructor", &tg.MessagesMessages{Messages: []tg.MessageClass{&tg.MessageEmpty{ID: 9}}}, nil, "empty"},
 		{"bad page", &tg.MessagesMessagesNotModified{}, nil, "unexpected"},
+		{"inconsistent count", &tg.MessagesChannelMessages{Count: 1, Messages: []tg.MessageClass{post(9, 160), post(8, 151)}}, nil, "inconsistent message count"},
 		{"RPC failure", nil, failed, "synthetic network error"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

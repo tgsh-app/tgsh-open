@@ -14,10 +14,10 @@ type FetchAttempt struct {
 	observation CoverageObservation
 }
 
-// BeginFetch records a resolved channel and verified account before reading history.
+// BeginFetch records a resolved peer and verified account before reading history.
 func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*FetchAttempt, error) {
-	if strings.TrimSpace(path) == "" || scope.Account == "" || scope.OwnerID <= 0 || scope.ChannelID <= 0 {
-		return nil, errors.New("a fetch attempt requires a database, account, verified owner and channel")
+	if strings.TrimSpace(path) == "" || scope.Account == "" || scope.OwnerID <= 0 || !ValidArchiveID(scope.ChannelID) {
+		return nil, errors.New("a fetch attempt requires a database, account, verified owner and archive ID")
 	}
 	dates, err := scope.Window.parse()
 	if err != nil {
@@ -28,6 +28,20 @@ func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*Fetch
 		CoverageScope: scope.CoverageScope, Origin: "live", RangeOrigin: "request",
 		Window: scope.Window, Interval: &bounds, Outcome: "running", StartedAt: time.Now().Unix()}
 	err = importTransaction(ctx, path, func(tx *sql.Tx) error {
+		if o.ChannelID < 0 {
+			// Basic chat message IDs are local to the account that fetched them.
+			// Check under the same write lock that records the new attempt.
+			var otherOwner bool
+			if err := tx.QueryRowContext(ctx, `
+				SELECT EXISTS (SELECT 1 FROM coverage_observations
+					WHERE channel_id = ? AND owner_id <> ?
+					AND outcome IN ('running', 'saved', 'complete', 'empty'))`, o.ChannelID, o.OwnerID).Scan(&otherOwner); err != nil {
+				return err
+			}
+			if otherOwner {
+				return errors.New("this archive already has another owner for this basic chat (use a separate database)")
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO channels(id) VALUES (?) ON CONFLICT DO NOTHING`, o.ChannelID); err != nil {
 			return err
 		}

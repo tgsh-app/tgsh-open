@@ -34,11 +34,11 @@ func ContextObservation(ctx context.Context, dbPath, value string, before, after
 }
 
 func messageContext(ctx context.Context, dbPath string, channel, message int64, before, after int, key *observationKey) (ContextResult, error) {
-	if strings.TrimSpace(dbPath) == "" || channel <= 0 || message <= 0 {
+	if strings.TrimSpace(dbPath) == "" || !ValidArchiveID(channel) || message <= 0 {
 		if key != nil {
 			return ContextResult{}, errors.New("archive context --observation requires --db FILE")
 		}
-		return ContextResult{}, errors.New("archive context requires --db FILE and positive --channel and --message IDs")
+		return ContextResult{}, errors.New("archive context requires --db FILE, an archive ID in --channel and a positive --message ID")
 	}
 	if before < 0 || before > maxContextCount || after < 0 || after > maxContextCount {
 		return ContextResult{}, fmt.Errorf("--before and --after must be between 0 and %d", maxContextCount)
@@ -136,6 +136,9 @@ func requireStoredAttachment(ctx context.Context, tx *sql.Tx, a *Attachment) err
 var publicUsername = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{2,30}[A-Za-z0-9]$`)
 
 func channelUsername(ctx context.Context, tx *sql.Tx, channel int64) (string, error) {
+	if channel < 0 {
+		return "", nil
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT name FROM channel_sources WHERE channel_id = ? AND source = 'gotd' ORDER BY name`, channel)
 	if err != nil {
@@ -143,10 +146,14 @@ func channelUsername(ctx context.Context, tx *sql.Tx, channel int64) (string, er
 	}
 	defer rows.Close()
 	var username string
+	typedName := fmt.Sprintf("channel:%d", channel)
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			return "", err
+		}
+		if name == typedName {
+			continue
 		}
 		name = strings.TrimPrefix(name, "@")
 		if !publicUsername.MatchString(name) || (username != "" && !strings.EqualFold(username, name)) {

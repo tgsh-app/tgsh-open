@@ -31,6 +31,9 @@ const usage = `Usage:
   tgsh-open archive fetch --db FILE --account LABEL --channel USERNAME
                           --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
+  tgsh-open archive fetch --db FILE --account LABEL --expect-owner ID
+                          --peer-type channel|chat --peer-id ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                          [--config FILE] [--proxy URL] [--timeout DURATION]
   tgsh-open archive backfill --db FILE --account LABEL --expect-owner ID
                              --channel USERNAME --channel-id ID --message ID [--message ID ...]
                              [--config FILE] [--proxy URL] [--timeout DURATION]
@@ -54,6 +57,8 @@ const usage = `Usage:
 Output is JSON except for archive extract, which writes raw bytes.
 A successful collect or folders collect returns 0 for complete or 2 for partial.
 Archive fetch reports missing_files and includes unsupported_files when nonzero.
+Typed archive fetch returns 3 when the requested dialog is unavailable to the session.
+Offline archive commands use positive channel IDs and negative basic chat IDs.
 Archive update and update-folder keep days with missing or unsupported files
 in remaining and return 2 for an otherwise successful incomplete run.
 `

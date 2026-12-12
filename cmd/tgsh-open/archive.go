@@ -46,7 +46,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		flags.BoolVar(&imported.ConfirmComplete, "confirm-complete", false, "attest that the export covers the declared dates")
 		archiveWindowFlags(flags, &imported.Window)
 	case "coverage":
-		flags.StringVar(&channel, "channel", "", "positive decimal channel ID")
+		flags.StringVar(&channel, "channel", "", "signed decimal archive ID")
 		flags.StringVar(&coverage.Account, "account", "", "filter by account label")
 		flags.Func("owner", "filter by verified Telegram user ID", func(value string) error {
 			id, err := archiveID(value, "--owner")
@@ -55,7 +55,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		})
 		archiveWindowFlags(flags, &coverage.Window)
 	case "show", "context", "extract":
-		flags.StringVar(&channel, "channel", "", "positive decimal channel ID")
+		flags.StringVar(&channel, "channel", "", "signed decimal archive ID")
 		if args[0] != "show" {
 			flags.StringVar(&message, "message", "", "positive decimal message ID")
 			flags.Func("observation", "exact observation key from archive export", func(value string) error {
@@ -69,8 +69,8 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		}
 	case "search":
 		flags.StringVar(&search.Query, "query", "", "case-insensitive substring in text or attachment names")
-		flags.Func("channel", "optional positive decimal channel ID", func(value string) error {
-			id, err := archiveID(value, "--channel")
+		flags.Func("channel", "optional signed decimal archive ID", func(value string) error {
+			id, err := archiveReadID(value)
 			search.Channel = id
 			return err
 		})
@@ -124,7 +124,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		}
 		return finish(inventory.WriteJSON(out, result))
 	}
-	channelID, err := archiveID(channel, "--channel")
+	channelID, err := archiveReadID(channel)
 	if err != nil {
 		return finish(err)
 	}
@@ -173,6 +173,22 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	flags.StringVar(&opts.Config, "config", "", "gotd/cli YAML configuration file")
 	flags.StringVar(&opts.Proxy, "proxy", os.Getenv("TG_PROXY"), "SOCKS5 proxy URL")
 	flags.StringVar(&opts.Channel, "channel", "", "public broadcast channel username")
+	if command == "fetch" {
+		flags.Func("peer-type", "inventory peer type (channel or chat)", func(value string) error {
+			if value != "channel" && value != "chat" {
+				return errors.New("--peer-type must be channel or chat")
+			}
+			opts.PeerType = value
+			return nil
+		})
+		flags.Func("peer-id", "positive decimal inventory peer ID", func(value string) error {
+			if !inventory.ValidID(value) {
+				return errors.New("--peer-id must be a positive decimal inventory ID")
+			}
+			opts.PeerID = value
+			return nil
+		})
+	}
 	if command == "backfill" {
 		flags.Func("channel-id", "expected positive decimal channel ID", func(value string) error {
 			id, err := archiveID(value, "--channel-id")
@@ -191,7 +207,7 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 		flags.StringVar(&opts.To, "to", "", "last local date (YYYY-MM-DD)")
 		flags.StringVar(&opts.Timezone, "timezone", "", "IANA time zone for date bounds")
 	}
-	flags.Func("expect-owner", "positive decimal user ID (required for backfill)", func(value string) error {
+	flags.Func("expect-owner", "positive decimal user ID (required for typed fetch and backfill)", func(value string) error {
 		if !inventory.ValidID(value) {
 			return errors.New("--expect-owner must be a positive decimal inventory ID")
 		}
@@ -208,6 +224,13 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(fmt.Errorf("archive %s accepts flags only and requires a positive --timeout", command))
+	}
+	if command == "fetch" && (opts.PeerType != "" || opts.PeerID != "") {
+		var channelSet bool
+		flags.Visit(func(f *flag.Flag) { channelSet = channelSet || f.Name == "channel" })
+		if channelSet {
+			return finish(errors.New("--channel cannot be combined with --peer-type or --peer-id"))
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
@@ -230,10 +253,21 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 		return finish(err)
 	}
 	result, err := archivefetch.Fetch(ctx, opts, diagnostics)
+	if errors.Is(err, archivefetch.ErrAccessDenied) && opts.PeerType != "" {
+		return 3, err
+	}
 	if err != nil {
 		return finish(err)
 	}
 	return finish(inventory.WriteJSON(out, result))
+}
+
+func archiveReadID(value string) (int64, error) {
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || !archivedb.ValidArchiveID(id) || strconv.FormatInt(id, 10) != value {
+		return 0, errors.New("--channel must be a signed decimal archive ID")
+	}
+	return id, nil
 }
 
 func archiveID(value, option string) (int64, error) {

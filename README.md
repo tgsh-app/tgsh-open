@@ -136,7 +136,7 @@ If the outcome is uncertain, repeat the confirmation command with the original `
 
 ## Archive public channel history offline
 
-Use a separate SQLite file for channel history. Fetch from Telegram with an existing [file-backed gotd/cli user session](#save-your-own-chat-list).
+Use a separate SQLite file for message history. Fetch from Telegram with an existing [file-backed gotd/cli user session](#save-your-own-chat-list).
 
 ```bash
 mkdir -p var
@@ -146,7 +146,23 @@ mkdir -p var
 
 Supply the public broadcast channel's username, with an optional `@`. Fetch reads the channel without joining it. Both dates are inclusive calendar days in the specified IANA time zone. The bounds must fit signed 32-bit Unix seconds. `--account` selects one session. Add `--config FILE` for a custom gotd/cli YAML path and `--expect-owner ID` to check the session's Telegram user ID. Application credentials are read from YAML or `APP_ID` and `APP_HASH`, as with `collect`. SOCKS5 settings come from `--proxy URL`, then `TG_PROXY`, then the account configuration. The default `--timeout` is five minutes. Telegram flood waits are reported and honored when time remains for a retry.
 
-Fetch saves plain text, the largest downloadable photo, and the primary document. Link previews are recorded without files. Service entries are skipped and counted. Unavailable photos or documents and expired file references are recorded as `missing`. Other media types outside this scope are recorded as `unsupported`. Other transfer errors, short downloads, and attachments over 64 MiB fail the fetch. JSON and files are staged privately in the system temp directory (`TMPDIR` on Unix) and removed on normal or graceful exit. Fetch commits messages, files, and the coverage outcome together and returns the numeric channel ID and counts.
+Fetch saves plain text, the largest downloadable photo, and the primary document. Link previews are recorded without files. Service entries are skipped and counted. Unavailable photos or documents and expired file references are recorded as `missing`. Other media types outside this scope are recorded as `unsupported`. Other transfer errors, short downloads, and attachments over 64 MiB fail the fetch. JSON and files are staged privately in the system temp directory (`TMPDIR` on Unix) and removed on normal or graceful exit. Fetch commits messages, files, and the coverage outcome together and returns the numeric archive ID and counts.
+
+### Fetch by saved peer ID
+
+Copy `peer_type`, `peer_id`, and `owner_user_id` from the saved inventory for the selected account. Use `channel` for broadcast channels and supergroups and `chat` for basic groups. The session owner must match `--expect-owner`. Lookup checks pinned dialogs and up to 20 pages of 100 other dialogs per main and archived list. It reads through the selected dialog without joining or following migrations. An absent dialog or denied access exits with status 3. An owner mismatch, incomplete lookup, or invalid history response exits with status 1.
+
+```bash
+./tgsh-open archive fetch --db var/history.sqlite --account default --expect-owner 101 \
+  --peer-type channel --peer-id 725 --from 2026-01-01 --to 2026-01-07 --timezone Europe/Berlin
+./tgsh-open archive fetch --db var/history.sqlite --account default --expect-owner 101 \
+  --peer-type chat --peer-id 725 --from 2026-01-01 --to 2026-01-07 --timezone Europe/Berlin
+./tgsh-open archive show --db var/history.sqlite --channel 725
+./tgsh-open archive show --db var/history.sqlite --channel -725
+./tgsh-open archive extract --db var/history.sqlite --channel -725 --message 42 > var/group-file.bin
+```
+
+These IDs are synthetic. For offline commands, pass the returned `channel_id` to `--channel`. It is the positive inventory ID for a channel or supergroup and the negative inventory ID for a basic group. Coverage records the account, verified owner, and requested window. For a second owner fetching the same basic group, use a separate SQLite file because message IDs in basic groups are account-local. To compare with an independent export, use `archive export` over the same dates and time zone and compare message IDs, timestamps, and hashes of the corresponding photo rendition or primary document.
 
 ### Read albums and recover selected files
 

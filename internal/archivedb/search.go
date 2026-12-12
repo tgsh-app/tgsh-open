@@ -62,8 +62,8 @@ func Search(ctx context.Context, dbPath string, opts SearchOptions) (SearchResul
 	if opts.Limit < 1 || opts.Limit > maxSearchLimit {
 		return SearchResult{}, fmt.Errorf("--limit must be between 1 and %d", maxSearchLimit)
 	}
-	if opts.Channel < 0 {
-		return SearchResult{}, errors.New("--channel must be a positive decimal ID")
+	if opts.Channel != 0 && !ValidArchiveID(opts.Channel) {
+		return SearchResult{}, errors.New("--channel must be a signed decimal archive ID")
 	}
 	if opts.Kind != "" && opts.Kind != "photo" && opts.Kind != "document" {
 		return SearchResult{}, errors.New("--kind must be photo or document")

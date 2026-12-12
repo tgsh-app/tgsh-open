@@ -41,8 +41,8 @@ type ScopeCoverage struct {
 }
 
 func Coverage(ctx context.Context, path string, opts CoverageOptions) (CoverageReport, error) {
-	if strings.TrimSpace(path) == "" || opts.ChannelID <= 0 {
-		return CoverageReport{}, errors.New("archive coverage requires --db FILE and a positive --channel ID")
+	if strings.TrimSpace(path) == "" || !ValidArchiveID(opts.ChannelID) {
+		return CoverageReport{}, errors.New("archive coverage requires --db FILE and an archive ID in --channel")
 	}
 	if opts.OwnerID < 0 {
 		return CoverageReport{}, errors.New("--owner must be a positive decimal ID")

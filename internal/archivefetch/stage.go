@@ -28,14 +28,14 @@ func newStagedFetch() (*stagedFetch, error) {
 	return &stagedFetch{dir: dir}, nil
 }
 
-func (s *stagedFetch) read(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
-	db string, scope archivedb.CoverageOptions, username string, dates dateRange) error {
+func (s *stagedFetch) read(ctx context.Context, api *tg.Client, peer tg.InputPeerClass,
+	db string, scope archivedb.CoverageOptions, name string, dates dateRange) error {
 	var err error
 	s.attempt, err = archivedb.BeginFetch(ctx, db, scope)
 	if err != nil {
 		return err
 	}
-	s.skipped, err = stageExport(ctx, api, channel, scope.Window, username, dates, filepath.Join(s.dir, "export.json"))
+	s.skipped, err = stageExport(ctx, api, peer, scope, name, dates, filepath.Join(s.dir, "export.json"))
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ type exportMessage struct {
 	UnsupportedType string `json:"unsupported_type,omitempty"`
 }
 
-func stageExport(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, window archivedb.Window, username string,
+func stageExport(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, scope archivedb.CoverageOptions, name string,
 	dates dateRange, path string) (skipped int, err error) {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -100,8 +100,8 @@ func stageExport(ctx context.Context, api *tg.Client, channel *tg.InputPeerChann
 	defer func() { err = errors.Join(err, file.Close()) }()
 
 	w := &limitWriter{w: file, remaining: archivedb.MaxExportBytes, tooLarge: "archive JSON exceeds 32 MiB"}
-	header, err := json.Marshal(exportHeader{Channel: username, ChannelID: channel.ChannelID,
-		From: window.From, To: window.To, Timezone: window.Timezone})
+	header, err := json.Marshal(exportHeader{Channel: name, ChannelID: scope.ChannelID,
+		From: scope.From, To: scope.To, Timezone: scope.Timezone})
 	if err != nil {
 		return 0, err
 	}
@@ -115,7 +115,7 @@ func stageExport(ctx context.Context, api *tg.Client, channel *tg.InputPeerChann
 	encoder.SetEscapeHTML(false)
 	dir := filepath.Dir(path)
 	first := true
-	skipped, err = readHistory(ctx, api, channel, dates, func(msg *tg.Message) error {
+	skipped, err = readHistory(ctx, api, peer, dates, func(msg *tg.Message) error {
 		row, err := stageMessage(ctx, api, dir, msg)
 		if err != nil {
 			return err

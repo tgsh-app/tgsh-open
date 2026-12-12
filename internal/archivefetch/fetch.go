@@ -1,4 +1,4 @@
-// Package archivefetch reads a public broadcast channel into a local SQLite archive.
+// Package archivefetch reads Telegram history into a local SQLite archive.
 package archivefetch
 
 import (
@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 )
@@ -18,6 +19,7 @@ import (
 type Options struct {
 	DB, Account, Channel, From, To, Timezone string
 	Config, Proxy, ExpectedOwner             string
+	PeerType, PeerID                         string
 }
 
 type runSession func(context.Context, func(context.Context, *tg.Client, int64) error) error
@@ -56,14 +58,19 @@ func (opts Options) target(ctx context.Context, command string) (string, dateRan
 	if !usernamePattern.MatchString(username) {
 		return "", dateRange{}, errors.New("--channel must be a public channel username")
 	}
+	dates, err := opts.dates(ctx)
+	return username, dates, err
+}
+
+func (opts Options) dates(ctx context.Context) (dateRange, error) {
 	dates, err := parseDates(opts.From, opts.To, opts.Timezone)
 	if err != nil {
-		return "", dateRange{}, err
+		return dateRange{}, err
 	}
 	if err := gotdconfig.ValidateExpectedOwner(opts.ExpectedOwner); err != nil {
-		return "", dateRange{}, err
+		return dateRange{}, err
 	}
-	return username, dates, ctx.Err()
+	return dates, ctx.Err()
 }
 
 func (opts Options) coverage(channelID, ownerID int64) archivedb.CoverageOptions {
@@ -75,7 +82,14 @@ func (opts Options) coverage(channelID, ownerID int64) archivedb.CoverageOptions
 }
 
 func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.ImportResult, err error) {
-	username, dates, err := opts.target(ctx, "fetch")
+	var target dialogPeer
+	var username string
+	var dates dateRange
+	if opts.PeerType != "" || opts.PeerID != "" {
+		target, dates, err = opts.dialogTarget(ctx)
+	} else {
+		username, dates, err = opts.target(ctx, "fetch")
+	}
 	if err != nil {
 		return archivedb.ImportResult{}, err
 	}
@@ -86,11 +100,30 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 	defer func() { err = stage.cleanup(ctx, err) }()
 	var completed bool
 	if err := run(ctx, func(ctx context.Context, api *tg.Client, ownerID int64) error {
-		channel, err := resolveChannel(ctx, api, username)
-		if err != nil {
-			return err
+		var peer tg.InputPeerClass
+		var archiveID int64
+		name := username
+		if target.id == 0 {
+			channel, err := resolveChannel(ctx, api, username)
+			if err != nil {
+				return err
+			}
+			peer, archiveID = channel, channel.ChannelID
+		} else {
+			if strconv.FormatInt(ownerID, 10) != opts.ExpectedOwner {
+				return gotdconfig.ErrOwnerMismatch
+			}
+			var err error
+			peer, err = resolveDialog(ctx, api, target, ownerID)
+			if err != nil {
+				return err
+			}
+			archiveID, name = target.archiveID(), target.String()
 		}
-		err = stage.read(ctx, api, channel, opts.DB, opts.coverage(channel.ChannelID, ownerID), username, dates)
+		err := stage.read(ctx, api, peer, opts.DB, opts.coverage(archiveID, ownerID), name, dates)
+		if err != nil && target.id != 0 && tgerr.Is(err, "CHANNEL_PRIVATE", "CHAT_FORBIDDEN", "USER_BANNED_IN_CHANNEL") {
+			err = fmt.Errorf("%w: %w", ErrAccessDenied, err)
+		}
 		completed = err == nil
 		return err
 	}); err != nil {
