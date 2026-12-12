@@ -71,16 +71,6 @@ func SaveFolders(ctx context.Context, path, profile, owner string, snapshot fold
 		if err := bindProfile(ctx, tx, profile, owner, true); err != nil {
 			return err
 		}
-		version, err := readSchemaVersion(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if version == dialogSchemaVersion {
-			migration := folderSchema + fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)
-			if _, err := tx.ExecContext(ctx, migration); err != nil {
-				return err
-			}
-		}
 		var currentKey, currentPayload string
 		err = tx.QueryRowContext(ctx, "SELECT observed_key, snapshot_json FROM folder_snapshots WHERE profile = ?", profile).
 			Scan(&currentKey, &currentPayload)

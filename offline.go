@@ -72,28 +72,34 @@ func Compare(first, second *Observation) (Comparison, error) {
 	a, b := first.placements(), second.placements()
 	result := Comparison{
 		First: first.summary(a), Second: second.summary(b),
-		Common: []Key{}, OnlyFirst: []Key{}, OnlySecond: []Key{},
 		Scope: "Keys observed in the supplied files.",
 	}
 	if !result.First.Complete || !result.Second.Complete {
 		result.Scope = "At least one observation is partial. A key missing from a partial file may still be visible to its owner."
 	}
-	for key := range a {
-		if _, found := b[key]; found {
-			result.Common = append(result.Common, key)
-		} else {
-			result.OnlyFirst = append(result.OnlyFirst, key)
-		}
-	}
-	for key := range b {
-		if _, found := a[key]; !found {
-			result.OnlySecond = append(result.OnlySecond, key)
-		}
-	}
-	sortKeys(result.Common)
-	sortKeys(result.OnlyFirst)
-	sortKeys(result.OnlySecond)
+	result.Common, result.OnlyFirst, result.OnlySecond = PartitionKeys(a, b)
 	return result, nil
+}
+
+// PartitionKeys returns the sorted intersection and the keys unique to each map.
+func PartitionKeys[V any](first, second map[Key]V) (common, onlyFirst, onlySecond []Key) {
+	common, onlyFirst, onlySecond = []Key{}, []Key{}, []Key{}
+	for key := range first {
+		if _, found := second[key]; found {
+			common = append(common, key)
+		} else {
+			onlyFirst = append(onlyFirst, key)
+		}
+	}
+	for key := range second {
+		if _, found := first[key]; !found {
+			onlySecond = append(onlySecond, key)
+		}
+	}
+	sortKeys(common)
+	sortKeys(onlyFirst)
+	sortKeys(onlySecond)
+	return common, onlyFirst, onlySecond
 }
 
 func (o *Observation) Summary() Summary {
