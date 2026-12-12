@@ -91,6 +91,8 @@ func runAccount(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		return writeHelp(out, "account")
 	case "connect":
 		return runAccountConnect(ctx, args[1:], out)
+	case "setup-tg":
+		return runAccountSetupTG(ctx, args[1:], os.Stdin, out, diagnostics)
 	case "login":
 		return runAccountLogin(ctx, args[1:], os.Stdin, out, diagnostics)
 	case "list":
