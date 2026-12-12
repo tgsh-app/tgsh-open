@@ -36,12 +36,14 @@ func buildVersion(info *debug.BuildInfo) string {
 }
 
 type doctorReport struct {
-	Status   gotdconfig.LocalStatus `json:"status"`
-	NextStep string                 `json:"next_step"`
+	Status        gotdconfig.LocalStatus   `json:"status"`
+	NextStep      string                   `json:"next_step"`
+	Privacy       *gotdconfig.LocalPrivacy `json:"privacy,omitempty"`
+	TelegramOwner string                   `json:"telegram_owner,omitempty"`
 }
 
 var doctorNextSteps = map[gotdconfig.LocalStatus]string{
-	gotdconfig.LocalReady:              "Local checks passed. To verify the Telegram user, run tgsh-open account connect --online with the same session and proxy options.",
+	gotdconfig.LocalReady:              "Local usability checks passed. To verify the Telegram user, run tgsh-open account connect --online with the same session and proxy options.",
 	gotdconfig.LocalInvalidAccount:     "Use tgsh-open account list to find a label, then pass --account LABEL or select a local session profile.",
 	gotdconfig.LocalConfigMissing:      "Pass an existing gotd/cli YAML with --config FILE. For a new session, see tgsh-open account login --help or account setup-tg --help.",
 	gotdconfig.LocalConfigUnreadable:   "Check permissions or pass a readable gotd/cli YAML file with --config FILE.",
@@ -76,6 +78,9 @@ func runDoctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 		} else {
 			report.Status = gotdconfig.CheckLocalWithProxy(ctx, *config, *label, *proxy)
 			report.NextStep = doctorNextSteps[report.Status]
+			privacy := gotdconfig.CheckLocalPrivacy(*config, *label)
+			report.Privacy = &privacy
+			report.TelegramOwner = "not_checked"
 		}
 	}
 	if err := inventory.WriteJSON(out, report); err != nil {

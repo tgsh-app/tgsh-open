@@ -55,6 +55,11 @@ The archive, gotd/cli files and Telegram authorization are left intact.`},
 	{"doctor", `  tgsh-open doctor [--account LABEL | --session-profile NAME] [--config FILE] [--proxy URL]`, `Check one gotd/cli file-backed user session using only local reads.
 With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
 The JSON report gives a status and next_step. Exit 0 means ready locally, 1 needs attention.
+Read privacy separately: warning or unknown does not change this exit status.
+File and parent modes and owners are inspected where supported; ACLs are not checked.
+Windows (including NTFS) privacy is unknown. A readable file can have broad permissions
+even inside a private parent. No paths are disclosed and no permissions are changed.
+telegram_owner is not_checked; ready does not confirm privacy or the Telegram owner.
 Use tgsh-open account list to discover labels. For a profile, use its saved YAML.
 ` + sessionProxyHelp + `
 

@@ -21,7 +21,7 @@ func TestHelpScopes(t *testing.T) {
 		{[]string{"folders", "--help"}, []string{"folders collect", "folders show", "folders edit"}, []string{"tgsh-open archive"}},
 		{[]string{"messages", "--help"}, []string{"messages recent", "messages send", "messages edit"}, []string{"tgsh-open archive"}},
 		{[]string{"membership", "--help"}, []string{"membership join", "membership join-invite", "membership leave"}, []string{"tgsh-open archive"}},
-		{[]string{"doctor", "--help"}, []string{"--account LABEL", "--config FILE", "local reads", "tgsh-open account list", "TG_PROXY", "proxy_invalid", "account connect --online"}, []string{"tgsh-open archive"}},
+		{[]string{"doctor", "--help"}, []string{"--account LABEL", "--config FILE", "local reads", "tgsh-open account list", "TG_PROXY", "proxy_invalid", "account connect --online", "privacy", "ACLs are not checked", "NTFS", "telegram_owner"}, []string{"tgsh-open archive"}},
 		{[]string{"account", "--help"}, []string{"Getting started", "tgsh-open account list [--config FILE]", "tgsh-open account connect --account LABEL --online", "account setup-tg --help"}, []string{"tgsh-open archive"}},
 		{[]string{"account", "list", "--help"}, []string{"--config FILE", "local reads", "Telegram authorization", "tgsh-open doctor --account default"}, []string{"tgsh-open archive"}},
 		{[]string{"account", "connect", "--help"}, []string{"--online [--expect-owner ID]", "local prerequisites", "online_required", "Both modes are noninteractive", "retry_after_seconds"}, []string{"tgsh-open archive"}},

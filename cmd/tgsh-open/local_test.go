@@ -86,10 +86,18 @@ accounts:
 		}
 		var out, diagnostics bytes.Buffer
 		code, err := run(t.Context(), append([]string{"doctor"}, args...), &out, &diagnostics)
-		var report map[string]string
+		var report struct {
+			Status        gotdconfig.LocalStatus   `json:"status"`
+			NextStep      string                   `json:"next_step"`
+			Privacy       *gotdconfig.LocalPrivacy `json:"privacy"`
+			TelegramOwner string                   `json:"telegram_owner"`
+		}
 		if code != wantCode || err != nil || diagnostics.Len() != 0 ||
-			json.Unmarshal(out.Bytes(), &report) != nil || len(report) != 2 || report["status"] != string(want) || report["next_step"] == "" {
+			json.Unmarshal(out.Bytes(), &report) != nil || report.Status != want || report.NextStep == "" {
 			t.Fatalf("wanted %q, got (%d, %v), output %q, diagnostics %q", want, code, err, &out, &diagnostics)
+		}
+		if want != "invalid_arguments" && (report.Privacy == nil || report.TelegramOwner != "not_checked") {
+			t.Fatalf("doctor omitted separate privacy and identity diagnostics: %q", &out)
 		}
 		if strings.Contains(out.String(), "synthetic-") || strings.Contains(out.String(), dir) {
 			t.Fatalf("doctor disclosed an input: %q", &out)
