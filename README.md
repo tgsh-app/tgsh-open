@@ -12,6 +12,8 @@
 
 Export the main chat list and archived chats for any of your accounts as a JSON file. Open it offline, find a chat by name or ID, or compare the lists from two accounts. For example, you can see which channels appear in both lists. Each file tells you when it was collected and whether the list is complete.
 
+Read up to 100 recent messages in one selected private chat, group, or channel with [`messages recent`](#read-recent-messages). Preview, confirm, and verify one plain-text message to a private dialog, including Saved Messages, with [`messages send`](#send-one-text-message).
+
 Fetch a public channel by username or import an existing export into a local SQLite archive. Search and read its messages and extract attachments offline. [Archive a public channel](#archive-public-channel-history-offline).
 
 ## Try it with sample data
@@ -108,6 +110,29 @@ Use an existing file-backed gotd/cli session. Take the positive decimal `peer_id
 The JSON records the account label, verified `owner_user_id`, typed peer, UTC history observation times, requested and returned counts, and newest and oldest returned message IDs. Messages are newest first with `id`, UTC `date`, typed `sender` or null, and `text` including captions. Service entries count toward the limit and use `kind: "service"` and empty text. An empty result has an empty array and null ID bounds. `stop_reason` reports `limit_reached` or `empty_page`. The command does not mark the conversation as read, persist session changes, or download attachments.
 
 For comparison, open the same conversation in the official client under the verified owner. Compare the latest entries with the reported IDs where visible, timestamps, senders and text. The recorded bounds describe the entries visible during this read. Later arrivals, edits and deletions can change the tail.
+
+## Send one text message
+
+Use the selected file-backed session and a `user` dialog you have verified for testing. Use your own user ID as the peer ID for Saved Messages. The IDs below are synthetic. Create a private parent directory outside the checkout on a local Unix filesystem with hard links and directory sync.
+
+```bash
+plan_root=$(mktemp -d /tmp/tgsh-send.XXXXXXXXXX)
+printf '%s' 'Test delivery 01' | ./tgsh-open messages send \
+  --account default --expect-owner 101 --peer-type user --peer-id 1203 --plan "$plan_root/send"
+
+# Copy the confirmation from the preview JSON after checking the owner, peer and text.
+confirmation='PASTE_PREVIEW_CONFIRMATION'
+./tgsh-open messages send --account default --expect-owner 101 \
+  --peer-type user --peer-id 1203 --plan "$plan_root/send" --confirm "$confirmation"
+```
+
+The plan file `plan.json` contains the message in plaintext and both Telegram user IDs. Keep the entire plan directory private and intact outside the checkout so you can verify the outcome.
+
+To cancel a pending plan, use the same account, owner, peer and plan with `--cancel` in place of `--confirm "$confirmation"`. Cancellation is offline. Preview takes nonblank UTF-8 text up to 4096 characters from stdin, including any final newline. Use `--config FILE`, `--proxy URL` and `--timeout DURATION` as with `messages recent`.
+
+`confirmed` includes the server's `message_id` after a match in the sender's history. Open the dialog in the recipient's official app and check that the exact text appears once. With Saved Messages, check it in the sender's app. `refused` includes a reason and reports `retry_after_seconds` for a FloodWait. Exit codes are 0 for preview, cancellation or confirmation, 1 for refusal or error, and 2 for `uncertain`.
+
+If the outcome is uncertain, repeat the confirmation command with the original `--plan "$plan_root/send"` and the same confirmation to check up to 50 recent entries. Once the send intent is recorded, that plan can only be checked. After a lost response, an exact new match can be reported as `candidate_message_id` and still needs manual verification. Each plan covers one plain text to one private dialog. Attachments, groups and paid sending are outside this command.
 
 ## Archive public channel history offline
 
