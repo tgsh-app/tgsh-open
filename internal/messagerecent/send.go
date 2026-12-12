@@ -15,6 +15,7 @@ import (
 	"github.com/gotd/td/tgerr"
 	"github.com/tgsh-app/tgsh-open"
 	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
+	"github.com/tgsh-app/tgsh-open/internal/planfile"
 )
 
 const sendHistoryLimit = 50
@@ -63,10 +64,10 @@ func send(ctx context.Context, opts SendOptions, input io.Reader, connect sendCo
 	if opts.PeerType != "user" || !inventory.ValidID(opts.PeerID) {
 		return nil, errors.New("messages send requires --peer-type user and a positive decimal --peer-id")
 	}
-	if opts.Confirmation != "" && (opts.Cancel || !validHex(opts.Confirmation, 32)) {
+	if opts.Confirmation != "" && (opts.Cancel || !planfile.ValidHex(opts.Confirmation, 32)) {
 		return nil, errors.New("--confirm requires the preview SHA256 and is exclusive with --cancel")
 	}
-	path, err := canonicalPlanPath(opts.PlanPath)
+	path, err := planfile.CanonicalPath(opts.PlanPath)
 	if err != nil {
 		return nil, err
 	}
@@ -81,19 +82,19 @@ func send(ctx context.Context, opts SendOptions, input io.Reader, connect sendCo
 		return previewSend(ctx, input, opts, path, dialog, result)
 	}
 
-	root, err := openSendPlan(path)
+	root, err := planfile.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 	var plan sendPlan
-	digest, err := readPlanRecord(root, sendPlanFile, &plan)
+	digest, err := planfile.Read(root, sendPlanFile, &plan)
 	if err != nil {
 		return nil, err
 	}
 	if plan.Version != 1 || plan.Path != path || plan.Account != opts.Account ||
 		plan.Owner != opts.ExpectedOwner || plan.Peer != target || plan.RandomID == 0 ||
-		!validHex(plan.OperationID, 16) || !validSendText(plan.Text) {
+		!planfile.ValidHex(plan.OperationID, 16) || !validSendText(plan.Text) {
 		return result.fail("refused", "plan_mismatch", nil), nil
 	}
 	result.OwnerUserID, result.OperationID = plan.Owner, plan.OperationID
@@ -154,7 +155,7 @@ func previewSend(ctx context.Context, input io.Reader, opts SendOptions, path st
 		return result.fail("refused", "dialog_check_failed", err), nil
 	}
 	plan := newSendPlan(path, opts, dialog.target, text)
-	digest, err := saveMessagePlan(path, plan)
+	digest, err := planfile.Create(path, sendPlanFile, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +166,7 @@ func previewSend(ctx context.Context, input io.Reader, opts SendOptions, path st
 }
 
 func cancelSend(root *os.Root, digest string, result *SendResult) (*SendResult, error) {
-	_, err := writePlanRecord(root, sendIntentFile, sendIntent{Confirmation: digest, Action: "cancel"})
+	_, err := planfile.Write(root, sendIntentFile, sendIntent{Confirmation: digest, Action: "cancel"})
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("save cancellation: %w", err)
 	}
@@ -182,7 +183,7 @@ func cancelSend(root *os.Root, digest string, result *SendResult) (*SendResult, 
 
 func loadSendIntent(root *os.Root, digest string) (sendIntent, error) {
 	var intent sendIntent
-	_, err := readPlanRecord(root, sendIntentFile, &intent)
+	_, err := planfile.Read(root, sendIntentFile, &intent)
 	if err == nil && (intent.Confirmation != digest || intent.BaselineID < 0 ||
 		(intent.Action != "send" && (intent.Action != "cancel" || intent.BaselineID != 0))) {
 		err = errors.New("invalid or mismatched send intent")

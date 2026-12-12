@@ -15,6 +15,7 @@ import (
 	"github.com/gotd/td/tg"
 	"github.com/tgsh-app/tgsh-open"
 	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
+	"github.com/tgsh-app/tgsh-open/internal/planfile"
 )
 
 type EditOptions struct {
@@ -83,10 +84,10 @@ func edit(ctx context.Context, opts EditOptions, input io.Reader, connect sendCo
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != opts.MessageID {
 		return nil, errors.New("--message-id must be a positive signed 32-bit decimal message ID")
 	}
-	if opts.Confirmation != "" && !validHex(opts.Confirmation, 32) {
+	if opts.Confirmation != "" && !planfile.ValidHex(opts.Confirmation, 32) {
 		return nil, errors.New("--confirm requires the preview SHA256")
 	}
-	path, err := canonicalPlanPath(opts.PlanPath)
+	path, err := planfile.CanonicalPath(opts.PlanPath)
 	if err != nil {
 		return nil, err
 	}
@@ -102,13 +103,13 @@ func edit(ctx context.Context, opts EditOptions, input io.Reader, connect sendCo
 	if opts.Confirmation == "" {
 		return previewEdit(ctx, input, plan, dialog, result)
 	}
-	root, err := openSendPlan(path)
+	root, err := planfile.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 	var saved editPlan
-	digest, err := readPlanRecord(root, sendPlanFile, &saved)
+	digest, err := planfile.Read(root, sendPlanFile, &saved)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +144,7 @@ func previewEdit(ctx context.Context, input io.Reader, plan editPlan, dialog sen
 	if err != nil || !checked {
 		return result.fail("refused", "edit_preflight_failed", err), nil
 	}
-	digest, err := saveMessagePlan(plan.Path, plan)
+	digest, err := planfile.Create(plan.Path, sendPlanFile, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +201,7 @@ func applyEdit(ctx context.Context, root *os.Root, plan editPlan, digest string,
 
 func loadEditIntent(root *os.Root, digest string) (editIntent, error) {
 	var intent editIntent
-	_, err := readPlanRecord(root, sendIntentFile, &intent)
+	_, err := planfile.Read(root, sendIntentFile, &intent)
 	if err == nil && intent.Confirmation != digest {
 		err = errors.New("mismatched edit intent")
 	}

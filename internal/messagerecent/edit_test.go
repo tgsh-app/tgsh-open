@@ -15,6 +15,7 @@ import (
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+	"github.com/tgsh-app/tgsh-open/internal/planfile"
 )
 
 const (
@@ -158,13 +159,13 @@ func TestEditConfirmsSameIDAndReadsOnReplay(t *testing.T) {
 			if preview.SavedMessages != (tc.peer == 101) || preview.OwnerUserID != "101" || f.reads != 1 || f.edits != 0 {
 				t.Fatalf("bad preview: %+v reads=%d edits=%d", preview, f.reads, f.edits)
 			}
-			root, err := openSendPlan(opts.PlanPath)
+			root, err := planfile.Open(opts.PlanPath)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer root.Close()
 			var plan editPlan
-			if digest, err := readPlanRecord(root, sendPlanFile, &plan); err != nil || digest != opts.Confirmation ||
+			if digest, err := planfile.Read(root, sendPlanFile, &plan); err != nil || digest != opts.Confirmation ||
 				plan.ExpectedOld != editTestOld || plan.Replacement != editTestNew || plan.Peer.ID != tc.peer {
 				t.Fatalf("invalid stored plan: %+v err=%v", plan, err)
 			}
@@ -279,12 +280,12 @@ func TestEditCrashIntentAllowsOnlyReadback(t *testing.T) {
 	f := newEditFixture(t, 101)
 	connect := f.connection(&opts, 101)
 	previewForEdit(t, &opts, connect)
-	root, err := openSendPlan(opts.PlanPath)
+	root, err := planfile.Open(opts.PlanPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if _, err := writePlanRecord(root, sendIntentFile, editIntent{Confirmation: opts.Confirmation}); err != nil {
+	if _, err := planfile.Write(root, sendIntentFile, editIntent{Confirmation: opts.Confirmation}); err != nil {
 		t.Fatal(err)
 	}
 	callEdit(t, opts, nil, connect, "uncertain", "replacement_not_observed")

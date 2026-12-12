@@ -7,6 +7,7 @@ import (
 
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+	"github.com/tgsh-app/tgsh-open/internal/planfile"
 )
 
 type editTargetError string
@@ -83,7 +84,7 @@ func attemptEdit(ctx context.Context, root *os.Root, plan editPlan, digest strin
 	}
 	// The exclusive, synced intent precedes the RPC. Its presence makes all
 	// future confirmations check-only, including after a crash here.
-	if _, err := writePlanRecord(root, sendIntentFile, editIntent{Confirmation: digest}); err != nil {
+	if _, err := planfile.Write(root, sendIntentFile, editIntent{Confirmation: digest}); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -99,7 +100,7 @@ func attemptEdit(ctx context.Context, root *os.Root, plan editPlan, digest strin
 	if reason == "" {
 		return err
 	}
-	_, err = writePlanRecord(root, sendReceiptFile, editRejection{
+	_, err = planfile.Write(root, sendReceiptFile, editRejection{
 		Confirmation: digest, Reason: reason, RetryAfterSecs: wait,
 	})
 	return err
@@ -144,7 +145,7 @@ func verifyEdit(ctx context.Context, root *os.Root, plan editPlan, intent editIn
 		return err
 	})
 	var rejection editRejection
-	_, err := readPlanRecord(root, sendReceiptFile, &rejection)
+	_, err := planfile.Read(root, sendReceiptFile, &rejection)
 	switch {
 	case err == nil && rejection.Confirmation == intent.Confirmation && validEditRejection(rejection.Reason, rejection.RetryAfterSecs):
 		result.RetryAfterSecs = rejection.RetryAfterSecs
