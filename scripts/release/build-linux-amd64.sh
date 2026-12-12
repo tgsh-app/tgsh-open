@@ -66,6 +66,12 @@ sha256sum go.mod go.sum > "$work/source.sums"
 release_go mod verify
 release_go build -mod=readonly -trimpath -buildvcs=false -buildmode=exe \
     -ldflags "-X main.releaseVersion=$version" -o "$package/tgsh-open" ./cmd/tgsh-open
+
+# Get module roots from the loaded packages. A standalone module lookup
+# can fail on an offline cache that has the sources but lacks .info files.
+release_go list -deps -mod=readonly -buildmode=exe -f \
+    '{{with .Module}}{{if not .Main}}{{if .Replace}}=>{{else}}{{printf "%s\t%s\t%s" .Path .Version .Dir}}{{end}}{{end}}{{end}}' \
+    ./cmd/tgsh-open | sed '/^$/d' | sort -u > "$work/module-dirs"
 sha256sum --check --strict "$work/source.sums"
 
 readelf -h -l -d "$package/tgsh-open" > "$work/elf.txt"
@@ -100,11 +106,9 @@ awk -F '\t' '
     END { if (invalid) exit 1 }
 ' "$work/build-info" | sort > "$package/MODULES.tsv"
 [[ -s $package/MODULES.tsv ]] || fail 'The executable has no module inventory.'
-mapfile -t modules < <(cut -f 1 "$package/MODULES.tsv")
-release_go list -mod=readonly -m -f '{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}' "${modules[@]}" |
-    sort > "$work/module-dirs"
 cut -f 1,2 "$package/MODULES.tsv" > "$work/expected-modules"
-cut -f 1,2 "$work/module-dirs" | cmp -s -- - "$work/expected-modules"
+cut -f 1,2 "$work/module-dirs" | cmp -s -- - "$work/expected-modules" ||
+    fail 'The package dependency modules do not match the executable module inventory.'
 
 copy_notices() {
     local root=$1 target=$2 file relative name found=false
@@ -112,7 +116,7 @@ copy_notices() {
         -type d \( -name .git -o -name testdata \) -prune -o \
         -type f ! -name '*.go' \( \
             -iregex '.*/(licen[cs]es?|copying|copyright|notice|patents|unlicense|authors|contributors|legal)([._-][^/]*)?' \
-            -o -ipath '*/LICENSES/*' \) -print0 | sort -z > "$work/notices"
+            -o -ipath '*/LICENSES/*' \) -print0 | sort -z > "$work/notices" || return 1
     while IFS= read -r -d '' file; do
         relative=${file#"$root"/}
         name=${file##*/}
@@ -123,7 +127,7 @@ copy_notices() {
         if [[ /${relative,,} == */licenses/* ]]; then
             found=true
         fi
-        install -D -m 644 -- "$file" "$target/$relative"
+        install -D -m 644 -- "$file" "$target/$relative" || return 1
     done < "$work/notices"
     "$found"
 }
