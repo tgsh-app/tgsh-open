@@ -69,8 +69,8 @@ Telegram authorization and connectivity require a separate online command.
 		"Use archive coverage to inspect the date range. An incomplete update reports remaining dates and exits 2."},
 	{"archive update-folder", `  tgsh-open archive update-folder --db FILE --inventory-db FILE --profile LABEL --folder ID
                                   --account LABEL --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
-                                  [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]`,
-		"Use folders show to find a saved folder ID. An incomplete update reports remaining dates and exits 2."},
+                                  [--plan] [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]`,
+		"Use folders show to find a saved folder ID. --plan reads saved coverage offline, even before an archive exists.\nUse summary.status to check full coverage. A successful plan exits 0. Updates exit 1 on error,\n2 for a partial snapshot or remaining eligible days, and 0 otherwise, including unsupported sources."},
 	{"archive import", `  tgsh-open archive import --db FILE --source gotd|desktop [--account LABEL]
                            [--from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA] [--confirm-complete] EXPORT.json`,
 		"Keep attachments alongside the local export at the relative paths in its JSON, then use archive search."},

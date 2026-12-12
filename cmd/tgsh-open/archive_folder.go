@@ -31,6 +31,7 @@ func runArchiveUpdateFolder(ctx context.Context, args []string, out, diagnostics
 		return nil
 	})
 	flags.StringVar(&opts.Account, "account", "", "explicit gotd/cli user-session label")
+	flags.BoolVar(&opts.Plan, "plan", false, "show saved folder and coverage offline without writing")
 	flags.StringVar(&opts.Config, "config", "", "gotd/cli YAML configuration file")
 	flags.StringVar(&opts.Proxy, "proxy", os.Getenv("TG_PROXY"), "SOCKS5 proxy URL")
 	flags.Func("expect-owner", "optional positive decimal user ID", func(value string) error {
@@ -57,7 +58,7 @@ func runArchiveUpdateFolder(ctx context.Context, args []string, out, diagnostics
 	result, err := archivefetch.UpdateFolder(ctx, opts, diagnostics)
 	if result != nil {
 		err = errors.Join(err, inventory.WriteJSON(out, result))
-		if err == nil && !result.Complete() {
+		if err == nil && !opts.Plan && !result.Complete() {
 			return 2, nil
 		}
 	}

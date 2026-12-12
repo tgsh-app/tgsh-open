@@ -28,6 +28,102 @@ const (
 	daySeconds  = 86400
 )
 
+func TestFolderPlanUsesSavedOwnerAccountAndChannelCoverage(t *testing.T) {
+	opts := newFolderTestOptions(t)
+	opts.Plan, opts.To = true, "2026-01-04"
+	opts.Timezone = "Asia/Novosibirsk"
+	opts.clock = func() time.Time { return time.Date(2026, 1, 3, 16, 59, 0, 0, time.UTC) }
+	channel := folderTestChannel(725, "sample_a")
+	group := folderinventory.Member{Key: inventory.Key{PeerType: "chat", PeerID: channel.PeerID}, Kind: "group"}
+	saveFolderTestSnapshot(t, opts, 1, true, channel, group)
+	run := func(opts FolderOptions) *FolderUpdateResult {
+		t.Helper()
+		result, err := updateFolder(t.Context(), opts, func(Options, io.Writer) runSession {
+			t.Fatal("offline plan reached the session factory")
+			return nil
+		}, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Mode != "plan" || result.OwnerVerified || result.Change != nil || result.Results[0].Update != nil {
+			t.Fatalf("plan report = %+v", result)
+		}
+		return result
+	}
+	empty := run(opts)
+	checkFolderStatuses(t, empty, "planned", "unsupported")
+	checkFolderDays(t, empty.Results[0], "pending", "pending", "current_day", "future_day")
+	checkFolderDays(t, empty.Results[1])
+	if empty.Summary.Status != "partial" || empty.Summary.RemainingDays != 4 || !empty.Summary.SnapshotComplete ||
+		empty.Summary.SupportedSources != 1 || empty.Summary.UnsupportedSources != 1 ||
+		empty.Summary.CurrentDays != 1 || empty.Summary.FutureDays != 1 {
+		t.Fatalf("empty plan summary = %+v", empty.Summary)
+	}
+	if _, err := os.Stat(opts.DB); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("plan touched missing archive: %v", err)
+	}
+
+	second := opts
+	second.Profile, second.ExpectedOwner = "other-profile", "102"
+	snapshot := folderinventory.Snapshot{ObservedAt: empty.Snapshot.ObservedAt.Add(time.Minute), Complete: false,
+		Folders: []folderinventory.Folder{empty.Folder}}
+	if _, err := inventorydb.SaveFolders(t.Context(), second.InventoryDB, second.Profile, second.ExpectedOwner, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	scope := opts.coverage(725, folderOwner)
+	scope.To = scope.From
+	seedEmptyFetch(t, opts.DB, scope)
+	scope.From, scope.To = "2026-01-02", "2026-01-02"
+	scope.Account = "other-account"
+	seedEmptyFetch(t, opts.DB, scope)
+	scope.Account, scope.OwnerID = opts.Account, 102
+	seedEmptyFetch(t, opts.DB, scope)
+	for _, path := range []string{opts.DB, opts.InventoryDB} {
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Errorf("plan changed database bytes: %v", err)
+			}
+		})
+	}
+	first := run(opts)
+	checkFolderDays(t, first.Results[0], "confirmed", "pending", "current_day", "future_day")
+	other := run(second)
+	checkFolderDays(t, other.Results[0], "pending", "confirmed", "current_day", "future_day")
+	if first.OwnerUserID != "101" || other.OwnerUserID != "102" ||
+		first.Profile == other.Profile || first.Account != other.Account || first.Folder.ID != other.Folder.ID ||
+		first.Summary.ConfirmedDays != 1 || other.Summary.ConfirmedDays != 1 ||
+		!first.Summary.SnapshotComplete || other.Summary.SnapshotComplete ||
+		!other.Snapshot.ObservedAt.Equal(snapshot.ObservedAt) {
+		t.Fatalf("profile reports = %+v, %+v", first, other)
+	}
+}
+
+func TestFolderUpdateWhollyUnsupportedKeepsLegacySuccess(t *testing.T) {
+	opts := newFolderTestOptions(t)
+	group := folderinventory.Member{Key: inventory.Key{PeerType: "chat", PeerID: "725"}, Kind: "group"}
+	channel := folderTestChannel(725, "unused")
+	channel.Username = nil
+	saveFolderTestSnapshot(t, opts, 1, true, group, channel)
+	result, err := updateFolder(t.Context(), opts, folderTestSession(t, nil,
+		func(*tg.MessagesGetHistoryRequest) ([]tg.MessageClass, error) {
+			t.Fatal("unsupported source reached history")
+			return nil, nil
+		}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFolderStatuses(t, result, "unsupported", "unsupported")
+	if !result.Complete() || result.Summary.Status != "no_supported_sources" ||
+		result.Summary.UnsupportedSources != 2 || result.Summary.CoveredSources != 0 || !result.OwnerVerified {
+		t.Fatalf("unsupported folder report = %+v", result)
+	}
+}
+
 func TestFolderUpdateRepeatsAndTracksComposition(t *testing.T) {
 	opts := newFolderTestOptions(t)
 	a, b := folderTestChannel(725, "sample_a"), folderTestChannel(726, "sample_b")
@@ -62,7 +158,8 @@ func TestFolderUpdateRepeatsAndTracksComposition(t *testing.T) {
 	first := run()
 	checkFolderStatuses(t, first, "updated", "updated")
 	if !first.OwnerVerified || first.OwnerUserID != "101" || first.Account != opts.Account || first.Profile != opts.Profile ||
-		!first.Complete() || first.Folder.ID != opts.FolderID || len(first.Folder.Members) != 2 || first.Change.Previous != nil {
+		!first.Complete() || first.Summary.Status != "complete" || first.Summary.CoveredSources != 2 ||
+		first.Folder.ID != opts.FolderID || len(first.Folder.Members) != 2 || first.Change.Previous != nil {
 		t.Fatalf("first report = %+v", first)
 	}
 	checkFolderCalls(t, calls, folderHistoryCall{725, 1}, folderHistoryCall{726, 1})
@@ -97,7 +194,8 @@ func TestFolderUpdateRepeatsAndTracksComposition(t *testing.T) {
 	}
 	saveFolderTestSnapshot(t, opts, 3, true, a, group)
 	complete := run()
-	if !complete.Complete() || complete.Change.Previous.Complete || len(complete.Change.NotObserved) != 0 ||
+	if !complete.Complete() || complete.Summary.Status != "partial" || complete.Summary.UnsupportedSources != 1 ||
+		complete.Change.Previous.Complete || len(complete.Change.NotObserved) != 0 ||
 		!slices.Equal(complete.Change.Removed, []inventory.Key{b.Key}) {
 		t.Fatalf("complete change = %+v", complete.Change)
 	}
@@ -143,6 +241,7 @@ func TestFolderUpdateLeavesOpenAndFutureDaysRemaining(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkFolderStatuses(t, result, "incomplete")
+	checkFolderDays(t, result.Results[0], "current_day", "future_day")
 	checkUpdateWindows(t, result.Results[0].Update, []string{today}, nil, []string{today, tomorrow})
 	if result.Complete() || result.Results[0].Reason != "open_days" {
 		t.Fatalf("folder report = %+v", result)
@@ -155,6 +254,7 @@ func TestFolderUpdateLeavesOpenAndFutureDaysRemaining(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkFolderStatuses(t, result, "updated")
+	checkFolderDays(t, result.Results[0], "confirmed")
 	checkUpdateWindows(t, result.Results[0].Update, []string{today}, []string{today}, nil)
 	if !result.Complete() || !slices.Equal(historyEnds, []int{firstEnd, int(now.Unix())}) {
 		t.Fatalf("folder report = %+v, history ends = %v", result, historyEnds)
@@ -177,9 +277,12 @@ func TestFolderUpdateKeepsDayWithUnsupportedMediaRemaining(t *testing.T) {
 		call := historyCall(req)
 		calls = append(calls, call)
 		if call.Channel == 725 {
-			msg := folderTestPost(req, call)
-			msg.Media = &tg.MessageMediaContact{}
-			return []tg.MessageClass{msg}, nil
+			unsupported := folderTestPost(req, call)
+			unsupported.Media = &tg.MessageMediaContact{}
+			missing := folderTestPost(req, call)
+			missing.ID = unsupported.ID + 1
+			missing.Media = &tg.MessageMediaPhoto{Photo: &tg.PhotoEmpty{ID: 99}}
+			return []tg.MessageClass{missing, unsupported}, nil
 		}
 		return nil, nil
 	})
@@ -195,6 +298,12 @@ func TestFolderUpdateKeepsDayWithUnsupportedMediaRemaining(t *testing.T) {
 	day := []string{opts.To}
 	checkUpdateWindows(t, result.Results[0].Update, day, nil, day)
 	checkUpdateWindows(t, result.Results[1].Update, day, day, nil)
+	checkFolderDays(t, result.Results[0], "confirmed", "pending")
+	if files := result.Results[0].Coverage.Days[1]; files.MissingFiles != 1 || files.UnsupportedFiles != 1 ||
+		result.Summary.Status != "partial" || result.Summary.RemainingDays != 1 ||
+		result.Summary.MissingFiles != 1 || result.Summary.UnsupportedFiles != 1 {
+		t.Fatalf("file gap = %+v, summary = %+v", files, result.Summary)
+	}
 	checkFolderCalls(t, calls, folderHistoryCall{725, 2}, folderHistoryCall{726, 2})
 
 	report, err := archivedb.Coverage(t.Context(), opts.DB, opts.coverage(725, folderOwner))
@@ -205,9 +314,17 @@ func TestFolderUpdateKeepsDayWithUnsupportedMediaRemaining(t *testing.T) {
 		}) {
 		t.Fatalf("coverage after incomplete folder update = %+v, %v", report, err)
 	}
+	calls = nil
+	repeat, err := updateFolder(t.Context(), opts, session, io.Discard)
+	if err != nil || repeat.Results[0].Reason != "unavailable_attachments" {
+		t.Fatalf("retry report = %+v, %v", repeat, err)
+	}
+	checkFolderCalls(t, calls, folderHistoryCall{725, 2})
 	view, err := archivedb.Show(t.Context(), opts.DB, 725)
-	if err != nil || len(view.Messages) != 1 || view.Messages[0].Attachment == nil ||
-		view.Messages[0].Attachment.Status != "unsupported" || view.Messages[0].Attachment.UnsupportedType != "messageMediaContact" {
+	if err != nil || len(view.Messages) != 2 || view.Messages[0].Attachment == nil ||
+		view.Messages[0].Attachment.Status != "unsupported" || view.Messages[0].Attachment.UnsupportedType != "messageMediaContact" ||
+		view.Messages[1].Attachment == nil || view.Messages[1].Attachment.Status != "missing" ||
+		len(view.Messages[0].Observations) != 1 || len(view.Messages[1].Observations) != 1 {
 		t.Fatalf("archive after incomplete folder update = %+v, %v", view, err)
 	}
 }
@@ -238,10 +355,12 @@ func TestFolderUpdateInterruptedAndResumed(t *testing.T) {
 		t.Fatalf("update error = %v", err)
 	}
 	checkFolderStatuses(t, result, "updated", "error", "skipped")
-	if result.Results[1].Reason != "interrupted" {
+	if result.Results[1].Reason != "interrupted" || result.Summary.Status != "interrupted" {
 		t.Fatalf("interrupted source = %+v", result.Results[1])
 	}
 	checkUpdateWindows(t, result.Results[1].Update, []string{opts.From, opts.To}, []string{opts.From}, []string{opts.To})
+	checkFolderDays(t, result.Results[1], "confirmed", "pending")
+	checkFolderDays(t, result.Results[2], "pending", "pending")
 	checkFolderCalls(t, calls, folderHistoryCall{725, 1}, folderHistoryCall{725, 2},
 		folderHistoryCall{726, 1}, folderHistoryCall{726, 2})
 	for channel, count := range map[int64]int{725: 2, 726: 1} {
@@ -290,6 +409,10 @@ func TestFolderUpdateMixedFailureAndStaleUsername(t *testing.T) {
 		t.Fatalf("update error = %v", err)
 	}
 	checkFolderStatuses(t, result, "error", "error", "unsupported", "updated", "error", "unsupported")
+	if result.Summary.Status != "failed" || result.Summary.CoveredSources != 1 ||
+		result.Summary.RemainingDays != 3 || result.Summary.UnsupportedSources != 2 {
+		t.Fatalf("failure report = %+v", result)
+	}
 	wantReasons := []string{"identity_mismatch", "update_failed", "unsupported_source_type", "", "resolution_failed", "no_saved_public_username"}
 	wantAvailability := []string{"unverified", "verified_public", "unverified", "verified_public", "unverified", "unverified"}
 	for i, source := range result.Results {
@@ -313,7 +436,8 @@ func TestFolderUpdateRejectsWrongOwnerAndSharedDatabase(t *testing.T) {
 		}
 	}
 	result, err := updateFolder(t.Context(), opts, wrongOwner, io.Discard)
-	if !errors.Is(err, gotdconfig.ErrOwnerMismatch) || result == nil || result.OwnerVerified || result.Change != nil {
+	if !errors.Is(err, gotdconfig.ErrOwnerMismatch) || result == nil || result.OwnerVerified || result.Change != nil ||
+		result.Summary.Status != "failed" || result.Summary.UnknownSources != 1 {
 		t.Fatalf("owner mismatch = %+v, %v", result, err)
 	}
 	checkFolderStatuses(t, result, "skipped")
@@ -325,10 +449,14 @@ func TestFolderUpdateRejectsWrongOwnerAndSharedDatabase(t *testing.T) {
 		return nil
 	}
 	opts.ExpectedOwner = "102"
-	if result, err := updateFolder(t.Context(), opts, noSession, io.Discard); err == nil || result == nil || result.OwnerVerified {
-		t.Fatalf("--expect-owner conflict = %+v, %v", result, err)
+	for _, plan := range []bool{false, true} {
+		opts.Plan = plan
+		if result, err := updateFolder(t.Context(), opts, noSession, io.Discard); err == nil || result == nil ||
+			result.OwnerVerified || result.Summary.Status != "failed" {
+			t.Fatalf("--expect-owner conflict with plan=%t: %+v, %v", plan, result, err)
+		}
 	}
-	opts.ExpectedOwner = ""
+	opts.ExpectedOwner, opts.Plan = "", false
 	if err := os.Link(opts.InventoryDB, opts.DB); err != nil {
 		t.Fatal(err)
 	}
@@ -337,21 +465,23 @@ func TestFolderUpdateRejectsWrongOwnerAndSharedDatabase(t *testing.T) {
 	}
 }
 
-func TestFolderUpdateStopsOnFloodBudget(t *testing.T) {
+func TestFolderUpdateStopsOnFloodWaitWithoutRetry(t *testing.T) {
 	opts := newFolderTestOptions(t)
 	a, b := folderTestChannel(725, "sample_a"), folderTestChannel(726, "sample_b")
 	saveFolderTestSnapshot(t, opts, 1, true, a, b)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	// The folder must also stop if the wait is returned while resolving a username.
+	// Even a wait within the budget stops before the next RPC.
+	calls := 0
 	session := func(_ Options, diagnostics io.Writer) runSession {
-		api := tg.NewClient(floodWait(diagnostics, floodMargin).Handle(telegram.InvokeFunc(
+		api := tg.NewClient(stopOnFloodWait(diagnostics).Handle(telegram.InvokeFunc(
 			func(_ context.Context, in bin.Encoder, _ bin.Decoder) error {
+				calls++
 				req, ok := in.(*tg.ContactsResolveUsernameRequest)
-				if !ok || req.Username != *a.Username {
+				if calls != 1 || !ok || req.Username != *a.Username {
 					t.Fatalf("unexpected RPC after flood wait: %T, %+v", in, in)
 				}
-				return tgerr.New(420, "FLOOD_WAIT_60")
+				return tgerr.New(420, "FLOOD_WAIT_1")
 			},
 		)))
 		return func(ctx context.Context, read func(context.Context, *tg.Client, int64) error) error {
@@ -360,11 +490,12 @@ func TestFolderUpdateStopsOnFloodBudget(t *testing.T) {
 	}
 	result, err := updateFolder(ctx, opts, session, io.Discard)
 	var stopped floodWaitStopped
-	if !errors.As(err, &stopped) || ctx.Err() != nil {
+	if !errors.As(err, &stopped) || ctx.Err() != nil || calls != 1 {
 		t.Fatalf("flood wait error = %v, context error = %v", err, ctx.Err())
 	}
 	checkFolderStatuses(t, result, "error", "skipped")
-	if result.Results[0].Reason != "flood_wait" {
+	if result.Results[0].Reason != "flood_wait" || result.Summary.Status != "flood_wait" ||
+		result.Summary.RemainingDays != 2 {
 		t.Fatalf("flooded source = %+v", result.Results[0])
 	}
 }
@@ -373,7 +504,8 @@ func newFolderTestOptions(t *testing.T) FolderOptions {
 	dir := t.TempDir()
 	return FolderOptions{
 		Options: Options{DB: filepath.Join(dir, "archive.sqlite"), Account: "sample",
-			From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"},
+			From: "2026-01-01", To: "2026-01-01", Timezone: "UTC",
+			clock: func() time.Time { return time.Date(2026, 1, 3, 12, 0, 0, 0, time.UTC) }},
 		InventoryDB: filepath.Join(dir, "inventory.sqlite"), Profile: "test-profile", FolderID: 4,
 	}
 }
@@ -477,5 +609,16 @@ func checkFolderStatuses(t *testing.T, result *FolderUpdateResult, want ...strin
 		if source.Status != want[i] {
 			t.Fatalf("result %d = %+v, want %s", i, source, want[i])
 		}
+	}
+}
+
+func checkFolderDays(t *testing.T, source FolderSourceResult, want ...string) {
+	t.Helper()
+	var got []string
+	for _, day := range source.Coverage.Days {
+		got = append(got, day.Status)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("coverage days = %+v, want %v", source.Coverage.Days, want)
 	}
 }

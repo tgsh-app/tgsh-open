@@ -19,6 +19,19 @@ type floodWaitStopped struct{ error }
 
 func (e floodWaitStopped) Unwrap() error { return e.error }
 
+func stopOnFloodWait(diagnostics io.Writer) telegram.MiddlewareFunc {
+	return func(next tg.Invoker) telegram.InvokeFunc {
+		return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+			err := next.Invoke(ctx, input, output)
+			if wait, ok := tgerr.AsFloodWait(err); ok {
+				fmt.Fprintf(diagnostics, "Telegram requested a flood wait of %s\n", wait)
+				return floodWaitStopped{fmt.Errorf("Telegram requested a flood wait of %s: %w", wait, err)}
+			}
+			return err
+		}
+	}
+}
+
 func floodWait(diagnostics io.Writer, margin time.Duration) telegram.MiddlewareFunc {
 	return func(next tg.Invoker) telegram.InvokeFunc {
 		return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"time"
 
 	"github.com/tgsh-app/tgsh-open"
@@ -45,6 +46,40 @@ type folderComposition struct {
 	FolderObservation
 	Members []inventory.Key `json:"members"`
 	Known   []inventory.Key `json:"known"`
+}
+
+// FolderCoverageDays reads coverage for the saved channel IDs in one read-only
+// transaction. A missing archive has no coverage and is never created here.
+func FolderCoverageDays(ctx context.Context, path string, scope CoverageScope, window Window,
+	channels []int64) (map[int64][]CoverageDay, error) {
+	dates, err := window.parse()
+	if err != nil {
+		return nil, err
+	}
+	observations := make(map[int64][]CoverageObservation, len(channels))
+	err = transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
+		for _, id := range channels {
+			rows, err := readCoverageForRange(ctx, tx, id, dates.Bounds())
+			if err != nil {
+				return err
+			}
+			observations[id] = rows
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	days := make(map[int64][]CoverageDay, len(channels))
+	for _, id := range channels {
+		report, err := summarizeCoverage(ctx, CoverageOptions{ChannelID: id, CoverageScope: scope, Window: window},
+			dates, observations[id])
+		if err != nil {
+			return nil, err
+		}
+		days[id] = report.Days
+	}
+	return days, ctx.Err()
 }
 
 // RecordFolderComposition compares and remembers membership atomically, before
