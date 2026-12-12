@@ -197,6 +197,132 @@ func TestFetchAlbumAndBackfill(t *testing.T) {
 	}
 }
 
+func TestBackfillPublishesOnlyForOwnerWhoReadFile(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "archive.sqlite")
+	input := filepath.Join(dir, "export.json")
+	if err := os.WriteFile(input, []byte(`{"channel":"sample","channel_id":725,"messages":[
+		{"id":14,"date":1767225600,"text":"Offline caption","media":"document","media_id":114,"size":2}
+	]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archivedb.Import(ctx, path, "gotd", input); err != nil {
+		t.Fatal(err)
+	}
+
+	type checkpoint struct {
+		owner  int64
+		cursor string
+	}
+	read := func(saved *checkpoint) []archivedb.IncrementalObservation {
+		t.Helper()
+		result, err := archivedb.ExportIncremental(ctx, path, archivedb.IncrementalOptions{
+			ChannelID: channelID, OwnerID: saved.owner, Cursor: saved.cursor, Limit: 10,
+		})
+		if err != nil || result.HasMore || result.NextCursor == "" {
+			t.Fatalf("incremental page for %d: %+v, %v", saved.owner, result, err)
+		}
+		saved.cursor = result.NextCursor
+		return result.Observations
+	}
+	first := checkpoint{owner: 101}
+	second := checkpoint{owner: 102}
+	var offline checkpoint
+	if rows := read(&offline); len(rows) != 1 || rows[0].Text != "Offline caption" ||
+		rows[0].Attachment == nil || rows[0].Attachment.Status != "omitted" {
+		t.Fatalf("offline import: %+v", rows)
+	}
+	for _, owner := range []*checkpoint{&first, &second} {
+		if rows := read(owner); len(rows) != 0 {
+			t.Fatalf("offline import attributed to owner %d: %+v", owner.owner, rows)
+		}
+	}
+
+	payload := []byte{4, 9}
+	checksum := fmt.Sprintf("%x", sha256.Sum256(payload))
+	downloaded := payload
+	var lookups, uploads int
+	blockRead := false
+	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+		switch req := in.(type) {
+		case *tg.ContactsResolveUsernameRequest:
+			resolveBackfillFixture(out, channelID)
+		case *tg.ChannelsGetMessagesRequest:
+			lookups++
+			id := checkBackfillRequest(t, req)
+			var msg tg.MessageClass = &tg.MessageEmpty{ID: id}
+			if !blockRead {
+				fresh := backfillFixtureDocument(id, 114, int64(len(payload)), "fresh")
+				fresh.Message = "Fresh caption"
+				msg = fresh
+			}
+			out.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: []tg.MessageClass{msg}}
+		case *tg.UploadGetFileRequest:
+			uploads++
+			out.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: downloaded}
+		default:
+			t.Fatalf("unexpected RPC %T", in)
+		}
+		return nil
+	}))
+	run := func(owner int64, status string, wantLookups, wantUploads int) {
+		t.Helper()
+		opts := BackfillOptions{Options: Options{DB: path, Account: "example",
+			ExpectedOwner: fmt.Sprint(owner), Channel: "@sample"}, ChannelID: channelID, MessageIDs: []int64{14}}
+		result, err := backfill(ctx, opts, backfillFixtureSession(api, owner))
+		wantHash := checksum
+		failed := status == "unavailable" || status == "conflict"
+		if failed {
+			wantHash = ""
+		}
+		if (err != nil) != failed || result == nil || len(result.Files) != 1 ||
+			result.Files[0].Status != status || result.Files[0].SHA256 != wantHash ||
+			lookups != wantLookups || uploads != wantUploads {
+			t.Fatalf("owner %d backfill: %+v, %v, %d lookups, %d uploads", owner, result, err, lookups, uploads)
+		}
+	}
+	run(first.owner, "stored", 1, 1)
+	rows := read(&first)
+	if len(rows) != 1 || rows[0].Text != "Fresh caption" ||
+		rows[0].Attachment == nil || rows[0].Attachment.Status != "stored" || rows[0].Attachment.SHA256 != checksum {
+		t.Fatalf("owner's late observation: %+v", rows)
+	}
+	key := rows[0].Key
+	var extracted bytes.Buffer
+	if err := archivedb.ExtractObservation(ctx, path, key, &extracted); err != nil || !bytes.Equal(extracted.Bytes(), payload) {
+		t.Fatalf("exact late file: %x, %v", extracted.Bytes(), err)
+	}
+	if rows := read(&second); len(rows) != 0 {
+		t.Fatalf("late observation given to second owner: %+v", rows)
+	}
+	run(first.owner, "already_stored", 1, 1)
+
+	// A stored blob does not establish that the second owner could read it.
+	blockRead = true
+	run(second.owner, "unavailable", 2, 1)
+	if rows := read(&second); len(rows) != 0 {
+		t.Fatalf("unsuccessful read granted attribution: %+v", rows)
+	}
+	blockRead = false
+	downloaded = []byte{2, 8}
+	run(second.owner, "conflict", 3, 2)
+	if rows := read(&second); len(rows) != 0 {
+		t.Fatalf("conflicting payload granted attribution: %+v", rows)
+	}
+	downloaded = payload
+	run(second.owner, "already_stored", 4, 3)
+	if rows := read(&second); len(rows) != 1 || rows[0].Key != key {
+		t.Fatalf("verified reread did not publish the same exact observation for the second owner: %+v", rows)
+	}
+	run(second.owner, "already_stored", 4, 3)
+	for _, saved := range []*checkpoint{&first, &second, &offline} {
+		if rows := read(saved); len(rows) != 0 {
+			t.Fatalf("unexpected observations on replay for %d: %+v", saved.owner, rows)
+		}
+	}
+}
+
 func TestBackfillRejectsUnverifiedSource(t *testing.T) {
 	for _, tc := range []struct {
 		name, status     string

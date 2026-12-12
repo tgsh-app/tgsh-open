@@ -22,7 +22,7 @@ func TestExportLegacyArchive(t *testing.T) {
 		if err := writeChannel(ctx, tx, 725, ChannelSource{Source: gotd, Name: "example"}); err != nil {
 			return err
 		}
-		return writeMessage(ctx, tx, 725, 42, Observation{Source: gotd, Date: 123, Text: "Example", Media: "document",
+		return writeMessage(ctx, tx, archiveTarget{channel: 725}, 0, 42, Observation{Source: gotd, Date: 123, Text: "Example", Media: "document",
 			Attachment: &Attachment{Kind: "document", Status: stored, SHA256: digest(payload)}}, payload)
 	}); err != nil {
 		t.Fatal(err)
