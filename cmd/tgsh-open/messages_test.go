@@ -30,7 +30,7 @@ func TestMessagesRecentRejectsInvalidArgumentsBeforeSessionRead(t *testing.T) {
 		{[]string{"--peer-id=9223372036854775808"}, "--peer-id"},
 		{[]string{"--limit=101"}, "--limit"},
 		{[]string{"--limit=0"}, "--limit"},
-		{[]string{"--expect-owner="}, "--expect-owner"},
+		{[]string{"--expect-owner="}, "must be a positive decimal user ID"},
 		{[]string{"--timeout=0s"}, "--timeout"},
 		{[]string{"title"}, "accepts flags only"},
 	} {
