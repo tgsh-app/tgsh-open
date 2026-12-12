@@ -109,11 +109,11 @@ func canonicalPlanPath(path string) (string, error) {
 	return filepath.Join(parent, filepath.Base(absolute)), nil
 }
 
-func saveSendPlan(plan sendPlan) (string, error) {
-	if err := os.Mkdir(plan.Path, 0700); err != nil {
+func saveMessagePlan(path string, plan any) (string, error) {
+	if err := os.Mkdir(path, 0700); err != nil {
 		return "", fmt.Errorf("create new --plan directory: %w", err)
 	}
-	root, err := openSendPlan(plan.Path)
+	root, err := openSendPlan(path)
 	if err != nil {
 		return "", err
 	}
@@ -122,7 +122,7 @@ func saveSendPlan(plan sendPlan) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parent, err := os.Open(filepath.Dir(plan.Path))
+	parent, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return "", err
 	}
