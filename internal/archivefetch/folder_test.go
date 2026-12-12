@@ -51,12 +51,12 @@ func TestFolderPlanUsesSavedOwnerAccountAndChannelCoverage(t *testing.T) {
 		return result
 	}
 	empty := run(opts)
-	checkFolderStatuses(t, empty, "planned", "unsupported")
+	checkFolderStatuses(t, empty, "planned", "planned")
 	checkFolderDays(t, empty.Results[0], "pending", "pending", "current_day", "future_day")
-	checkFolderDays(t, empty.Results[1])
-	if empty.Summary.Status != "partial" || empty.Summary.RemainingDays != 4 || !empty.Summary.SnapshotComplete ||
-		empty.Summary.SupportedSources != 1 || empty.Summary.UnsupportedSources != 1 ||
-		empty.Summary.CurrentDays != 1 || empty.Summary.FutureDays != 1 {
+	checkFolderDays(t, empty.Results[1], "pending", "pending", "current_day", "future_day")
+	if empty.Summary.Status != "partial" || empty.Summary.RemainingDays != 8 || !empty.Summary.SnapshotComplete ||
+		empty.Summary.SupportedSources != 2 || empty.Summary.UnsupportedSources != 0 ||
+		empty.Summary.CurrentDays != 2 || empty.Summary.FutureDays != 2 {
 		t.Fatalf("empty plan summary = %+v", empty.Summary)
 	}
 	if _, err := os.Stat(opts.DB); !errors.Is(err, os.ErrNotExist) {
@@ -92,8 +92,10 @@ func TestFolderPlanUsesSavedOwnerAccountAndChannelCoverage(t *testing.T) {
 	}
 	first := run(opts)
 	checkFolderDays(t, first.Results[0], "confirmed", "pending", "current_day", "future_day")
+	checkFolderDays(t, first.Results[1], "pending", "pending", "current_day", "future_day")
 	other := run(second)
 	checkFolderDays(t, other.Results[0], "pending", "confirmed", "current_day", "future_day")
+	checkFolderDays(t, other.Results[1], "pending", "pending", "current_day", "future_day")
 	if first.OwnerUserID != "101" || other.OwnerUserID != "102" ||
 		first.Profile == other.Profile || first.Account != other.Account || first.Folder.ID != other.Folder.ID ||
 		first.Summary.ConfirmedDays != 1 || other.Summary.ConfirmedDays != 1 ||
@@ -105,10 +107,10 @@ func TestFolderPlanUsesSavedOwnerAccountAndChannelCoverage(t *testing.T) {
 
 func TestFolderUpdateWhollyUnsupportedKeepsLegacySuccess(t *testing.T) {
 	opts := newFolderTestOptions(t)
-	group := folderinventory.Member{Key: inventory.Key{PeerType: "chat", PeerID: "725"}, Kind: "group"}
+	user := folderinventory.Member{Key: inventory.Key{PeerType: "user", PeerID: "725"}, Kind: "dm"}
 	channel := folderTestChannel(725, "unused")
-	channel.Username = nil
-	saveFolderTestSnapshot(t, opts, 1, true, group, channel)
+	channel.Kind, channel.Username = "unknown", nil
+	saveFolderTestSnapshot(t, opts, 1, true, user, channel)
 	result, err := updateFolder(t.Context(), opts, folderTestSession(t, nil,
 		func(*tg.MessagesGetHistoryRequest) ([]tg.MessageClass, error) {
 			t.Fatal("unsupported source reached history")
@@ -183,16 +185,16 @@ func TestFolderUpdateRepeatsAndTracksComposition(t *testing.T) {
 	if err := os.Chmod(opts.InventoryDB, 0600); err != nil {
 		t.Fatal(err)
 	}
-	group := folderinventory.Member{Key: inventory.Key{PeerType: "chat", PeerID: b.PeerID}, Kind: "group"}
-	saveFolderTestSnapshot(t, opts, 2, false, a, group)
+	user := folderinventory.Member{Key: inventory.Key{PeerType: "user", PeerID: b.PeerID}, Kind: "dm"}
+	saveFolderTestSnapshot(t, opts, 2, false, a, user)
 	partial := run()
 	checkFolderStatuses(t, partial, "up_to_date", "unsupported")
 	if partial.Complete() || len(partial.Change.Removed) != 0 || !partial.Change.Previous.Complete ||
-		!slices.Equal(partial.Change.NewlyObserved, []inventory.Key{group.Key}) ||
+		!slices.Equal(partial.Change.NewlyObserved, []inventory.Key{user.Key}) ||
 		!slices.Equal(partial.Change.NotObserved, []inventory.Key{b.Key}) {
 		t.Fatalf("partial change = %+v", partial.Change)
 	}
-	saveFolderTestSnapshot(t, opts, 3, true, a, group)
+	saveFolderTestSnapshot(t, opts, 3, true, a, user)
 	complete := run()
 	if !complete.Complete() || complete.Summary.Status != "partial" || complete.Summary.UnsupportedSources != 1 ||
 		complete.Change.Previous.Complete || len(complete.Change.NotObserved) != 0 ||
@@ -387,10 +389,10 @@ func TestFolderUpdateMixedFailureAndStaleUsername(t *testing.T) {
 	opts := newFolderTestOptions(t)
 	a, b := folderTestChannel(725, "sample_stale"), folderTestChannel(726, "sample_broken")
 	c, d := folderTestChannel(727, "sample_ok"), folderTestChannel(728, "sample_wrong_type")
-	withoutName := folderTestChannel(729, "unused")
-	withoutName.Username = nil
-	group := folderinventory.Member{Key: inventory.Key{PeerType: "chat", PeerID: "725"}, Kind: "group"}
-	saveFolderTestSnapshot(t, opts, 1, true, a, b, group, c, d, withoutName)
+	unknown := folderTestChannel(729, "unused")
+	unknown.Kind, unknown.Username = "unknown", nil
+	user := folderinventory.Member{Key: inventory.Key{PeerType: "user", PeerID: "725"}, Kind: "dm"}
+	saveFolderTestSnapshot(t, opts, 1, true, a, b, user, c, d, unknown)
 	peers := folderPeers(a, b, c, d)
 	peers[*a.Username] = &tg.PeerChannel{ChannelID: 999}
 	peers[*d.Username] = &tg.PeerUser{UserID: 728}
@@ -413,7 +415,7 @@ func TestFolderUpdateMixedFailureAndStaleUsername(t *testing.T) {
 		result.Summary.RemainingDays != 3 || result.Summary.UnsupportedSources != 2 {
 		t.Fatalf("failure report = %+v", result)
 	}
-	wantReasons := []string{"identity_mismatch", "update_failed", "unsupported_source_type", "", "resolution_failed", "no_saved_public_username"}
+	wantReasons := []string{"identity_mismatch", "update_failed", "unsupported_source_type", "", "resolution_failed", "unsupported_source_type"}
 	wantAvailability := []string{"unverified", "verified_public", "unverified", "verified_public", "unverified", "unverified"}
 	for i, source := range result.Results {
 		if source.Reason != wantReasons[i] || source.Availability != wantAvailability[i] {
@@ -497,6 +499,123 @@ func TestFolderUpdateStopsOnFloodWaitWithoutRetry(t *testing.T) {
 	if result.Results[0].Reason != "flood_wait" || result.Summary.Status != "flood_wait" ||
 		result.Summary.RemainingDays != 2 {
 		t.Fatalf("flooded source = %+v", result.Results[0])
+	}
+}
+
+func TestFolderUpdateBySavedPeerIDs(t *testing.T) {
+	opts := newFolderTestOptions(t)
+	group := folderinventory.Member{Key: inventory.Key{PeerType: "chat", PeerID: "725"}, Kind: "group"}
+	private := folderTestChannel(725, "unused")
+	private.Username = nil
+	super := folderTestChannel(726, "sample_group")
+	super.Kind = "supergroup"
+	user := folderinventory.Member{Key: inventory.Key{PeerType: "user", PeerID: "727"}, Kind: "dm"}
+	denied := folderTestChannel(727, "unused")
+	denied.Username = nil
+	saveFolderTestSnapshot(t, opts, 1, true, group, private, super, user, denied)
+
+	var history []int64
+	detectAccess := true
+	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+		switch req := in.(type) {
+		case *tg.MessagesGetPinnedDialogsRequest:
+		case *tg.MessagesGetDialogsRequest:
+			page := &tg.MessagesDialogs{}
+			if req.FolderID == 1 {
+				page.Dialogs = []tg.DialogClass{
+					&tg.Dialog{Peer: &tg.PeerChat{ChatID: 725}},
+					&tg.Dialog{Peer: &tg.PeerChannel{ChannelID: 725}},
+					&tg.Dialog{Peer: &tg.PeerChannel{ChannelID: 726}},
+					&tg.Dialog{Peer: &tg.PeerUser{UserID: 727}},
+					&tg.Dialog{Peer: &tg.PeerChannel{ChannelID: 727}},
+					&tg.Dialog{Peer: &tg.PeerChannel{ChannelID: 728}},
+				}
+				var last tg.ChatClass = &tg.Channel{ID: 727, Broadcast: true, AccessHash: 47}
+				if detectAccess {
+					last = &tg.ChannelForbidden{ID: 727, Broadcast: true}
+				}
+				page.Chats = []tg.ChatClass{&tg.Chat{ID: 725}, &tg.Channel{ID: 725, Broadcast: true, AccessHash: 45},
+					&tg.Channel{ID: 726, Megagroup: true, AccessHash: 46}, last, &tg.Channel{ID: 728, Broadcast: true, AccessHash: 48}}
+			}
+			out.(*tg.MessagesDialogsBox).Dialogs = page
+		case *tg.MessagesGetHistoryRequest:
+			switch peer := req.Peer.(type) {
+			case *tg.InputPeerChat:
+				history = append(history, -peer.ChatID)
+			case *tg.InputPeerChannel:
+				if peer.AccessHash != peer.ChannelID-680 {
+					t.Fatalf("wrong channel entity: %v", peer)
+				}
+				history = append(history, peer.ChannelID)
+			default:
+				t.Fatalf("unexpected history peer %T", req.Peer)
+			}
+			out.(*tg.MessagesMessagesBox).Messages = &tg.MessagesMessages{}
+		default:
+			t.Fatalf("unexpected RPC %T", req)
+		}
+		return nil
+	}))
+	session := func(Options, io.Writer) runSession { return fakeArchiveSession(api, folderOwner) }
+	result, err := updateFolder(t.Context(), opts, session, io.Discard)
+	if !errors.Is(err, ErrAccessDenied) || !slices.Equal(history, []int64{-725, 725, 726}) {
+		t.Fatalf("folder update error = %v, history = %v", err, history)
+	}
+	checkFolderStatuses(t, result, "updated", "updated", "updated", "unsupported", "error")
+	for _, source := range result.Results[:3] {
+		checkFolderDays(t, source, "confirmed")
+		if source.Availability != "verified_dialog" {
+			t.Fatalf("source = %+v", source)
+		}
+	}
+	source := result.Results[4]
+	checkFolderDays(t, source, "pending")
+	if source.Availability != "unavailable" || source.Reason != "access_denied" || source.Update != nil ||
+		result.Summary.RemainingDays != 1 || result.Summary.ConfirmedDays != 3 || result.Summary.UnsupportedSources != 1 {
+		t.Fatalf("inaccessible source = %+v, summary = %+v", source, result.Summary)
+	}
+
+	history, detectAccess = nil, false
+	result, err = updateFolder(t.Context(), opts, session, io.Discard)
+	if err != nil || !slices.Equal(history, []int64{727}) {
+		t.Fatalf("folder resume error = %v, history = %v", err, history)
+	}
+	checkFolderStatuses(t, result, "up_to_date", "up_to_date", "up_to_date", "unsupported", "updated")
+	if !result.Complete() || result.Summary.Status != "partial" || result.Summary.ConfirmedDays != 4 {
+		t.Fatalf("folder resume summary = %+v", result.Summary)
+	}
+}
+
+func TestFolderDoesNotReuseAnotherOwnersBasicGroup(t *testing.T) {
+	opts := newFolderTestOptions(t)
+	group := folderinventory.Member{Key: inventory.Key{PeerType: "chat", PeerID: "725"}, Kind: "group"}
+	channel := folderTestChannel(725, "sample_a")
+	saveFolderTestSnapshot(t, opts, 1, true, group, channel)
+	seedEmptyFetch(t, opts.DB, opts.coverage(-725, 102))
+	seedEmptyFetch(t, opts.DB, opts.coverage(725, folderOwner))
+	opts.Plan = true
+	result, err := updateFolder(t.Context(), opts, func(Options, io.Writer) runSession {
+		t.Fatal("offline plan reached the session")
+		return nil
+	}, io.Discard)
+	if !errors.Is(err, archivedb.ErrBasicChatOwnerConflict) {
+		t.Fatalf("plan error = %v", err)
+	}
+	checkFolderStatuses(t, result, "error", "planned")
+	checkFolderDays(t, result.Results[1], "confirmed")
+
+	opts.Plan = false
+	result, err = updateFolder(t.Context(), opts, folderTestSession(t, folderPeers(channel),
+		func(*tg.MessagesGetHistoryRequest) ([]tg.MessageClass, error) {
+			t.Fatal("covered channel or conflicting basic group reached history")
+			return nil, nil
+		}), io.Discard)
+	if !errors.Is(err, archivedb.ErrBasicChatOwnerConflict) {
+		t.Fatalf("update error = %v", err)
+	}
+	checkFolderStatuses(t, result, "error", "up_to_date")
+	if result.Results[0].Reason != "basic_chat_owner_conflict" || result.Results[0].Coverage.Status != "unknown" {
+		t.Fatalf("conflicting group = %+v", result.Results[0])
 	}
 }
 

@@ -48,18 +48,36 @@ type folderComposition struct {
 	Known   []inventory.Key `json:"known"`
 }
 
-// FolderCoverageDays reads coverage for the saved channel IDs in one read-only
-// transaction. A missing archive has no coverage and is never created here.
+type FolderPeerCoverage struct {
+	Days              []CoverageDay
+	BasicChatConflict bool
+}
+
+// FolderCoverageDays checks ownership and reads coverage for the saved archive
+// IDs in one read-only transaction. A missing archive has no coverage.
 func FolderCoverageDays(ctx context.Context, path string, scope CoverageScope, window Window,
-	channels []int64) (map[int64][]CoverageDay, error) {
+	ids []int64) (map[int64]FolderPeerCoverage, error) {
 	dates, err := window.parse()
 	if err != nil {
 		return nil, err
 	}
-	observations := make(map[int64][]CoverageObservation, len(channels))
+	observations := make(map[int64][]CoverageObservation, len(ids))
+	coverage := make(map[int64]FolderPeerCoverage, len(ids))
 	err = transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
-		for _, id := range channels {
-			rows, err := readCoverageForRange(ctx, tx, id, dates.Bounds())
+		version, err := readSchemaVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			err := checkBasicChatOwner(ctx, tx, id, scope.OwnerID, version)
+			if errors.Is(err, ErrBasicChatOwnerConflict) {
+				coverage[id] = FolderPeerCoverage{BasicChatConflict: true}
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			rows, err := readTargetCoverage(ctx, tx, archiveTarget{channel: id}, dates.Bounds(), version)
 			if err != nil {
 				return err
 			}
@@ -70,16 +88,18 @@ func FolderCoverageDays(ctx context.Context, path string, scope CoverageScope, w
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	days := make(map[int64][]CoverageDay, len(channels))
-	for _, id := range channels {
+	for _, id := range ids {
+		if coverage[id].BasicChatConflict {
+			continue
+		}
 		report, err := summarizeCoverage(ctx, CoverageOptions{ChannelID: id, CoverageScope: scope, Window: window},
 			dates, observations[id])
 		if err != nil {
 			return nil, err
 		}
-		days[id] = report.Days
+		coverage[id] = FolderPeerCoverage{Days: report.Days}
 	}
-	return days, ctx.Err()
+	return coverage, ctx.Err()
 }
 
 // RecordFolderComposition compares and remembers membership atomically, before

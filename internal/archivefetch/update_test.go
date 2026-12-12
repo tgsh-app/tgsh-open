@@ -237,6 +237,9 @@ func TestUpdateKeepsDayWithMissingPhotoRemaining(t *testing.T) {
 	}
 	missingDay := []string{opts.To}
 	checkUpdateWindows(t, result, missingDay, nil, missingDay)
+	if files := result.UnavailableFiles[opts.To]; files.MissingFiles != 1 || files.UnsupportedFiles != 0 {
+		t.Fatalf("update unavailable files = %+v", result.UnavailableFiles)
+	}
 	report, err := archivedb.Coverage(t.Context(), opts.DB, scope)
 	if err != nil || len(report.Days) != 2 || report.Days[0].Status != "confirmed" || report.Days[1].Status != "need_check" ||
 		len(report.Interrupted) != 0 || len(report.Unfinished) != 0 || len(report.Observations) != 2 ||

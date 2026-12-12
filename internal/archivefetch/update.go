@@ -5,29 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/gotd/td/tg"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
+	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 )
 
 type UpdateResult struct {
 	archivedb.CoverageOptions
-	Planned   []archivedb.Window `json:"planned"`
-	Completed []archivedb.Window `json:"completed"`
-	Remaining []archivedb.Window `json:"remaining"`
+	Planned          []archivedb.Window                `json:"planned"`
+	Completed        []archivedb.Window                `json:"completed"`
+	Remaining        []archivedb.Window                `json:"remaining"`
+	UnavailableFiles map[string]UpdateUnavailableFiles `json:"unavailable_files,omitempty"`
+}
 
-	unavailableFiles map[string]archivedb.ImportResult
+type UpdateUnavailableFiles struct {
+	MissingFiles     int `json:"missing_files,omitempty"`
+	UnsupportedFiles int `json:"unsupported_files,omitempty"`
 }
 
 // Update returns a report once coverage has been read and a plan is available,
 // including when a later window or the session fails.
 func Update(ctx context.Context, opts Options, diagnostics io.Writer) (*UpdateResult, error) {
-	return update(ctx, opts, liveSession(opts, diagnostics), diagnostics)
+	return update(ctx, opts, archiveSession(opts, stopOnFloodWait(diagnostics)), diagnostics)
 }
 
 func update(ctx context.Context, opts Options, run runSession, diagnostics io.Writer) (*UpdateResult, error) {
-	username, _, err := opts.target(ctx, "update")
+	var target dialogPeer
+	var username string
+	var err error
+	if opts.PeerType != "" || opts.PeerID != "" {
+		target, _, err = opts.dialogTarget(ctx, "update")
+	} else {
+		username, _, err = opts.target(ctx, "update")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -38,12 +51,26 @@ func update(ctx context.Context, opts Options, run runSession, diagnostics io.Wr
 		if ownerID <= 0 || opts.Account == "" {
 			return errors.New("archive update requires an account and a verified owner")
 		}
-		channel, err := resolveChannel(sessionCtx, api, username)
-		if err != nil {
-			return err
+		if opts.ExpectedOwner != "" && strconv.FormatInt(ownerID, 10) != opts.ExpectedOwner {
+			return gotdconfig.ErrOwnerMismatch
 		}
-		result, err = updateResolved(sessionCtx, ctx, api, channel, opts.DB, opts.coverage(channel.ChannelID, ownerID),
-			username, opts.now, diagnostics)
+		var peer tg.InputPeerClass
+		var id int64
+		name := username
+		if target.id == 0 {
+			channel, err := resolveChannel(sessionCtx, api, username)
+			if err != nil {
+				return err
+			}
+			peer, id = channel, channel.ChannelID
+		} else {
+			peer, err = resolveDialog(sessionCtx, api, target, ownerID)
+			if err != nil {
+				return err
+			}
+			id, name = target.archiveID(), target.String()
+		}
+		result, err = updateResolved(sessionCtx, ctx, api, peer, opts.DB, opts.coverage(id, ownerID), name, opts.now, diagnostics)
 		return err
 	})
 	// A session can return nil on cancellation or report a separate connection error.
@@ -62,14 +89,14 @@ func update(ctx context.Context, opts Options, run runSession, diagnostics io.Wr
 	return result, nil
 }
 
-func updateResolved(ctx, commandCtx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
-	db string, scope archivedb.CoverageOptions, username string, now func() time.Time, diagnostics io.Writer) (*UpdateResult, error) {
-	coverage, err := archivedb.Coverage(ctx, db, scope)
+func updateResolved(ctx, commandCtx context.Context, api *tg.Client, peer tg.InputPeerClass,
+	db string, scope archivedb.CoverageOptions, name string, now func() time.Time, diagnostics io.Writer) (*UpdateResult, error) {
+	coverage, err := archivedb.UpdateCoverage(ctx, db, scope)
 	if err != nil {
 		return nil, err
 	}
 	result := planUpdate(scope, coverage.Days, now())
-	return executeUpdate(ctx, commandCtx, api, channel, db, result, username, now, diagnostics)
+	return executeUpdate(ctx, commandCtx, api, peer, db, result, name, now, diagnostics)
 }
 
 func planUpdate(scope archivedb.CoverageOptions, days []archivedb.CoverageDay, asOf time.Time) *UpdateResult {
@@ -90,8 +117,8 @@ func planUpdate(scope archivedb.CoverageOptions, days []archivedb.CoverageDay, a
 	return result
 }
 
-func executeUpdate(ctx, commandCtx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
-	db string, result *UpdateResult, username string, now func() time.Time, diagnostics io.Writer) (*UpdateResult, error) {
+func executeUpdate(ctx, commandCtx context.Context, api *tg.Client, peer tg.InputPeerClass,
+	db string, result *UpdateResult, name string, now func() time.Time, diagnostics io.Writer) (*UpdateResult, error) {
 	scope := result.CoverageOptions
 	if _, err := fmt.Fprintf(diagnostics, "archive update plan: %d window(s) in %s\n", len(result.Planned), scope.Timezone); err != nil {
 		return result, err
@@ -106,17 +133,19 @@ func executeUpdate(ctx, commandCtx context.Context, api *tg.Client, channel *tg.
 	defer func() { result.Remaining = append(result.Remaining, future...) }()
 	for i, window := range result.Planned {
 		scope.Window = window
-		published, closed, err := updateWindow(ctx, commandCtx, api, channel, db, scope, username, now)
+		published, closed, err := updateWindow(ctx, commandCtx, api, peer, db, scope, name, now)
 		if err != nil {
 			result.Remaining = append(result.Remaining, result.Planned[i:]...)
 			return result, fmt.Errorf("archive update window %s: %w", window.From, err)
 		}
 		unavailable := published.HasUnavailableFiles()
 		if unavailable {
-			if result.unavailableFiles == nil {
-				result.unavailableFiles = make(map[string]archivedb.ImportResult)
+			if result.UnavailableFiles == nil {
+				result.UnavailableFiles = make(map[string]UpdateUnavailableFiles)
 			}
-			result.unavailableFiles[window.From] = published
+			result.UnavailableFiles[window.From] = UpdateUnavailableFiles{
+				MissingFiles: published.MissingFiles, UnsupportedFiles: published.UnsupportedFiles,
+			}
 		}
 		if !closed || unavailable {
 			result.Remaining = append(result.Remaining, window)
@@ -127,8 +156,8 @@ func executeUpdate(ctx, commandCtx context.Context, api *tg.Client, channel *tg.
 	return result, ctx.Err()
 }
 
-func updateWindow(ctx, commandCtx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
-	db string, scope archivedb.CoverageOptions, username string, now func() time.Time) (_ archivedb.ImportResult, _ bool, err error) {
+func updateWindow(ctx, commandCtx context.Context, api *tg.Client, peer tg.InputPeerClass,
+	db string, scope archivedb.CoverageOptions, name string, now func() time.Time) (_ archivedb.ImportResult, _ bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return archivedb.ImportResult{}, false, err
 	}
@@ -141,8 +170,8 @@ func updateWindow(ctx, commandCtx context.Context, api *tg.Client, channel *tg.I
 		return archivedb.ImportResult{}, false, err
 	}
 	defer func() { err = stage.cleanup(commandCtx, err) }()
-	if err := stage.read(ctx, api, channel, db, scope, username, dates, now); err != nil {
-		return archivedb.ImportResult{}, false, err
+	if err := stage.read(ctx, api, peer, db, scope, name, dates, now); err != nil {
+		return archivedb.ImportResult{}, false, groupAccessError(err)
 	}
 	published, err := stage.publish(ctx)
 	startedAt := stage.attempt.StartedAt()

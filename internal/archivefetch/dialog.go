@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"github.com/tgsh-app/tgsh-open"
 )
 
@@ -35,19 +36,31 @@ func (p dialogPeer) String() string {
 	return p.kind + ":" + strconv.FormatInt(p.id, 10)
 }
 
-func (opts Options) dialogTarget(ctx context.Context) (dialogPeer, dateRange, error) {
+func (opts Options) dialogTarget(ctx context.Context, command string) (dialogPeer, dateRange, error) {
 	if opts.Channel != "" {
 		return dialogPeer{}, dateRange{}, errors.New("--channel cannot be combined with --peer-type or --peer-id")
 	}
-	if opts.PeerType != "channel" && opts.PeerType != "chat" && opts.PeerType != "user" || !inventory.ValidID(opts.PeerID) {
-		return dialogPeer{}, dateRange{}, errors.New("archive fetch requires --peer-type channel|chat|user and a positive decimal --peer-id")
+	types := "channel|chat"
+	if command == "fetch" {
+		types += "|user"
+	}
+	if (opts.PeerType != "channel" && opts.PeerType != "chat" && !(command == "fetch" && opts.PeerType == "user")) ||
+		!inventory.ValidID(opts.PeerID) {
+		return dialogPeer{}, dateRange{}, fmt.Errorf("archive %s requires --peer-type %s and a positive decimal --peer-id", command, types)
 	}
 	if strings.TrimSpace(opts.DB) == "" || strings.TrimSpace(opts.Account) == "" || opts.ExpectedOwner == "" {
-		return dialogPeer{}, dateRange{}, errors.New("typed archive fetch requires --db, --account and --expect-owner")
+		return dialogPeer{}, dateRange{}, fmt.Errorf("typed archive %s requires --db, --account and --expect-owner", command)
 	}
 	id, _ := strconv.ParseInt(opts.PeerID, 10, 64) // ValidID checked the range and spelling.
 	dates, err := opts.dates(ctx)
 	return dialogPeer{opts.PeerType, id}, dates, err
+}
+
+func groupAccessError(err error) error {
+	if err != nil && tgerr.Is(err, "CHANNEL_PRIVATE", "CHAT_FORBIDDEN", "USER_BANNED_IN_CHANNEL") {
+		return fmt.Errorf("%w: %w", ErrAccessDenied, err)
+	}
+	return err
 }
 
 func resolveDialog(ctx context.Context, api *tg.Client, target dialogPeer, owner int64) (tg.InputPeerClass, error) {

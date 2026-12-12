@@ -13,6 +13,8 @@ import (
 
 const pageSize = 100
 
+var errHistoryPeerMismatch = errors.New("messages.getHistory returned inconsistent message order or identity")
+
 type datedMessage interface {
 	GetID() int
 	GetDate() int
@@ -94,8 +96,10 @@ func readHistory(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, ow
 				return 0, errors.New("messages.getHistory returned an empty or unsupported message")
 			}
 			id, date := entry.GetID(), entry.GetDate()
-			if telegramPeer(entry.GetPeerID()) != target || id <= 0 ||
-				id > math.MaxInt32 || date <= 0 || date > lastDate || (lastID != 0 && id >= lastID) {
+			if telegramPeer(entry.GetPeerID()) != target {
+				return 0, errHistoryPeerMismatch
+			}
+			if id <= 0 || id > math.MaxInt32 || date <= 0 || date > lastDate || (lastID != 0 && id >= lastID) {
 				return 0, errors.New("messages.getHistory returned inconsistent message order or identity")
 			}
 			lastID, lastDate = id, date

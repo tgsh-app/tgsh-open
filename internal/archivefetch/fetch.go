@@ -13,7 +13,6 @@ import (
 
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
-	"github.com/gotd/td/tgerr"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 )
@@ -100,7 +99,7 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 	var username string
 	var dates dateRange
 	if opts.PeerType != "" || opts.PeerID != "" {
-		target, dates, err = opts.dialogTarget(ctx)
+		target, dates, err = opts.dialogTarget(ctx, "fetch")
 	} else {
 		username, dates, err = opts.target(ctx, "fetch")
 	}
@@ -146,8 +145,8 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 			}
 		}
 		err := stage.read(ctx, api, peer, opts.DB, scope, name, dates, opts.now)
-		if err != nil && target.id != 0 && target.kind != "user" && tgerr.Is(err, "CHANNEL_PRIVATE", "CHAT_FORBIDDEN", "USER_BANNED_IN_CHANNEL") {
-			err = fmt.Errorf("%w: %w", ErrAccessDenied, err)
+		if target.id != 0 && target.kind != "user" {
+			err = groupAccessError(err)
 		}
 		completed = err == nil
 		return err

@@ -14,6 +14,32 @@ type FetchAttempt struct {
 	observation CoverageObservation
 }
 
+// ErrBasicChatOwnerConflict indicates the archive cannot safely reuse a basic chat ID.
+var ErrBasicChatOwnerConflict = errors.New("this archive already has another owner for this basic chat (use a separate database)")
+
+func checkBasicChatOwner(ctx context.Context, tx *sql.Tx, id, owner int64, version int64) error {
+	if id >= 0 {
+		return nil
+	}
+	query := `SELECT EXISTS (SELECT 1 FROM coverage_observations
+		WHERE channel_id = ? AND owner_id <> ?
+		AND outcome IN ('running', 'saved', 'complete', 'empty'))`
+	args := []any{id, owner}
+	if version == legacyVersion {
+		// The first write migrates these sources to coverage with no verified owner.
+		query = `SELECT EXISTS (SELECT 1 FROM channel_sources WHERE channel_id = ?)`
+		args = []any{id}
+	}
+	var conflict bool
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&conflict); err != nil {
+		return err
+	}
+	if conflict {
+		return ErrBasicChatOwnerConflict
+	}
+	return nil
+}
+
 // BeginFetch records a peer, verified account and request before fetching history.
 func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*FetchAttempt, error) {
 	return BeginFetchAt(ctx, path, scope, time.Now())
@@ -39,19 +65,10 @@ func BeginFetchAt(ctx context.Context, path string, scope CoverageOptions, start
 		CoverageScope: scope.CoverageScope, Origin: "live", RangeOrigin: "request",
 		Window: scope.Window, Interval: &bounds, Outcome: "running", StartedAt: startedAt.Unix()}
 	err = importTransaction(ctx, path, func(tx *sql.Tx) error {
-		if o.ChannelID < 0 {
-			// Basic chat message IDs are local to the account that fetched them.
-			// Check under the same write lock that records the new attempt.
-			var otherOwner bool
-			if err := tx.QueryRowContext(ctx, `
-				SELECT EXISTS (SELECT 1 FROM coverage_observations
-					WHERE channel_id = ? AND owner_id <> ?
-					AND outcome IN ('running', 'saved', 'complete', 'empty'))`, o.ChannelID, o.OwnerID).Scan(&otherOwner); err != nil {
-				return err
-			}
-			if otherOwner {
-				return errors.New("this archive already has another owner for this basic chat (use a separate database)")
-			}
+		// Basic chat message IDs are account-local. Check under the same write
+		// lock that records the new attempt, even after checking during planning.
+		if err := checkBasicChatOwner(ctx, tx, o.ChannelID, o.OwnerID, schemaVersion); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO channels(id) VALUES (?) ON CONFLICT DO NOTHING`, target.key()); err != nil {
 			return err

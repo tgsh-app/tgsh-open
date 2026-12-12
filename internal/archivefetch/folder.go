@@ -159,9 +159,9 @@ func updateFolder(ctx context.Context, opts FolderOptions,
 			if source.Status == "unsupported" {
 				continue
 			}
-			channelID, _ := strconv.ParseInt(member.PeerID, 10, 64)
-			err := updateFolderSource(sessionCtx, ctx, api, opts.Options, ownerID, member, source,
-				days[channelID], result.Summary.AsOf, diagnostics)
+			target := folderPeer(member.Key)
+			err := updateFolderSource(sessionCtx, ctx, api, opts.Options, ownerID, member, source, target,
+				days[target.archiveID()], result.Summary.AsOf, diagnostics)
 			if err == nil {
 				continue
 			}
@@ -233,54 +233,82 @@ func findSavedFolder(folders []folderinventory.Folder, id int) (folderinventory.
 func classifyFolderSource(member folderinventory.Member) FolderSourceResult {
 	source := FolderSourceResult{Key: member.Key, Availability: "unverified", Status: "skipped", Reason: "not_attempted",
 		Coverage: FolderSourceCoverage{Status: "unknown", Days: []FolderCoverageDay{}}}
-	switch {
-	case member.PeerType != "channel" || member.Kind != "broadcast":
+	if !(member.PeerType == "chat" && member.Kind == "group" ||
+		member.PeerType == "channel" && (member.Kind == "broadcast" || member.Kind == "supergroup")) {
 		source.Status, source.Reason = "unsupported", "unsupported_source_type"
-	case member.Username == nil || !usernamePattern.MatchString(*member.Username):
-		source.Status, source.Reason = "unsupported", "no_saved_public_username"
-	}
-	if source.Status == "unsupported" {
 		source.Coverage.Status = "unsupported"
 	}
 	return source
 }
 
+func folderPeer(key inventory.Key) dialogPeer {
+	if !inventory.ValidID(key.PeerID) {
+		return dialogPeer{}
+	}
+	id, _ := strconv.ParseInt(key.PeerID, 10, 64)
+	return dialogPeer{key.PeerType, id}
+}
+
 func updateFolderSource(ctx, commandCtx context.Context, api *tg.Client, opts Options, ownerID int64,
-	member folderinventory.Member, source *FolderSourceResult, days []archivedb.CoverageDay, asOf time.Time,
+	member folderinventory.Member, source *FolderSourceResult, target dialogPeer, coverage archivedb.FolderPeerCoverage, asOf time.Time,
 	diagnostics io.Writer) (err error) {
 	defer func() {
 		if err != nil {
 			source.Status, source.Error = "error", err.Error()
+			switch {
+			case errors.Is(err, ErrAccessDenied):
+				source.Availability, source.Reason = "unavailable", "access_denied"
+			case errors.Is(err, archivedb.ErrBasicChatOwnerConflict):
+				source.Reason = "basic_chat_owner_conflict"
+			case errors.Is(err, errIncompleteScan):
+				source.Reason = "dialog_lookup_incomplete"
+			case errors.Is(err, errHistoryPeerMismatch):
+				source.Reason = "identity_mismatch"
+			}
 		}
 	}()
-	source.Reason = "invalid_saved_identity"
-	if !inventory.ValidID(member.PeerID) {
-		return errors.New("saved channel ID must be a positive decimal ID")
+	if target.id == 0 {
+		source.Reason = "invalid_saved_identity"
+		return errors.New("saved peer ID must be a positive decimal ID")
 	}
-	username := *member.Username
+	if coverage.BasicChatConflict {
+		return archivedb.ErrBasicChatOwnerConflict
+	}
+	var peer tg.InputPeerClass
+	name := target.String()
 	source.Reason = "resolution_failed"
-	channel, err := resolveChannel(ctx, api, username)
-	if err != nil {
-		return err
+	if member.Kind == "broadcast" && member.Username != nil && usernamePattern.MatchString(*member.Username) {
+		name = *member.Username
+		channel, err := resolveChannel(ctx, api, name)
+		if err != nil {
+			return err
+		}
+		if channel.ChannelID != target.id {
+			source.Reason = "identity_mismatch"
+			return fmt.Errorf("saved username resolves to channel %d, expected channel %s", channel.ChannelID, member.PeerID)
+		}
+		peer = channel
+		source.Availability = "verified_public"
+	} else {
+		peer, err = resolveDialog(ctx, api, target, ownerID)
+		if err != nil {
+			return err
+		}
+		source.Availability = "verified_dialog"
 	}
-	source.Reason = "identity_mismatch"
-	if strconv.FormatInt(channel.ChannelID, 10) != member.PeerID {
-		return fmt.Errorf("saved username resolves to channel %d, expected channel %s", channel.ChannelID, member.PeerID)
-	}
-	source.Availability = "verified_public"
 	source.Reason = "update_failed"
-	if _, err := fmt.Fprintf(diagnostics, "archive update-folder channel %s\n", member.PeerID); err != nil {
+	if _, err := fmt.Fprintf(diagnostics, "archive update-folder %s %s\n", member.PeerType, member.PeerID); err != nil {
 		return err
 	}
-	plan := planUpdate(opts.coverage(channel.ChannelID, ownerID), days, asOf)
-	source.Update, err = executeUpdate(ctx, commandCtx, api, channel, opts.DB, plan, username, opts.now, diagnostics)
+	plan := planUpdate(opts.coverage(target.archiveID(), ownerID), coverage.Days, asOf)
+	source.Update, err = executeUpdate(ctx, commandCtx, api, peer, opts.DB, plan, name, opts.now, diagnostics)
 	source.Coverage.apply(source.Update)
 	if err != nil {
 		return err
 	}
 	if len(source.Update.Remaining) > 0 {
 		source.Status, source.Reason = "incomplete", "open_days"
-		if len(source.Update.unavailableFiles) > 0 {
+		if len(source.Update.UnavailableFiles) > 0 {
 			source.Reason = "unavailable_attachments"
 		}
 		return nil

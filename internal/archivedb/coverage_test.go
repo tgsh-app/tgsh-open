@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,51 @@ import (
 )
 
 const legacySchema = `CREATE TABLE channels (id INTEGER PRIMARY KEY CHECK (id > 0)) STRICT;` + archiveTables
+
+func TestUpdateCoverageRejectsBasicChatConflictEvenOnCoveredDay(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.sqlite")
+	scope := CoverageOptions{ChannelID: -725, CoverageScope: CoverageScope{Account: "sample", OwnerID: 101},
+		Window: Window{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}}
+	older := Window{From: "2025-12-31", To: "2025-12-31", Timezone: "UTC"}
+	err := importTransaction(ctx, path, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO channels(id) VALUES (?)", scope.ChannelID); err != nil {
+			return err
+		}
+		// Model an archive with conflicting evidence predating the ownership
+		// guard. The other owner's row is outside the requested window.
+		for i, window := range []Window{scope.Window, older} {
+			dates, err := window.parse()
+			if err != nil {
+				return err
+			}
+			bounds := dates.Bounds()
+			o := CoverageObservation{ID: fmt.Sprint(i), ChannelID: scope.ChannelID, Source: gotd, Origin: "live",
+				RangeOrigin: "request", CoverageScope: scope.CoverageScope, Window: window, Interval: &bounds,
+				Outcome: "empty", StartedAt: bounds.End}
+			o.OwnerID += int64(i)
+			if err := writeCoverage(ctx, tx, o); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := Coverage(ctx, path, scope)
+	if err != nil || len(plain.Days) != 1 || plain.Days[0].Status != "confirmed" {
+		t.Fatalf("ordinary coverage = %+v, %v", plain, err)
+	}
+	if _, err := UpdateCoverage(ctx, path, scope); !errors.Is(err, ErrBasicChatOwnerConflict) {
+		t.Fatalf("update coverage error = %v", err)
+	}
+	byPeer, err := FolderCoverageDays(ctx, path, scope.CoverageScope, scope.Window, []int64{-725, 725})
+	if err != nil || !byPeer[-725].BasicChatConflict || len(byPeer[-725].Days) != 0 ||
+		byPeer[725].BasicChatConflict || len(byPeer[725].Days) != 1 || byPeer[725].Days[0].Status != "need_check" {
+		t.Fatalf("folder coverage = %+v, %v", byPeer, err)
+	}
+}
 
 func TestLegacyCoverageMigration(t *testing.T) {
 	ctx := t.Context()
