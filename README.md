@@ -206,6 +206,50 @@ umask 077
 
 Proceed with the imports after each `collect` exits 0. Use the corresponding `finished_at` values from `db snapshots` for `before_at` and `after_at`. Use `db diff` for the two snapshots of the same profile. A newly observed peer appears in `added`. A peer already visible in both snapshots has no `added` row, even if participation changed. Verify participation in Telegram.
 
+## Leave one channel or group
+
+Use the existing session for `account` and its Telegram user ID for `owner`. Take `peer_type` and the positive decimal `peer_id` from that account's fresh `collect` output. Use `channel` for a broadcast channel or supergroup and `chat` for a basic group. Set `db` and `profile` to your SQLite database and profile. Save a complete baseline before confirming.
+
+```bash
+umask 077
+plan_root=$(mktemp -d "${TMPDIR:-/tmp}/tgsh-leave.XXXXXXXX")
+plan="$plan_root/leave"
+before="$plan_root/before.json"
+after="$plan_root/after.json"
+./tgsh-open collect --account "$account" --expect-owner "$owner" > "$before" &&
+  ./tgsh-open db import --db "$db" --profile "$profile" --bind-owner "$owner" "$before"
+
+./tgsh-open membership leave --account "$account" --expect-owner "$owner" \
+  --peer-type "$peer_type" --peer-id "$peer_id" --plan "$plan"
+```
+
+Keep the plan outside the checkout on a local Unix filesystem. For a channel ID, preview searches pinned dialogs and up to 20 pages each in the main and archive lists. Review the owner, title, peer type, ID, `membership` and `return_evidence`. A public username must resolve to the exact typed ID. To check an invite, save the HTTPS Telegram link in an owner-only regular file outside the checkout and add `--invite-file "$invite_file"` to preview and confirmation. The plan stores a fingerprint of the invite. An invite response with only a title leaves the route unverified. A verified route can expire or require Telegram approval.
+
+```bash
+./tgsh-open membership leave --account "$account" --expect-owner "$owner" \
+  --peer-type "$peer_type" --peer-id "$peer_id" --plan "$plan" --confirm "$confirmation"
+```
+
+Use the exact `confirmation` from preview. If it shows `requires_no_return_consent: true`, add `--accept-no-return` only if you accept losing access with no verified way back. This separate consent applies to the account and peer in the plan. Confirmation rechecks participation, creator status and the return route. If the route changes, review a new preview. The command refuses to proceed for a creator. The request affects only the selected account's participation, with history revocation disabled for basic groups.
+
+The first matching confirmation with the required flags consumes the plan's one write opportunity, including after a preflight refusal or interruption. Keep the plan records intact. Repeating the same confirmation reads fresh participation without retrying the write, including after a lost reply or FloodWait. Use one plan per target at a time because the read and leave are separate Telegram requests. Exit 0 means `preview`, `left` (confirmed absence after a recorded attempt), or `already_left`. Exit 1 means refusal or error. Exit 2 means `uncertain`. A vanished dialog or denied access can leave `membership: "unknown"`, even after Telegram acknowledges the leave. The default `--timeout` is one minute. Use `--config`, `--proxy` and `TG_PROXY` as with `membership join`.
+
+Check the same account and source in the official Telegram app. For a public test channel, check that the channel now offers **Join**. Collect and import a fresh complete snapshot after checking participation.
+
+```bash
+./tgsh-open collect --account "$account" --expect-owner "$owner" > "$after" &&
+  ./tgsh-open db import --db "$db" --profile "$profile" --bind-owner "$owner" "$after"
+./tgsh-open db snapshots --db "$db" --profile "$profile"
+./tgsh-open db diff --db "$db" --profile "$profile" --from "$before_at" --to "$after_at"
+```
+
+Set `before_at` and `after_at` to the corresponding `finished_at` values. If the dialog drops out of the inventory, its typed ID appears in `removed`. A dialog can remain visible after participation ends. The diff describes dialog visibility, and the fresh membership check reports participation. The two imports write the snapshots to SQLite.
+
+```bash
+./tgsh-open membership leave --help
+go test ./internal/membership ./cmd/tgsh-open -run 'Leave|MembershipHelp'
+```
+
 ## Archive public channel history offline
 
 Use a separate SQLite file for message history. Fetch from Telegram with an existing [file-backed gotd/cli user session](#save-your-own-chat-list).

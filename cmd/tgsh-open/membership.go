@@ -17,7 +17,8 @@ const membershipUsage = `  tgsh-open membership join --account LABEL --expect-ow
                             [--confirm SHA256] [--config FILE] [--proxy URL] [--timeout DURATION]
   tgsh-open membership join-invite --account LABEL --expect-owner ID --plan DIR
                                    (--invite-file FILE | --confirm SHA256)
-                                   [--config FILE] [--proxy URL] [--timeout DURATION]`
+                                   [--config FILE] [--proxy URL] [--timeout DURATION]
+` + membershipLeaveUsage
 
 const membershipHelp = membershipUsage + `
 
@@ -39,12 +40,17 @@ that confirmation only checks participation and any saved Telegram reply.
 Compare complete Telegram collections with db import and db diff to verify the
 local inventory. Exit 0 for preview, joined, already_member or requested, 1 for
 refusal or error, and 2 for uncertain. Default timeout is 1m. TG_PROXY and the
-account configuration provide proxy defaults.`
+account configuration provide proxy defaults.
+
+` + membershipLeaveDetails
 
 func runMembership(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
 		_, err := fmt.Fprintln(out, membershipHelp)
 		return finish(err)
+	}
+	if len(args) > 0 && args[0] == "leave" {
+		return runMembershipLeave(ctx, args[1:], out)
 	}
 	if len(args) == 0 || (args[0] != "join" && args[0] != "join-invite") {
 		return finish(errors.New("use tgsh-open membership help"))
