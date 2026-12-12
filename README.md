@@ -92,6 +92,23 @@ A `complete` folder with `members: []` is confirmed empty for that observation. 
 
 The latest observation is saved atomically in the inventory SQLite file. If a profile starts with folder collection, `db show` reports that it has no dialog inventory snapshot until the first `db import`.
 
+## Read recent messages
+
+Use an existing file-backed gotd/cli session. Take the positive decimal `peer_id` and `peer_type` from that account's `collect` output. Use `channel` for broadcast channels and supergroups, `chat` for basic groups, and `user` for private conversations and Saved Messages. These examples use synthetic IDs.
+
+```bash
+./tgsh-open messages recent --account default --peer-type channel --peer-id 1201 --limit 10 --expect-owner 101
+./tgsh-open messages recent --account second --peer-type channel --peer-id 1201 --limit 10 --expect-owner 102
+./tgsh-open messages recent --account second --peer-type chat --peer-id 1202 --limit 10 --expect-owner 102
+./tgsh-open messages recent --account default --peer-type user --peer-id 1203 --limit 5
+```
+
+`--limit` must be between 1 and 100. Lookup uses the exact type and ID and checks pinned dialogs and up to 20 pages of 100 other dialogs in each of the main and archived lists. A missing dialog, incomplete lookup, and an explicit Telegram access denial produce different errors. `--expect-owner` checks the verified session owner before looking up the peer. Use `--config FILE`, `--proxy URL`, and `--timeout DURATION` as with `collect`. This command defaults to a one-minute timeout. A flood wait is retried when it fits within the remaining time. Errors exit with code 1 and no observation JSON.
+
+The JSON records the account label, verified `owner_user_id`, typed peer, UTC history observation times, requested and returned counts, and newest and oldest returned message IDs. Messages are newest first with `id`, UTC `date`, typed `sender` or null, and `text` including captions. Service entries count toward the limit and use `kind: "service"` and empty text. An empty result has an empty array and null ID bounds. `stop_reason` reports `limit_reached` or `empty_page`. The command does not mark the conversation as read, persist session changes, or download attachments.
+
+For comparison, open the same conversation in the official client under the verified owner. Compare the latest entries with the reported IDs where visible, timestamps, senders and text. The recorded bounds describe the entries visible during this read. Later arrivals, edits and deletions can change the tail.
+
 ## Archive public channel history offline
 
 Use a separate SQLite file for channel history. Fetch from Telegram with an existing [file-backed gotd/cli user session](#save-your-own-chat-list).
