@@ -118,6 +118,42 @@ The JSON result contains `status` and `next_step`. Only `verified` exits `0` and
 - `app_id_invalid` and `proxy_invalid` identify local application ID and SOCKS5 configuration errors.
 - `session_revoked` indicates that Telegram rejected the session authorization. `flood_wait` includes `retry_after_seconds` and returns immediately. `timeout`, `interrupted`, and `connection_failed` cover other connection failures.
 
+### Set up with an installed tg
+
+`account setup-tg` assists with one explicit label in an existing gotd/cli YAML. Start with a local dry run and choose a label from the configuration. These examples use a sample configuration path and label.
+
+```bash
+./tgsh-open account list --config ./example.yaml
+./tgsh-open account setup-tg --account example --config ./example.yaml
+```
+
+Omit `--config` to use the usual gotd/cli configuration directory. The dry run reads local files and executable metadata. A locally ready session returns `ready` immediately and works even when `tg` is absent. Follow its guidance to run `account connect --online --expect-owner ID`, then `profile add` with the same account, configuration and expected user ID.
+
+For a configured label with no user-session files, the assistant looks for `tg` on `PATH`. You can select an executable with `--tg ABSOLUTE_PATH`. Compatibility is pinned to Go build metadata with module `github.com/gotd/cli`, version `v0.12.1`, and main path `github.com/gotd/cli/cmd/tg`. The official binary has no `--version` or `version` command. The assistant reads metadata with `debug/buildinfo.ReadFile` and reports the supported version. Build metadata establishes compatibility. Choose a binary from a source you trust before allowing execution.
+
+To request one foreground login, replace the sample executable path with the absolute path to your trusted binary and pass both `--tg` and `--login`.
+
+```bash
+./tgsh-open account setup-tg --account example --config ./example.yaml \
+  --tg /path/to/trusted/tg --login
+```
+
+The child receives exactly three arguments, `--config=FILE`, `--account=LABEL`, and `login`. JSON `login_command` shows the executable and arguments as an array. Keep stdin and stderr attached to a terminal for the external client's QR and 2FA flow. Child stdout goes to the null device because `tg login` prints account data there. The child's environment keeps `TG_PROXY` for your routing and removes other `TG_*` variables and `DEBUG`. Application credentials and passwords belong in private configuration or the client's interactive input. The assistant accepts no credential flags.
+
+`tg login` connects to Telegram, starts QR sign-in and can create a Telegram authorization and a local session file. The external client controls its own network requests and file writes. The assistant uses the existing YAML without initializing or rewriting it. Keep other clients using this configuration idle during login. Explicit login temporarily creates `.tgsh-open-setup-tg.lock` beside the YAML to serialize setup assistants. A forced stop can leave this lock. Inspect the session and active processes before removing a stale lock.
+
+A new label means an account already configured in YAML with no user-session files for that label. Prepare a named account yourself before requesting login. `all`, bot login and macOS Keychain storage are unsupported. Existing valid, invalid or unreadable sessions, dangling session symlinks, and session files from a previous `app_id` block another login. Ctrl+C cancels the child. After cancellation or failure, inspect local files with another dry run and check Telegram **Settings → Devices** before deciding on a new attempt. Each invocation allows at most one child login attempt.
+
+An external client can use its embedded application defaults to log in. `tgsh-open` still needs a positive application ID to read the resulting session. An unusable ID produces `app_id_invalid`, or `app_id_required: true` while preparing login, with instructions in `next_step`. If you already know the correct ID, supply it through `APP_ID` for `tgsh-open`, with `APP_HASH` when needed. Otherwise obtain your own application credentials and create a separate session and configuration. See `account login --help` for that flow. Changing `app_id` in existing YAML changes the expected session filename. The assistant reads credentials from YAML or `APP_ID`/`APP_HASH`. Embedded third-party application IDs and hashes stay private to the external client.
+
+Exit `0` means `ready` or `login_available`. Other statuses exit `1`, including `tg_missing`, `tg_incompatible`, `trust_required`, `terminal_required`, `session_exists`, `login_locked`, `config_changed`, `login_failed`, `login_incomplete`, and `interrupted`. A successful child is followed by local session validation. Verify its owner separately with `account connect --online --expect-owner ID`.
+
+The `TestSetupTG` tests use synthetic sessions, synthetic build metadata and the test executable as an offline fake child. With Go 1.26 and dependencies already cached, run the focused checks without downloading dependencies.
+
+```bash
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./cmd/tgsh-open -run '^TestSetupTG'
+```
+
 ## Switch local session profiles
 
 A tgsh-open session profile gives a file-backed user session a local name. It stores the account label, an absolute path to the configuration YAML and the expected Telegram user ID as a positive decimal string. The YAML and session remain the source for credentials and proxy settings. `profile add` checks the local files. The expected owner is supplied by you and stays unverified until an online identity check.
@@ -156,7 +192,7 @@ Preview, confirm, and verify participation in one channel or group with [`member
 
 Run `./tgsh-open --help` for the full list, `./tgsh-open archive --help` for a command group, or `./tgsh-open archive search --help` for one command.
 
-- [Local session profiles](#switch-local-session-profiles)
+- [Setup through tg](#set-up-with-an-installed-tg) · [Local session profiles](#switch-local-session-profiles)
 - [Inventory in SQLite](#import-and-read-chat-lists-in-sqlite) · [Folders](#collect-custom-telegram-folders) · [Inventory format](#format-and-license)
 - [Recent messages](#read-recent-messages) · [Send](#send-one-text-message) · [Edit](#edit-one-text-message)
 - [Join](#join-one-channel-or-group) · [Leave](#leave-one-channel-or-group)
