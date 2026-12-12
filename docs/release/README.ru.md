@@ -58,60 +58,69 @@ if ($LASTEXITCODE -ne 0) { throw 'Candidate verification failed' }
 
 Если архив собран из тега, передайте тег в `-expected-version`. Для полного набора тестов исходников на Linux с подготовленным кэшем модулей выполните `GO111MODULE=on go test -mod=readonly ./...` с теми же офлайн-настройками Go.
 
-## Проверка и установка на Linux
+## Установка, обновление и откат из локального пакета
 
-Поместите архив и файл `.sha256` в отдельный каталог. Перед распаковкой сверьте SHA-256 с контрольной суммой, полученной по доверенному каналу. Команды рассчитаны на GNU tar, gzip и coreutils в Linux.
+Используйте сценарий из доверенной копии исходников и сохраните исходное имя пакета. В `sha` или `$sha` подставьте 64 шестнадцатеричные цифры SHA-256, полученные по доверенному каналу распространения. Значение можно взять из файла `.sha256`, если контрольная сумма получена по такому каналу. Запускайте сценарий от обычного пользователя и выберите доступный для записи каталог на локальной файловой системе под вашим управлением. Сценариям не нужны Go, загрузки из сети или права администратора. Во временном каталоге должно быть место для копии пакета и подготовленного бинарника.
+
+Для обновления повторите команду установки с новым пакетом и его доверенной суммой. Сначала закройте `tgsh-open` и приостановите фоновые задания. В Windows запущенный бинарник может блокировать замену. Сценарий сверяет SHA-256 архива до распаковки, затем сверяет бинарник с `SHA256SUMS` до замены. После обновления рядом с текущим бинарником сохраняется вытесненный файл с суффиксом `.previous`. Если проверенный бинарник совпадает с установленным, команда завершается успешно и оставляет оба файла на месте. Команда отката возвращает версию из `.previous` и сохраняет копию для повторного отката. Сценарий работает только с этими путями и временными файлами установки. Перед запуском новой версии для работы с базой используйте [отдельную процедуру для SQLite](#резервное-копирование-и-восстановление-sqlite).
+
+### Linux amd64
+
+Используйте Bash 4 или новее, GNU tar, gzip и GNU coreutils. Локальная файловая система должна поддерживать жёсткие ссылки и разрешать запуск программ из выбранного каталога.
 
 ```bash
-set -e
-sha256sum --check --strict tgsh-open-*-linux-amd64.tar.gz.sha256
-tar -tzf tgsh-open-*-linux-amd64.tar.gz
-tar -xzf tgsh-open-*-linux-amd64.tar.gz
-cd tgsh-open-*-linux-amd64/
-sha256sum --check --strict SHA256SUMS
-install -D -m 755 tgsh-open "$HOME/.local/bin/tgsh-open"
-"$HOME/.local/bin/tgsh-open" --version
+archive='path to packages/tgsh-open-v0.1.0-rc.1-linux-amd64.tar.gz'
+sha='paste the trusted SHA-256 here'
+target="$HOME/Local Tools/tgsh-open"
+bash scripts/release/install-linux-amd64.sh "$archive" "$sha" "$target" &&
+  "$target/tgsh-open" --version
 ```
 
-В `PROVENANCE.txt` указаны основной публичный репозиторий исходников, точный коммит, тег при его использовании, время исходного коммита, версия Go и параметры сборки. Для сборки из форка сам форк указан в запуске Actions. Сверьте коммит с ожидаемой ревизией. Вывод `--version` совпадает с полем `version` в этом файле. `SHA256SUMS` покрывает бинарник и остальные файлы пакета за исключением самого списка сумм. В `LICENSE` находится лицензия MIT проекта. В `MODULES.tsv` записаны пути, версии и контрольные суммы модулей Go, вошедших в бинарник. В `licenses/` находятся их лицензии и уведомления, а также лицензии и уведомления Go.
+```bash
+bash scripts/release/install-linux-amd64.sh --rollback "$target" &&
+  "$target/tgsh-open" --version
+```
 
-## Проверка пакета для Windows или macOS
+### Windows amd64
 
-Сверьте SHA-256 архива с контрольной суммой, полученной по доверенному каналу. Выполните команды в новом каталоге с выбранным архивом и файлом его контрольной суммы. Сравните выведенную версию с `PROVENANCE.txt`.
-
-В Windows используйте PowerShell.
+Используйте Windows PowerShell 5.1 на Windows 10 или новее и целевой каталог на локальном томе NTFS. Если в вашей среде действует ограничение длины пути Windows, выберите короткие пути. Запускайте доверенный сценарий с учётом действующей политики выполнения PowerShell.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$archive = Get-Item -LiteralPath 'tgsh-open-v0.1.0-rc.1-windows-amd64.zip'
-$expected = ((Get-Content -LiteralPath "$($archive.FullName).sha256" -Raw) -split '\s+')[0]
-if ((Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash -ne $expected) {
-    throw 'Archive checksum mismatch'
-}
-Expand-Archive -LiteralPath $archive.FullName -DestinationPath unpacked
-$package = (Resolve-Path (Join-Path unpacked $archive.BaseName)).Path
-Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS') -Encoding UTF8 | ForEach-Object {
-    if ($_ -notmatch '^([0-9a-f]{64})  \./(.+)$') { throw 'Invalid checksum entry' }
-    $file = Join-Path $package $Matches[2]
-    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Matches[1]) {
-        throw "Package checksum mismatch for $file"
-    }
-}
-& (Join-Path $package 'tgsh-open.exe') --version
+$archive = 'path to packages\tgsh-open-v0.1.0-rc.1-windows-amd64.zip'
+$sha = 'paste the trusted SHA-256 here'
+$target = Join-Path $env:LOCALAPPDATA 'Local Tools\tgsh-open'
+& .\scripts\release\install-windows-amd64.ps1 -Archive $archive -TrustedSha256 $sha -TargetDirectory $target
+& (Join-Path $target 'tgsh-open.exe') --version
 ```
 
-Для macOS выберите архив под архитектуру компьютера.
+```powershell
+& .\scripts\release\install-windows-amd64.ps1 -Rollback -TargetDirectory $target
+& (Join-Path $target 'tgsh-open.exe') --version
+```
+
+### Проверка установки и обновления во временном каталоге
+
+На каждой целевой ОС возьмите новый каталог с пробелами в пути. Установите предыдущий локальный пакет, проверьте `--version` и добавьте в каталог синтетические файлы профиля и архива. Попробуйте обновиться с неверной суммой. Должна появиться ошибка, а версия и тестовые файлы должны сохраниться. Обновитесь с доверенной суммой, проверьте новую версию и повторите ту же команду обновления. Убедитесь, что откат по-прежнему возвращает прежнюю версию и сохраняет тестовые файлы. Сразу после чистой установки файла `.previous` ещё нет. Синтетический тест `TestInstallRelease` в `go test ./scripts/release/...` повторяет эти проверки на соответствующей ОС, включая ошибки `SHA256SUMS` и последовательные обновления. Для проверки WAL, миграции и восстановления используйте [офлайн-проверку распакованного Linux-пакета](#проверка-офлайн-на-чистой-машине).
+
+Если после принудительной остановки остался `.tgsh-open-install.lock`, убедитесь, что сценарий завершился, и проверьте текущий бинарник и `.previous` перед удалением оставшейся блокировки и повторной попыткой. Если в сообщении об ошибке указан путь к сохранённому бинарнику, его можно использовать для ручного восстановления.
+
+### Ручная проверка в macOS
+
+До нативной проверки установки и отката используйте ручную процедуру. В новом каталоге выберите пакет под архитектуру Mac (`darwin-arm64` для Apple silicon или `darwin-amd64` для Intel). Используйте 64-значную SHA-256, полученную по доверенному каналу распространения. Запускайте бинарник из проверенного каталога версии и сохраните прежний проверенный каталог для ручного отката. Кандидаты не имеют подписи Developer ID и нотариального заверения Apple, поэтому локальная политика может блокировать запуск.
 
 ```bash
 set -e
 archive=tgsh-open-v0.1.0-rc.1-darwin-arm64.tar.gz
-shasum -a 256 -c "$archive.sha256"
-tar -tzf "$archive"
+sha='paste the trusted SHA-256 here'
+printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c -
 tar -xzf "$archive"
 cd "${archive%.tar.gz}"
 shasum -a 256 -c SHA256SUMS
 ./tgsh-open --version
 ```
+
+В `PROVENANCE.txt` указаны основной публичный репозиторий исходников, точный коммит, тег при его использовании, время коммита, версия Go и параметры сборки. Для сборки из форка сам форк указан в запуске Actions. Сверьте коммит с ожидаемой ревизией, а вывод `--version` с полем `version` в этом файле. `SHA256SUMS` покрывает бинарник и остальные файлы пакета за исключением самого списка сумм. В `LICENSE` находится лицензия MIT проекта. В `MODULES.tsv` записаны пути, версии и контрольные суммы модулей Go, вошедших в бинарник. В `licenses/` находятся их лицензии и уведомления, а также лицензии и уведомления Go.
 
 ## Проверка офлайн на чистой машине
 
@@ -145,24 +154,21 @@ go run ./scripts/release/verify-binary.go -expected-version v0.1.0-rc.1 "path wi
 
 ## Резервное копирование и восстановление SQLite
 
-Перед обновлением закройте приложения, использующие базы, и приостановите фоновые задания. Сохраните прежний бинарник и сделайте резервную копию каждой базы архива или списка чатов при остановленных процессах записи. Команда `.backup` использует API резервного копирования SQLite. Если рядом с базой есть файлы `-wal`, `-shm` или `-journal`, оставьте их на месте, чтобы SQLite прочитала полное состояние. Копирование одного основного файла может пропустить зафиксированные данные из WAL. Храните резервную копию приватно и используйте новые имена файлов для копии, проверки и восстановления.
+Перед обновлением закройте приложения, использующие базы, и приостановите фоновые задания. Сохраните прежний бинарник и сделайте резервную копию каждой базы архива или списка чатов при остановленных процессах записи. Для этих команд нужен отдельно установленный `sqlite3`. Как и в Linux smoke, команда `.backup` использует API резервного копирования SQLite. Оставьте файлы `-wal`, `-shm` и `-journal` рядом с исходной базой, если они есть, чтобы SQLite прочитала зафиксированные данные из WAL. Храните копии в закрытом локальном каталоге и используйте новые имена для резервной, пробной и восстановленной баз. При ошибке любой команды остановитесь.
 
-```bash
-set -e
-sqlite3 -batch -bail -readonly archive.sqlite '.backup archive.before-rc.sqlite'
-sqlite3 -batch -bail -readonly archive.before-rc.sqlite \
-  'PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;'
+```text
+sqlite3 -batch -bail -readonly "archive data.sqlite" '.backup archive.before-rc.sqlite'
+sqlite3 -batch -bail -readonly archive.before-rc.sqlite 'PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;'
 sqlite3 -batch -bail archive.trial.sqlite '.restore archive.before-rc.sqlite'
 ```
 
 Ожидается `ok`, отсутствие строк об ошибках внешних ключей и исходная версия схемы. Проверьте кандидат на `archive.trial.sqlite`. Успешная запись, например `archive import`, может обновить поддерживаемую старую схему архива. Проверьте знакомые результаты поиска и извлеките вложение. Повторите проверку пробной базы теми же PRAGMA и сохраните оригинал и резервную копию до завершения проверки.
 
-Для отката снова остановите работу приложений с базой и восстановите резервную копию по новому пути. Проверьте целостность и версию схемы, затем передайте этот путь прежнему бинарнику через `--db`. Новый путь позволяет восстановленной базе работать отдельно от журналов обновлённой базы.
+Для отката после миграции снова остановите приложения, верните предыдущий бинарник и восстановите резервную копию по новому пути. Проверьте целостность, внешние ключи и исходную версию схемы, затем передайте путь к восстановленной базе через `--db`. Сохраните обновлённую базу отдельно, если в неё были записи после создания копии.
 
-```bash
+```text
 sqlite3 -batch -bail archive.restored.sqlite '.restore archive.before-rc.sqlite'
-sqlite3 -batch -bail -readonly archive.restored.sqlite \
-  'PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;'
+sqlite3 -batch -bail -readonly archive.restored.sqlite 'PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;'
 ```
 
 ## Подключение своего аккаунта Telegram
