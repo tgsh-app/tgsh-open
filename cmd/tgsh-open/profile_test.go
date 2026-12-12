@@ -18,6 +18,7 @@ import (
 
 func TestProfileLifecycle(t *testing.T) {
 	dir := profileTestDir(t)
+	t.Setenv("TG_PROXY", "")
 	export := profileTestExportPath(t)
 	source := t.TempDir()
 	t.Chdir(source)
@@ -143,7 +144,6 @@ func TestProfileSelectionRejectsConflictingFlags(t *testing.T) {
 		{"membership", "join", "--expect-owner=202"},
 		{"membership", "join-invite", "--expect-owner=202"},
 		{"membership", "leave", "--expect-owner=202"},
-		{"account", "connect", "--expect-owner=202"},
 	} {
 		profileTestReject(t, "differs from", args...)
 	}

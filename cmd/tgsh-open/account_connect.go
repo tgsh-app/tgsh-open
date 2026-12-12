@@ -11,15 +11,24 @@ import (
 	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 )
 
-const accountConnectUsage = `  tgsh-open account connect --account LABEL --online [--expect-owner ID] [--config FILE] [--proxy URL]`
+const accountConnectUsage = `  tgsh-open account connect --account LABEL [--expect-owner ID] [--config FILE] [--proxy URL]
+  tgsh-open account connect --account LABEL --online [--expect-owner ID] [--config FILE] [--proxy URL]`
+
+const sessionProxyHelp = `SOCKS5 settings come from --proxy, then nonempty TG_PROXY, then the selected
+account's YAML. With no proxy selected, the connection is direct. --proxy=
+skips TG_PROXY and uses the YAML setting. A malformed selected URL returns
+proxy_invalid. Accepted schemes are socks5:// and socks5h://, with a host and port.`
 
 const accountConnectDetails = `Check one existing file-backed gotd/cli user session with a single Telegram identity read.
-Without --online, the command only checks local prerequisites. With --online,
-the network budget is 1m. --expect-owner takes a positive decimal Telegram user ID.
-Pass --config FILE to select a different YAML. SOCKS5 settings come from --proxy,
-then TG_PROXY, then the selected account. --proxy= uses the account setting.
+Without --online, the command only checks local prerequisites and returns
+online_required when they pass. With --online, it can connect for up to 1m.
+Both modes are noninteractive. --expect-owner takes a positive decimal
+Telegram user ID. Pass --config FILE to select a different YAML.
+` + sessionProxyHelp + `
+
 JSON includes status and next_step. Only verified includes owner_user_id and
-exits 0. Other statuses exit 1. FloodWait includes retry_after_seconds.`
+exits 0. Other statuses exit 1. FloodWait includes retry_after_seconds.
+For a reusable session name, pass the verified ID to profile add --expect-owner.`
 
 type accountConnectReport struct {
 	gotdconfig.ConnectResult
@@ -29,15 +38,14 @@ type accountConnectReport struct {
 var accountConnectNextSteps = map[string]string{
 	"invalid_arguments": "Run tgsh-open account connect --help for the supported options and owner ID format.",
 	"config_empty":      "Pass a populated gotd/cli YAML with --config FILE.",
-	"proxy_invalid":     "Check the selected SOCKS5 settings or pass a valid --proxy URL.",
 	"online_required":   "Local checks passed. Add --online to verify this session with Telegram.",
 	"verified":          "Use the same account, configuration and proxy with collect. Pass owner_user_id as --expect-owner.",
 	"owner_mismatch":    "Check the selected label and expected Telegram user ID before retrying.",
 	"session_revoked":   "Choose an existing authorized gotd/cli user session.",
 	"flood_wait":        "Wait at least retry_after_seconds before trying again.",
-	"timeout":           "Check connectivity and proxy settings before trying again.",
+	"timeout":           "The identity check timed out. Check Telegram connectivity and, if selected, proxy reachability.",
 	"interrupted":       "Run the check again when ready.",
-	"connection_failed": "Check connectivity and run tgsh-open doctor with the same account and configuration.",
+	"connection_failed": "Run tgsh-open doctor with the same session and proxy options. If it reports ready, check network and proxy reachability before retrying.",
 }
 
 func runAccountConnect(ctx context.Context, args []string, out io.Writer) (int, error) {
@@ -58,17 +66,19 @@ func runAccountConnect(ctx context.Context, args []string, out io.Writer) (int, 
 	sessionProfile := bindProfileFlags(flags, &opts.Account, &opts.Config, &opts.ExpectedOwner)
 
 	result := gotdconfig.ConnectResult{Status: "invalid_arguments"}
+	nextStep := accountConnectNextSteps[result.Status]
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		return writeHelp(out, flags.Name())
 	}
 	if err == nil && flags.NArg() == 0 {
 		if err := sessionProfile.resolve(true); err != nil {
-			return finish(err)
+			nextStep = profileSelectionNextStep
+		} else {
+			result = gotdconfig.Connect(ctx, opts)
+			nextStep = accountConnectNextSteps[result.Status]
 		}
-		result = gotdconfig.Connect(ctx, opts)
 	}
-	nextStep := accountConnectNextSteps[result.Status]
 	if nextStep == "" {
 		nextStep = doctorNextSteps[gotdconfig.LocalStatus(result.Status)]
 	}

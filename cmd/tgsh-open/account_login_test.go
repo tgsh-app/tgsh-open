@@ -22,6 +22,7 @@ func TestAccountLoginPreflight(t *testing.T) {
 		want string
 	}{
 		{[]string{"--config", path}, "requires --online"},
+		{[]string{"--online=false", "--config", path}, "requires --online"},
 		{[]string{"--online"}, "requires --online and --config"},
 		{[]string{"--online", "--config", path, "--expect-owner", "0"}, "positive --expect-owner"},
 		{[]string{"--online", "--config", path, "--app-hash", "synthetic-secret"}, "requires --online"},

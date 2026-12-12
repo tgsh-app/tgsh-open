@@ -23,8 +23,8 @@ import (
 const accountSetupTGUsage = `  tgsh-open account setup-tg --account LABEL [--config FILE] [--tg ABSOLUTE_PATH] [--login]`
 
 const accountSetupTGDetails = `Assist with one label in an existing gotd/cli configuration.
-The default is a local dry run. Use account list to choose a label. A ready
-session leads to account connect --online --expect-owner ID and profile add.
+The default is a local dry run and works without a terminal. Use account list
+to choose a label. For a ready session, see account connect --online and profile add.
 For a label with no user session, discover tg on PATH or select --tg ABSOLUTE_PATH.
 Compatibility requires Go build metadata for github.com/gotd/cli v0.12.1,
 main path github.com/gotd/cli/cmd/tg. Metadata provides no proof of trust.

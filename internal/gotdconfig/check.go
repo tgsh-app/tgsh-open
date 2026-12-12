@@ -24,6 +24,7 @@ const (
 	LocalSessionUnreadable  LocalStatus = "session_unreadable"
 	LocalSessionInvalid     LocalStatus = "session_invalid"
 	LocalAppIDInvalid       LocalStatus = "app_id_invalid"
+	LocalProxyInvalid       LocalStatus = "proxy_invalid"
 	LocalListOK             LocalStatus = "ok"
 )
 
@@ -79,6 +80,18 @@ func ValidUserLabel(label string) bool {
 func CheckLocal(ctx context.Context, path, label string) LocalStatus {
 	account, sessionPath, err := selectAccount(path, label, readRegularConfig)
 	return checkLocalAccount(ctx, account, sessionPath, err)
+}
+
+// CheckLocalWithProxy also validates the selected proxy settings without dialing.
+func CheckLocalWithProxy(ctx context.Context, path, label, proxy string) LocalStatus {
+	account, sessionPath, err := selectAccount(path, label, readRegularConfig)
+	if status := checkLocalAccount(ctx, account, sessionPath, err); status != LocalReady {
+		return status
+	}
+	if _, err := resolver(account.Proxy, proxy); err != nil {
+		return LocalProxyInvalid
+	}
+	return LocalReady
 }
 
 func localConfigStatus(err error) LocalStatus {

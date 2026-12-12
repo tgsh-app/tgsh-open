@@ -20,14 +20,17 @@ import (
 
 const accountLoginUsage = `  tgsh-open account login --online --config FILE [--expect-owner ID] [--publisher] < CREDENTIALS_JSON`
 
-const accountLoginDetails = `Create a separate Telegram user session.
-Pass a YAML destination in a new directory and use a terminal for stderr.
-Pass app_id, app_hash and optional password as JSON through redirected stdin.
-In a configured private build, --publisher accepts {} or password-only JSON.
-An explicitly supplied app pair takes priority. Supply both fields together.
-Set TG_PROXY to use a SOCKS5 proxy. The proxy is used only for this run.
+const accountLoginDetails = `Create a separate Telegram user session with an explicit --online opt-in.
+Pass a YAML destination in a new directory and keep stderr on a terminal for QR.
+Redirect a private file or pipe with app_id, app_hash and optional password as JSON.
+With a configured publisher build, --publisher accepts {} or password-only JSON.
+Public builds require your own app_id and app_hash. A supplied pair takes priority.
+Set TG_PROXY to a socks5:// or socks5h:// URL with a host and port for this run.
+An unset or empty TG_PROXY means a direct connection.
 Scan the QR code in Telegram. The attempt has a 3m budget. Ctrl+C cancels it.
-On success, stdout reports the verified owner and the account label default.`
+On success, stdout reports the verified owner and the account label default.
+Run doctor with that label and --config FILE. Use profile add to save the binding.
+For unattended use, start with an existing session and see account connect --help.`
 
 // The private candidate builder embeds this input in its temporary source tree.
 var publisherQRInput string

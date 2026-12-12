@@ -10,6 +10,17 @@ import (
 const archiveSearchScopeHelp = `By default, search covers archived channels and groups. To search private history,
 pass --dialog with the owner-scoped ID (user:OWNER:PEER) returned by archive fetch.`
 
+const gettingStartedHelp = `Getting started
+  Working offline? Use help, saved inventories or a local archive without signing in.
+  Already have a file-backed session? Run account list, then doctor --account LABEL.
+  No session yet? In a terminal, see account login --help for QR sign-in with
+  your own app credentials, or account setup-tg --help for an existing gotd/cli YAML.
+  For scripts, use an existing session with an explicit --account and --config,
+  or pass --session-profile NAME. Doctor and account connect without --online
+  run locally and never prompt. Add --online to connect only when allowed.
+  After verifying the owner, use profile add to save the account, config and ID.
+`
+
 var commandHelp = []struct {
 	name, usage, details string
 }{
@@ -41,13 +52,18 @@ Online commands check the owner before writing. A damaged profile file stops
 profile selection. Archive and inventory commands that work offline remain available.`},
 	{"profile disconnect", "  tgsh-open profile disconnect NAME", `Remove a local binding and clear the current selection if it names this profile.
 The archive, gotd/cli files and Telegram authorization are left intact.`},
-	{"doctor", "  tgsh-open doctor --account LABEL [--config FILE]", `Check one gotd/cli file-backed user session using only local reads.
+	{"doctor", `  tgsh-open doctor [--account LABEL | --session-profile NAME] [--config FILE] [--proxy URL]`, `Check one gotd/cli file-backed user session using only local reads.
 With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
 The JSON report gives a status and next_step. Exit 0 means ready locally, 1 needs attention.
-Telegram authorization and connectivity require a separate online command.
-Use tgsh-open account list to discover labels.
+Use tgsh-open account list to discover labels. For a profile, use its saved YAML.
+` + sessionProxyHelp + `
 
-  tgsh-open doctor --account default`},
+  tgsh-open doctor --account default
+  tgsh-open doctor --session-profile personal
+
+Use the same session and proxy options with account connect --online to check
+Telegram authorization and network reachability. If you have no session, see
+account login --help or account setup-tg --help for the terminal setup steps.`},
 	{"collect", `  tgsh-open collect --account LABEL [--config FILE] [--expect-owner ID]
                     [--proxy URL] [--limit N] [--timeout DURATION]`,
 		"Use tgsh-open doctor --account LABEL to check the session files first. Collect connects to Telegram."},
@@ -180,6 +196,10 @@ func writeHelp(out io.Writer, topic string) (int, error) {
 		help.WriteString("\nUse --help after a command or group for more detail.\n")
 	} else if group {
 		fmt.Fprintf(&help, "\nUse tgsh-open %s COMMAND --help for details.\n", topic)
+	}
+	if topic == "" || topic == "account" {
+		_, err := fmt.Fprintf(out, "%s\nUsage:\n%s", gettingStartedHelp, help.String())
+		return finish(err)
 	}
 	_, err := fmt.Fprintf(out, "Usage:\n%s", help.String())
 	return finish(err)

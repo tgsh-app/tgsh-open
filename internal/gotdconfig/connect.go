@@ -64,7 +64,7 @@ func connect(ctx context.Context, opts ConnectOptions, run identityRunner) Conne
 	}
 	dcResolver, err := resolver(account.Proxy, opts.Proxy)
 	if err != nil {
-		return ConnectResult{Status: "proxy_invalid"}
+		return ConnectResult{Status: string(LocalProxyInvalid)}
 	}
 	if !opts.Online {
 		return ConnectResult{Status: "online_required"}
