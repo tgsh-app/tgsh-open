@@ -36,7 +36,7 @@ The search finds the chat named «Клуб». In the comparison, `common` contai
 
 ## Import and read chat lists in SQLite
 
-Both `db` commands work offline with local files. The first import for each profile requires `--bind-owner` with the snapshot's `owner_user_id`. Each Telegram user ID can be bound to one profile per database. Later imports can omit the flag and must match the bound owner.
+All `db` commands work offline with local files. The first import for each profile requires `--bind-owner` with the snapshot's `owner_user_id`. Each Telegram user ID can be bound to one profile per database. Later imports can omit the flag and must match the bound owner.
 
 ```bash
 examples=docs/contracts/inventory-v1/examples
@@ -56,6 +56,26 @@ For direct SQLite queries, use `SELECT * FROM dialogs WHERE profile = 'sample-a'
 
 Databases from the schema v1 development build require reimporting the original snapshots into a new database path.
 
+### Compare saved snapshots
+
+After the imports above, compare the two profiles, select a partial attempt, or import a second complete snapshot for `sample-a` and see what changed.
+
+```bash
+./tgsh-open db snapshots --db var/inventory.sqlite --profile sample-a
+./tgsh-open db compare --db var/inventory.sqlite --first sample-a --second sample-b
+./tgsh-open db compare --db var/inventory.sqlite --first sample-a --second sample-b \
+  --first-at 2026-12-10T10:00:10Z
+./tgsh-open db import --db var/inventory.sqlite --profile sample-a "$examples/a-next.json"
+./tgsh-open db diff --db var/inventory.sqlite --profile sample-a \
+  --from 2026-12-10T09:00:10Z --to 2026-12-10T09:30:10Z
+```
+
+`db snapshots` lists observations newest first. Copy their exact `finished_at` values into `--first-at` or `--second-at` to select either side of `db compare`. Each side defaults to its latest complete snapshot. The output shows each snapshot's profile, owner, source, times and folder completeness. Peers match by type and ID. `common` contains peers observed on both sides, and `only_first` and `only_second` require confirmed absence from the opposite side. Unobserved peers on a partial side appear in `unknown_in_first` or `unknown_in_second`.
+
+`db diff` requires two complete snapshots in chronological order. In the example, `user:733` was added, `chat:733` disappeared, and two chats moved between `main` and `archive`.
+
+The first successful write upgrades v2/v3 to v4, preserving the last complete membership for each profile and any saved custom folders. Legacy summary-only entries have `membership_available: false`. Reimport the exact original file to recover its rows. New imports retain each snapshot's typed IDs and placements, including partial and older imports.
+
 ## Collect custom Telegram folders
 
 ```bash
@@ -70,7 +90,7 @@ Both commands return the saved observation as JSON. It includes `observed_at`, e
 
 A `complete` folder with `members: []` is confirmed empty for that observation. A `partial` folder can have an empty member list and reports its reasons. A successful account with zero custom folders has `complete: true` and `folders: []`. Collection exits with `0` for complete, `2` for saved partial, or `1` on error. `folders show` works offline and exits with `0` for either saved status.
 
-The latest observation is saved atomically in the inventory SQLite file. The first folder save migrates schema v2 to v3 by adding `folder_snapshots`. If a profile starts with folder collection, `db show` reports that it has no dialog inventory snapshot until the first `db import`.
+The latest observation is saved atomically in the inventory SQLite file. If a profile starts with folder collection, `db show` reports that it has no dialog inventory snapshot until the first `db import`.
 
 ## Archive public channel history offline
 

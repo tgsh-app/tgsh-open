@@ -23,6 +23,7 @@ const usage = `Usage:
   tgsh-open compare FIRST_FILE SECOND_FILE
   tgsh-open db import --db FILE --profile LABEL [--bind-owner ID] SNAPSHOT.json
   tgsh-open db show --db FILE --profile LABEL
+` + dbComparisonUsage + `
   tgsh-open folders collect --db FILE --profile LABEL --account LABEL
                             [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
   tgsh-open folders show --db FILE --profile LABEL

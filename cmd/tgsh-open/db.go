@@ -13,11 +13,15 @@ import (
 
 func runDB(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("db requires import or show"))
+		return finish(errors.New("db requires import, show, snapshots, compare or diff"))
 	}
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		_, err := io.WriteString(out, usage)
 		return finish(err)
+	}
+	switch args[0] {
+	case "snapshots", "compare", "diff":
+		return runDBComparison(ctx, args, out)
 	}
 	flags := flag.NewFlagSet("db "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)

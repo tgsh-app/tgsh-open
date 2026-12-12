@@ -59,7 +59,7 @@ SELECT digest FROM observations WHERE profile = ? AND finished_key = ?`, profile
 				return fmt.Errorf("conflicting inventory for profile %q at %s", profile, o.FinishedAt)
 			}
 			result.Status = "replay"
-			return nil
+			return saveMembership(ctx, tx, profile, key, o)
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
@@ -71,6 +71,9 @@ SELECT digest FROM observations WHERE profile = ? AND finished_key = ?`, profile
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO observations (profile, finished_key, digest, complete, summary_json)
 VALUES (?, ?, ?, ?, ?)`, profile, key, digest[:], result.Observation.Complete, string(summary)); err != nil {
+			return err
+		}
+		if err := saveMembership(ctx, tx, profile, key, o); err != nil {
 			return err
 		}
 		if !result.Observation.Complete {

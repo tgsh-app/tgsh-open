@@ -24,17 +24,17 @@ import (
 
 const examples = "../../docs/contracts/inventory-v1/examples"
 
-func TestFolderSnapshotsAndInventoryMigration(t *testing.T) {
+func TestFolderSnapshotsAndInventoryCompatibility(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "inventory.sqlite")
 	importStatus(t, path, "A", "101", sample("a-complete"), "published")
 	before := readBytes(t, path)
 	dialogs := view(t, path, "A")
 	if _, err := ShowFolders(ctx, path, "A"); err == nil || !strings.Contains(err.Error(), "no folder snapshot") {
-		t.Fatalf("folders show on v2: %v", err)
+		t.Fatalf("folders show before first save: %v", err)
 	}
 	if owner, err := FolderOwner(ctx, path, "A"); err != nil || owner != "101" {
-		t.Fatalf("v2 folder owner = %q, %v", owner, err)
+		t.Fatalf("folder owner = %q, %v", owner, err)
 	}
 	empty := folderinventory.Snapshot{
 		ObservedAt: time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC), Complete: true, Folders: []folderinventory.Folder{},
@@ -46,7 +46,7 @@ func TestFolderSnapshotsAndInventoryMigration(t *testing.T) {
 		t.Fatalf("alias save: %v", err)
 	}
 	if !bytes.Equal(before, readBytes(t, path)) {
-		t.Fatal("folder reads and rejected saves changed the v2 database")
+		t.Fatal("folder reads and rejected saves changed the database")
 	}
 	snapshot := empty
 	snapshot.ObservedAt = empty.ObservedAt.Add(time.Nanosecond)
@@ -65,7 +65,7 @@ func TestFolderSnapshotsAndInventoryMigration(t *testing.T) {
 		t.Fatalf("offline snapshot = %+v, %v, want %+v", offline, err, saved)
 	}
 	if got := view(t, path, "A"); !reflect.DeepEqual(got, dialogs) {
-		t.Fatalf("migration changed existing dialog inventory: %+v", got)
+		t.Fatalf("folder save changed existing dialog inventory: %+v", got)
 	}
 	if _, err := SaveFolders(ctx, path, "A", "101", empty); err == nil || !strings.Contains(err.Error(), "newer") {
 		t.Fatalf("stale folder save: %v", err)
