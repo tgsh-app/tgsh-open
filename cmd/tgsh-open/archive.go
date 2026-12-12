@@ -17,11 +17,13 @@ import (
 
 func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("archive requires fetch, update, import, coverage, show, search, context or extract"))
+		return finish(errors.New("archive requires fetch, update, update-folder, import, coverage, show, search, context or extract"))
 	}
 	switch args[0] {
 	case "fetch", "update":
 		return runArchiveLive(ctx, args[0], args[1:], out, diagnostics)
+	case "update-folder":
+		return runArchiveUpdateFolder(ctx, args[1:], out, diagnostics)
 	case "help", "--help", "-h":
 		_, err := io.WriteString(out, usage)
 		return finish(err)

@@ -39,39 +39,9 @@ func update(ctx context.Context, opts Options, run runSession, diagnostics io.Wr
 		if err != nil {
 			return err
 		}
-		scope := opts.coverage(channel.ChannelID, ownerID)
-		coverage, err := archivedb.Coverage(sessionCtx, opts.DB, scope)
-		if err != nil {
-			return err
-		}
-
-		result = &UpdateResult{CoverageOptions: scope, Planned: []archivedb.Window{}, Completed: []archivedb.Window{}}
-		for _, day := range coverage.Days {
-			if day.Status == "need_check" {
-				result.Planned = append(result.Planned, archivedb.Window{
-					From: day.Date, To: day.Date, Timezone: scope.Timezone,
-				})
-			}
-		}
-		result.Remaining = result.Planned
-		if _, err := fmt.Fprintf(diagnostics, "archive update plan: %d window(s) in %s\n", len(result.Planned), scope.Timezone); err != nil {
-			return err
-		}
-		for _, window := range result.Planned {
-			if _, err := fmt.Fprintf(diagnostics, "  %s\n", window.From); err != nil {
-				return err
-			}
-		}
-
-		for _, window := range result.Planned {
-			scope.Window = window
-			if err := updateWindow(sessionCtx, ctx, api, channel, opts.DB, scope, username); err != nil {
-				return fmt.Errorf("archive update window %s: %w", window.From, err)
-			}
-			result.Completed = append(result.Completed, window)
-			result.Remaining = result.Remaining[1:]
-		}
-		return sessionCtx.Err()
+		result, err = updateResolved(sessionCtx, ctx, api, channel, opts.DB, opts.coverage(channel.ChannelID, ownerID),
+			username, diagnostics)
+		return err
 	})
 	// A session can return nil on cancellation or report a separate connection error.
 	if callbackErr != nil && !errors.Is(runErr, callbackErr) {
@@ -87,6 +57,40 @@ func update(ctx context.Context, opts Options, run runSession, diagnostics io.Wr
 		return nil, errors.New("Telegram connection ended before the archive update was planned")
 	}
 	return result, nil
+}
+
+func updateResolved(ctx, commandCtx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
+	db string, scope archivedb.CoverageOptions, username string, diagnostics io.Writer) (*UpdateResult, error) {
+	coverage, err := archivedb.Coverage(ctx, db, scope)
+	if err != nil {
+		return nil, err
+	}
+	result := &UpdateResult{CoverageOptions: scope, Planned: []archivedb.Window{}, Completed: []archivedb.Window{}}
+	for _, day := range coverage.Days {
+		if day.Status == "need_check" {
+			result.Planned = append(result.Planned, archivedb.Window{
+				From: day.Date, To: day.Date, Timezone: scope.Timezone,
+			})
+		}
+	}
+	result.Remaining = result.Planned
+	if _, err := fmt.Fprintf(diagnostics, "archive update plan: %d window(s) in %s\n", len(result.Planned), scope.Timezone); err != nil {
+		return result, err
+	}
+	for _, window := range result.Planned {
+		if _, err := fmt.Fprintf(diagnostics, "  %s\n", window.From); err != nil {
+			return result, err
+		}
+	}
+	for _, window := range result.Planned {
+		scope.Window = window
+		if err := updateWindow(ctx, commandCtx, api, channel, db, scope, username); err != nil {
+			return result, fmt.Errorf("archive update window %s: %w", window.From, err)
+		}
+		result.Completed = append(result.Completed, window)
+		result.Remaining = result.Remaining[1:]
+	}
+	return result, ctx.Err()
 }
 
 func updateWindow(ctx, commandCtx context.Context, api *tg.Client, channel *tg.InputPeerChannel,

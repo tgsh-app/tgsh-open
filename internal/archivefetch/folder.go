@@ -1,0 +1,241 @@
+package archivefetch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/gotd/td/tg"
+	"github.com/tgsh-app/tgsh-open"
+	"github.com/tgsh-app/tgsh-open/internal/archivedb"
+	"github.com/tgsh-app/tgsh-open/internal/folderinventory"
+	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
+	"github.com/tgsh-app/tgsh-open/internal/inventorydb"
+)
+
+type FolderOptions struct {
+	Options
+	InventoryDB, Profile string
+	FolderID             int
+}
+
+type FolderUpdateResult struct {
+	Account       string                             `json:"account"`
+	Profile       string                             `json:"profile"`
+	OwnerUserID   string                             `json:"owner_user_id"`
+	OwnerVerified bool                               `json:"owner_verified"`
+	Snapshot      archivedb.FolderObservation        `json:"snapshot"`
+	Folder        folderinventory.Folder             `json:"folder"`
+	Window        archivedb.Window                   `json:"window"`
+	Change        *archivedb.FolderCompositionChange `json:"composition_change,omitempty"`
+	Results       []FolderSourceResult               `json:"results"`
+}
+
+func (r FolderUpdateResult) Complete() bool {
+	return r.Snapshot.Complete && r.Folder.Status == inventory.Complete
+}
+
+type FolderSourceResult struct {
+	inventory.Key
+	Availability string        `json:"availability"`
+	Status       string        `json:"status"`
+	Reason       string        `json:"reason,omitempty"`
+	Error        string        `json:"error,omitempty"`
+	Update       *UpdateResult `json:"update,omitempty"`
+}
+
+func UpdateFolder(ctx context.Context, opts FolderOptions, diagnostics io.Writer) (*FolderUpdateResult, error) {
+	return updateFolder(ctx, opts, liveSession, diagnostics)
+}
+
+func updateFolder(ctx context.Context, opts FolderOptions,
+	session func(Options, io.Writer) runSession, diagnostics io.Writer) (*FolderUpdateResult, error) {
+	if strings.TrimSpace(opts.DB) == "" || strings.TrimSpace(opts.InventoryDB) == "" ||
+		strings.TrimSpace(opts.Profile) == "" || strings.TrimSpace(opts.Account) == "" || opts.FolderID <= 0 {
+		return nil, errors.New("archive update-folder requires --db, --inventory-db, --profile, --folder and --account")
+	}
+	if _, err := parseDates(opts.From, opts.To, opts.Timezone); err != nil {
+		return nil, err
+	}
+	if err := gotdconfig.ValidateExpectedOwner(opts.ExpectedOwner); err != nil {
+		return nil, err
+	}
+	if err := distinctFolderDatabases(opts.InventoryDB, opts.DB); err != nil {
+		return nil, err
+	}
+	view, err := inventorydb.ShowFolders(ctx, opts.InventoryDB, opts.Profile)
+	if err != nil {
+		return nil, fmt.Errorf("read saved folders: %w", err)
+	}
+	if !inventory.ValidID(view.OwnerUserID) || view.ObservedAt.IsZero() {
+		return nil, errors.New("saved folder snapshot requires an owner and observation time")
+	}
+	folder, err := findSavedFolder(view.Folders, opts.FolderID)
+	if err != nil {
+		return nil, err
+	}
+	result := &FolderUpdateResult{
+		Account: opts.Account, Profile: view.Profile, OwnerUserID: view.OwnerUserID,
+		Snapshot: archivedb.FolderObservation{ObservedAt: view.ObservedAt, Complete: view.Complete},
+		Folder:   folder,
+		Window:   archivedb.Window{From: opts.From, To: opts.To, Timezone: opts.Timezone},
+		Results:  make([]FolderSourceResult, len(folder.Members)),
+	}
+	members := make([]inventory.Key, 0, len(folder.Members))
+	for i, member := range folder.Members {
+		members = append(members, member.Key)
+		result.Results[i] = classifyFolderSource(member)
+	}
+	if opts.ExpectedOwner != "" && opts.ExpectedOwner != view.OwnerUserID {
+		return result, fmt.Errorf("profile %q is bound to owner %s, which differs from --expect-owner %s",
+			view.Profile, view.OwnerUserID, opts.ExpectedOwner)
+	}
+	opts.ExpectedOwner = view.OwnerUserID
+	var callbackErr error
+	runErr := session(opts.Options, diagnostics)(ctx, func(sessionCtx context.Context, api *tg.Client, ownerID int64) (err error) {
+		defer func() { callbackErr = err }()
+		if ownerID <= 0 || strconv.FormatInt(ownerID, 10) != view.OwnerUserID {
+			return fmt.Errorf("verified Telegram owner differs from saved profile owner: %w", gotdconfig.ErrOwnerMismatch)
+		}
+		result.OwnerVerified = true
+		scope := archivedb.FolderScope{
+			CoverageScope: archivedb.CoverageScope{Account: opts.Account, OwnerID: ownerID},
+			Profile:       view.Profile, FolderID: folder.ID,
+		}
+		observation := archivedb.FolderObservation{ObservedAt: view.ObservedAt, Complete: result.Complete()}
+		change, err := archivedb.RecordFolderComposition(sessionCtx, opts.DB, scope, observation, members)
+		if err != nil {
+			return fmt.Errorf("record folder composition: %w", err)
+		}
+		result.Change = &change
+		var failures []error
+		for i, member := range folder.Members {
+			if err := sessionCtx.Err(); err != nil {
+				return errors.Join(append(failures, err)...)
+			}
+			source := &result.Results[i]
+			if source.Status == "unsupported" {
+				continue
+			}
+			err := updateFolderSource(sessionCtx, ctx, api, opts.Options, ownerID, member, source, diagnostics)
+			if err == nil {
+				continue
+			}
+			failures = append(failures, fmt.Errorf("%s %s: %w", member.PeerType, member.PeerID, err))
+			var floodStop floodWaitStopped
+			switch {
+			case sessionCtx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+				source.Reason = "interrupted"
+				return errors.Join(append(failures, sessionCtx.Err())...)
+			case errors.As(err, &floodStop):
+				source.Reason = "flood_wait"
+				return errors.Join(failures...)
+			}
+		}
+		return errors.Join(append(failures, sessionCtx.Err())...)
+	})
+	if callbackErr != nil && !errors.Is(runErr, callbackErr) {
+		runErr = errors.Join(callbackErr, runErr)
+	}
+	if runErr != nil {
+		return result, runErr
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if result.Change == nil {
+		return result, errors.New("Telegram connection ended before the folder update started")
+	}
+	return result, nil
+}
+
+func distinctFolderDatabases(inventoryPath, archivePath string) error {
+	inventoryFile, err := os.Stat(inventoryPath)
+	if err != nil {
+		return fmt.Errorf("stat inventory database: %w", err)
+	}
+	archiveFile, err := os.Stat(archivePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stat archive database: %w", err)
+	}
+	if os.SameFile(inventoryFile, archiveFile) {
+		return errors.New("--db and --inventory-db must be separate files")
+	}
+	return nil
+}
+
+func findSavedFolder(folders []folderinventory.Folder, id int) (folderinventory.Folder, error) {
+	var found *folderinventory.Folder
+	for i := range folders {
+		if folders[i].ID != id {
+			continue
+		}
+		if found != nil {
+			return folderinventory.Folder{}, fmt.Errorf("folder ID %d is ambiguous in the saved snapshot", id)
+		}
+		found = &folders[i]
+	}
+	if found == nil {
+		return folderinventory.Folder{}, fmt.Errorf("folder ID %d is absent from the saved snapshot", id)
+	}
+	if found.Members == nil {
+		found.Members = []folderinventory.Member{}
+	}
+	return *found, nil
+}
+
+func classifyFolderSource(member folderinventory.Member) FolderSourceResult {
+	source := FolderSourceResult{Key: member.Key, Availability: "unverified", Status: "skipped", Reason: "not_attempted"}
+	switch {
+	case member.PeerType != "channel" || member.Kind != "broadcast":
+		source.Status, source.Reason = "unsupported", "unsupported_source_type"
+	case member.Username == nil || !usernamePattern.MatchString(*member.Username):
+		source.Status, source.Reason = "unsupported", "no_saved_public_username"
+	}
+	return source
+}
+
+func updateFolderSource(ctx, commandCtx context.Context, api *tg.Client, opts Options, ownerID int64,
+	member folderinventory.Member, source *FolderSourceResult, diagnostics io.Writer) (err error) {
+	defer func() {
+		if err != nil {
+			source.Status, source.Error = "error", err.Error()
+		}
+	}()
+	source.Reason = "invalid_saved_identity"
+	if !inventory.ValidID(member.PeerID) {
+		return errors.New("saved channel ID must be a positive decimal ID")
+	}
+	username := *member.Username
+	source.Reason = "resolution_failed"
+	channel, err := resolveChannel(ctx, api, username)
+	if err != nil {
+		return err
+	}
+	source.Reason = "identity_mismatch"
+	if strconv.FormatInt(channel.ChannelID, 10) != member.PeerID {
+		return fmt.Errorf("saved username resolves to channel %d, expected channel %s", channel.ChannelID, member.PeerID)
+	}
+	source.Availability = "verified_public"
+	source.Reason = "update_failed"
+	if _, err := fmt.Fprintf(diagnostics, "archive update-folder channel %s\n", member.PeerID); err != nil {
+		return err
+	}
+	source.Update, err = updateResolved(ctx, commandCtx, api, channel, opts.DB, opts.coverage(channel.ChannelID, ownerID),
+		username, diagnostics)
+	if err != nil {
+		return err
+	}
+	source.Status, source.Reason = "up_to_date", ""
+	if len(source.Update.Completed) > 0 {
+		source.Status = "updated"
+	}
+	return nil
+}
