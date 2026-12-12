@@ -36,15 +36,23 @@ func storeSyntheticQRSession(t *testing.T, ctx context.Context, storage session.
 func TestQRLoginPersistsCompatibleSession(t *testing.T) {
 	for _, tc := range []struct {
 		name, expected, proxy string
+		publisher             bool
 	}{
 		{name: "direct"},
 		{name: "SOCKS5", expected: "101", proxy: "socks5://proxy-user:proxy-secret@proxy.example.invalid:1080"},
 		{name: "SOCKS5h", expected: "101", proxy: "socks5h://proxy.example.invalid:1080"},
+		{name: "publisher with SOCKS5", expected: "101", proxy: "socks5://proxy-user:proxy-secret@proxy.example.invalid:1080", publisher: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "new", "account.yaml")
 			creds := syntheticQRApp
 			creds.Password = "synthetic second factor"
+			creds.Publisher = tc.publisher
+			storedHash := creds.AppHash
+			if tc.publisher {
+				t.Setenv("APP_ID", "")
+				storedHash = ""
+			}
 			owner, err := qrLogin(t.Context(), path, tc.expected, tc.proxy, creds, nil,
 				func(ctx context.Context, got QRCredentials, settings telegram.Options, _ qrDisplay) (*tg.AuthAuthorization, error) {
 					deadline, ok := ctx.Deadline()
@@ -65,13 +73,14 @@ func TestQRLoginPersistsCompatibleSession(t *testing.T) {
 				t.Fatalf("login owner = %q, error = %v", owner, err)
 			}
 			account, sessionPath, err := Select(path, "default")
-			if err != nil || account.AppID != creds.AppID || account.AppHash != creds.AppHash {
+			if err != nil || account.AppID != creds.AppID || account.AppHash != storedHash {
 				t.Fatal("generated config did not select the supplied app and session")
 			}
 			contents, err := os.ReadFile(path)
 			if err != nil || account.Proxy != "" || strings.Contains(string(contents), "proxy-secret") ||
+				(tc.publisher && strings.Contains(string(contents), creds.AppHash)) ||
 				strings.Contains(string(contents), creds.Password) || strings.Contains(string(contents), "password") {
-				t.Fatal("configuration is unreadable or contains proxy details or the second factor")
+				t.Fatal("configuration is unreadable or exposes credentials")
 			}
 			entries, err := os.ReadDir(filepath.Dir(path))
 			if err != nil || len(entries) != 2 {
@@ -134,6 +143,7 @@ func TestQRLoginFailureDiscardsSession(t *testing.T) {
 		{name: "invalid storage", user: &tg.User{ID: 101}, omitStorage: true, want: errQRSessionInvalid},
 		{name: "opaque error after authorization", user: &tg.User{ID: 101},
 			runErr: errors.New("tg://login?token=synthetic-secret with synthetic-password"), want: errQRLoginFailed},
+		{name: "application credentials in SDK error", runErr: fmt.Errorf("rejected app %d, hash %s", syntheticQRApp.AppID, syntheticQRApp.AppHash), want: errQRLoginFailed},
 		{name: "proxy dial failure", proxy: "socks5://user:synthetic-proxy-secret@proxy.example.invalid:1080",
 			runErr: errors.New("dial through socks5://user:synthetic-proxy-secret@proxy.example.invalid:1080"), want: errQRLoginFailed},
 	} {
@@ -154,12 +164,12 @@ func TestQRLoginFailureDiscardsSession(t *testing.T) {
 					return &tg.AuthAuthorization{User: tc.user}, tc.runErr
 				})
 			if owner != "" || !errors.Is(err, tc.want) {
-				t.Fatalf("login owner = %q, error = %v, want %v", owner, err, tc.want)
+				t.Fatalf("failed login returned a nonempty owner or an error other than %v", tc.want)
 			}
 			if runs != 1 {
 				t.Fatalf("login started %d clients, want 1", runs)
 			}
-			if strings.Contains(err.Error(), "synthetic") || strings.Contains(err.Error(), "101") {
+			if strings.Contains(err.Error(), "synthetic") || strings.Contains(err.Error(), "101") || strings.Contains(err.Error(), syntheticQRApp.AppHash) {
 				t.Fatal("failure disclosed credentials or unverified owner")
 			}
 			if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {

@@ -19,9 +19,10 @@ import (
 const QRLoginTimeout = 3 * time.Minute
 
 type QRCredentials struct {
-	AppID    int    `json:"app_id"`
-	AppHash  string `json:"app_hash"`
-	Password string `json:"password"`
+	AppID     int    `json:"app_id"`
+	AppHash   string `json:"app_hash"`
+	Password  string `json:"password"`
+	Publisher bool   `json:"-"`
 }
 
 func (c QRCredentials) Validate() error {
@@ -58,7 +59,12 @@ func qrLogin(ctx context.Context, configPath, expected, proxy string, creds QRCr
 	if err != nil {
 		return "", errQRProxyInvalid
 	}
-	account := Account{AppID: creds.AppID, AppHash: creds.AppHash}
+	// The application ID is part of the gotd/cli session filename. An existing
+	// authorization can be used without the publisher hash in its YAML.
+	account := Account{AppID: creds.AppID}
+	if !creds.Publisher {
+		account.AppHash = creds.AppHash
+	}
 	target, err := reserveQRDestination(configPath, account)
 	if err != nil {
 		return "", err
