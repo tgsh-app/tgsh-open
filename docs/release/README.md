@@ -1,10 +1,23 @@
-# tgsh-open for Linux amd64
+# tgsh-open release candidates
 
 **English** · [Русский](README.ru.md)
 
-This candidate targets 64-bit x86 Linux (`x86_64`, `GOAMD64=v1`). The static executable includes SQLite and runs without Go or shared libraries. A minimum Linux kernel or distribution version has yet to be established. Use a local filesystem with file locking and hard links for the databases and test workspace. Named IANA time zones require system zoneinfo data. PDF text indexing additionally requires Poppler's `pdftotext` on `PATH`.
+The packages include SQLite and run without an installed Go toolchain or SQLite CLI. Use a local filesystem with locking and hard links for databases and the verification workspace, such as NTFS on Windows. Linux and macOS use system zoneinfo data for named IANA time zones. The Windows build embeds Go's IANA data with `timetzdata`. PDF text indexing requires Poppler's `pdftotext` on `PATH`. Archive import, ordinary search and attachment extraction can run without Poppler.
 
-## Verify and install
+## Platform requirements and verification
+
+The OS versions below are the Go runtime baseline. Application compatibility on a particular version requires a native run of the packaged candidate on that version. [Go minimum requirements](https://go.dev/wiki/MinimumRequirements) · [Go 1.26 release notes](https://go.dev/doc/go1.26)
+
+| Target | Runtime baseline and package | Native verification |
+| --- | --- | --- |
+| `linux-amd64` | 64-bit x86 with `GOAMD64=v1`, Linux kernel 3.2 or later, static ELF in `.tar.gz` | Existing Linux release path. Run `verify.sh` and the portable check. A minimum tested distribution and kernel version remain to be established. |
+| `windows-amd64` | 64-bit x86 with `GOAMD64=v1`, Windows 10 or later, PE32+ `.exe` in `.zip` | Cross-build candidate. Run the package, portable and session ACL checks in a dedicated native Windows slot. Record the Windows version, architecture, candidate version, archive SHA-256 and results before claiming compatibility. |
+| `darwin-arm64` | Apple silicon with `GOARM64=v8.0`, macOS 12 Monterey or later, Mach-O in `.tar.gz` | Cross-build candidate. Native CI on Apple silicon is required before announcing support. |
+| `darwin-amd64` | Intel Mac with `GOAMD64=v1`, macOS 12 Monterey or later, Mach-O in `.tar.gz` | Cross-build candidate. Native CI on Intel is required before announcing support. |
+
+The builder checks executable format and architecture on Linux. For macOS, run the unpacked candidate and the portable check on each architecture in CI and record the exact OS version. Check normal installation and launch for the intended distribution method. The artifacts have no Developer ID signature or notarization. On Windows and macOS, the portable check covers creating and reading a test SQLite archive. The packaged Linux verifier also covers WAL backup, migration and restore.
+
+## Verify and install on Linux
 
 Put the archive and its companion `.sha256` file in a directory of their own. Verify the SHA-256 against a checksum obtained through a trusted channel before extracting. Use GNU tar, gzip and coreutils on Linux.
 
@@ -20,6 +33,44 @@ install -D -m 755 tgsh-open "$HOME/.local/bin/tgsh-open"
 ```
 
 `PROVENANCE.txt` records the public source repository, exact commit, tag when used, source commit timestamp, Go version and build options. Compare the commit with the expected revision. The output of `--version` matches `version` in that file. `SHA256SUMS` covers the executable and all other package files apart from the manifest itself. `LICENSE` is the project MIT license. `MODULES.tsv` lists the linked module paths, versions and Go module checksums. `licenses/` contains their license and notice files along with those for Go.
+
+## Check a Windows or macOS candidate package
+
+Verify the archive against the SHA-256 obtained through a trusted channel. Run these commands in a fresh directory with the selected archive and its companion checksum. Compare the displayed version with `PROVENANCE.txt`.
+
+On Windows, use PowerShell.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$archive = Get-Item -LiteralPath 'tgsh-open-v0.1.0-rc.1-windows-amd64.zip'
+$expected = ((Get-Content -LiteralPath "$($archive.FullName).sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Archive checksum mismatch'
+}
+Expand-Archive -LiteralPath $archive.FullName -DestinationPath unpacked
+$package = (Resolve-Path (Join-Path unpacked $archive.BaseName)).Path
+Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS') -Encoding UTF8 | ForEach-Object {
+    if ($_ -notmatch '^([0-9a-f]{64})  \./(.+)$') { throw 'Invalid checksum entry' }
+    $file = Join-Path $package $Matches[2]
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Matches[1]) {
+        throw "Package checksum mismatch for $file"
+    }
+}
+& (Join-Path $package 'tgsh-open.exe') --version
+```
+
+On macOS, choose the archive that matches the Mac's architecture.
+
+```bash
+set -e
+archive=tgsh-open-v0.1.0-rc.1-darwin-arm64.tar.gz
+shasum -a 256 -c "$archive.sha256"
+tar -tzf "$archive"
+tar -xzf "$archive"
+cd "${archive%.tar.gz}"
+shasum -a 256 -c SHA256SUMS
+./tgsh-open --version
+```
 
 ## Run offline on a clean machine
 
@@ -41,11 +92,15 @@ go run ./scripts/release/verify-binary.go -expected-version v0.1.0-rc.1 "path wi
 
 On Windows, pass the path to `tgsh-open.exe`. Substitute the version you expect, or omit `-expected-version` to require only a nonempty version. The candidate checks share a one-minute deadline. Set `-timeout 2m` before the binary path if the runner needs more time.
 
-The verifier runs the binary directly with a minimal environment, an empty temporary profile and a temporary working directory. It expects `doctor` to report `config_missing`. It imports a synthetic Desktop export, checks the search hit, deletes the source attachment and compares the extracted bytes. It also checks that a malformed `result.json` fails without creating an archive. The verifier uses paths with spaces, removes its workspace on success or failure, and exits nonzero if a check fails.
+The verifier runs the binary directly with a minimal environment, an empty temporary profile and a temporary working directory. It checks `doctor` with a missing configuration and with missing, nonregular and invalid synthetic session files. On Unix, run as an unprivileged user so the test also checks that a regular session file with mode `0000` yields `session_unreadable` when the OS denies reads.
+
+The verifier imports a synthetic Desktop export using paths with spaces and Unicode. It checks that an `America/New_York` date filter finds the message on its local date, that `archive index-pdf` reports the missing `pdftotext` dependency, and that attachment extraction still returns the exact bytes after the source is removed. It checks that a malformed `result.json` fails without creating an archive. It removes its workspace on success or failure and exits nonzero if a check fails.
+
+For the Windows session ACL check, use a fresh directory on NTFS and the same ordinary account that runs the candidate. Create `synthetic config.yaml` with `keychain: false` and `app_id: 41` on separate lines, and write dummy text in `gotd.session.default.user.e2d82b69c20f92e586daf09225696352.json` beside it. Run `doctor --account default --config "synthetic config.yaml"` and expect exit 1 with `session_invalid`. Use the file's Security properties or `icacls` to deny that account read access to the dummy session. Repeat `doctor` and expect exit 1 with `session_unreadable`. Remove the deny entry and repeat to confirm `session_invalid`, then delete the fixture directory.
 
 This check covers offline CLI behavior. The extracted Linux package's `verify.sh` also covers package integrity, migration and rollback. Use a network-disabled runner when you need enforced network isolation for the candidate process.
 
-Run `go test ./scripts/release` for the verifier's tests with an offline stand-in executable. In offline CI, set `GOTOOLCHAIN=local` and `GOPROXY=off` for the Go invocations.
+Run `go test ./scripts/release/...` for tests of the portable verifier, binary format checks and ZIP packaging. In offline CI, set `GOTOOLCHAIN=local`, `GOPROXY=off` and `GOSUMDB=off` for the Go invocations.
 
 ## Back up and restore your SQLite databases
 
@@ -73,13 +128,15 @@ sqlite3 -batch -bail -readonly archive.restored.sqlite \
 
 Online commands require network access and a file-backed user session created separately with gotd/cli v0.12.1. Install `tg`, obtain your own Telegram API ID and hash, then initialize and sign in with gotd/cli. Keep the session file beside the YAML. Pass `--account default` for the main session or the label of a named user session. Set `--config FILE` to select the YAML explicitly. On Linux the default is `$XDG_CONFIG_HOME/gotd/gotd.cli.yaml` or `$HOME/.config/gotd/gotd.cli.yaml`. [gotd/cli setup](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start) · [Telegram application credentials](https://core.telegram.org/api/obtaining_api_id)
 
+For the Windows candidate the default is `%APPDATA%\gotd\gotd.cli.yaml`. For macOS candidates it is `$HOME/Library/Application Support/gotd/gotd.cli.yaml`. On macOS set `keychain: false` to use a file-backed session. Restrict session and configuration files to the account that needs them. On Unix use owner-only files (mode `0600`) in an owner-only directory (mode `0700`). On Windows use the NTFS ACL to limit access. `doctor` checks readability and local session validity. Check the permissions or ACL separately for access by other users.
+
 A complete `app_id` and `app_hash` pair in the selected gotd/cli configuration takes precedence. You can also supply your own `APP_ID` and `APP_HASH` through the environment. `tgsh-open doctor --account default` checks local configuration and session readability. Live commands verify authorization with Telegram.
 
 For online commands that accept a proxy, use a `socks5://` or `socks5h://` URL with a host and numeric port. The order is `--proxy URL`, `TG_PROXY`, then the account's `proxy` in YAML. Explicit `--proxy=` selects the YAML setting. An empty effective setting uses a direct connection.
 
 ## Build the candidate offline
 
-Use a full local checkout with clean tracked files, Git, Bash, GNU tar, gzip, GNU coreutils and findutils, `readelf`, and an installed Go 1.26.x toolchain on `PATH`. The build needs the module graph and dependency sources in the local Go module cache. Set `GOMODCACHE` explicitly if using a separate prewarmed cache. The builder disables Go downloads and uses `git archive` of the selected commit. Untracked files, Git metadata and checkout configuration stay outside the package. Go module replacements are rejected.
+Use a full local checkout with clean tracked files on Linux, Git, Bash, GNU tar, gzip, GNU coreutils and findutils, and an installed Go 1.26.x toolchain on `PATH`. The Linux amd64 target also uses `readelf`. The build needs the module graph and dependency sources in the local Go module cache. Set `GOMODCACHE` explicitly if using a separate prewarmed cache. The builder disables Go downloads and uses `git archive` of the selected commit. Untracked files, Git metadata and checkout configuration stay outside the package. Go module replacements are rejected. All targets build with `CGO_ENABLED=0`. Windows and macOS cross-builds use the Linux Go toolchain and its standard library.
 
 ```bash
 set -e
@@ -89,6 +146,13 @@ scripts/release/build-linux-amd64.sh "$revision" "$output/rc"
 (cd "$output/rc" && sha256sum --check --strict *.tar.gz.sha256)
 ```
 
+The two-argument invocation builds Linux amd64. To build a single cross target, pass `windows-amd64`, `darwin-arm64` or `darwin-amd64` as the third argument.
+
+```bash
+scripts/release/build-linux-amd64.sh "$revision" "$output/rc-windows" windows-amd64
+(cd "$output/rc-windows" && sha256sum --check --strict *.zip.sha256)
+```
+
 Pass an existing version tag such as `v0.1.0-rc.1` or `refs/tags/v0.1.0-rc.1` in place of the full commit ID. Tag names start with `v` and a digit, followed by ASCII letters, digits, dots, underscores, plus signs or hyphens. The selected tag is resolved to its commit and used for `--version`. A full commit ID gives `commit-<full ID>`. The selected revision must contain the same builder script as the checkout. Each invocation needs a fresh output directory under an existing parent directory.
 
-Rebuild with the same revision or tag, Go patch version and GNU tools, then compare the archives with `cmp`. To review package contents, use the tar listing, inspect `PROVENANCE.txt`, `MODULES.tsv`, `licenses/` and the three files under `examples/`, and run the clean-machine check above. The builder checks the ELF architecture and static linkage, checks for embedded local build paths, and packs only selected tracked documents and fixtures, license notices and generated release files.
+Rebuild with the same revision or tag, target, Go patch version and GNU tools, then compare the archives with `cmp`. Review the archive contents, including `PROVENANCE.txt`, `MODULES.tsv`, `licenses/` and the three files under `examples/`. The builder checks static ELF linkage for Linux, PE or Mach-O headers for cross targets, and embedded Go target settings and local build paths for every target. Run the package and native checks separately on the target OS.
