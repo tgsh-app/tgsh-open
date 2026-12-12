@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C TZ=UTC GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
+umask 022
+
+fail() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+[[ $# == 2 ]] || fail 'Usage: build-linux-amd64.sh FULL_COMMIT_OR_VERSION_TAG NEW_OUTPUT_DIR'
+[[ $(uname -s) == Linux ]] || fail 'The release builder requires Linux.'
+script=$(realpath -- "${BASH_SOURCE[0]}")
+repo=$(git -C "$(dirname -- "$script")" rev-parse --show-toplevel)
+output_parent=$(cd -- "$(dirname -- "$2")" && pwd -P)
+output=$output_parent/$(basename -- "$2")
+[[ ! -e $output && ! -L $output ]] || fail 'Choose a new output directory.'
+cd -- "$repo"
+if ! git diff --no-ext-diff --quiet HEAD -- || ! git diff --no-ext-diff --cached --quiet HEAD --; then
+    fail 'Commit or set aside tracked changes before building.'
+fi
+
+tag=
+input=${1#refs/tags/}
+if [[ $1 =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+    commit=$(git rev-parse --verify "$1^{commit}")
+    [[ $commit == "$1" ]] || fail 'Pass the full commit object ID.'
+    version=commit-$commit
+elif [[ $input =~ ^v[0-9][A-Za-z0-9._+-]*$ ]]; then
+    tag=$input
+    commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+    version=$tag
+else
+    fail 'Pass a full commit object ID or a version tag such as v0.1.0-rc.1.'
+fi
+git cat-file blob "$commit:scripts/release/build-linux-amd64.sh" | cmp -s -- - "$script" ||
+    fail 'Run the builder from the selected source revision.'
+epoch=$(git show -s --format=%ct "$commit")
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+work=$(cd -- "$work" && pwd -P)
+source=$work/source
+name=tgsh-open-${version}-linux-amd64
+package=$work/$name
+mkdir -- "$source" "$package" "$package/examples" "$work/home"
+git archive --format=tar "$commit" | tar -xf - -C "$source"
+unexpected=$(find "$source" ! -type d ! -type f -print -quit)
+[[ -z $unexpected ]] || fail 'The source archive must contain only regular files and directories.'
+
+# Keep only the build caches and the selected Go installation from the host.
+modcache=$(GOENV=off GOTOOLCHAIN=local go env GOMODCACHE)
+buildcache=$(GOENV=off GOTOOLCHAIN=local go env GOCACHE)
+release_go() {
+    env -i PATH="$PATH" HOME="$work/home" LC_ALL=C TZ=UTC TMPDIR="$work" \
+        GOCACHE="$buildcache" GOMODCACHE="$modcache" \
+        GOENV=off GOWORK=off GOPROXY=off GOSUMDB=off GOVCS='*:off' GOAUTH=off GOTOOLCHAIN=local \
+        GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 go "$@"
+}
+
+cd -- "$source"
+toolchain=$(release_go env GOVERSION)
+[[ $toolchain =~ ^go1\.26\.[0-9]+$ ]] || fail 'Use an installed Go 1.26.x toolchain.'
+goroot=$(release_go env GOROOT)
+sha256sum go.mod go.sum > "$work/source.sums"
+release_go mod verify
+release_go build -mod=readonly -trimpath -buildvcs=false -buildmode=exe \
+    -ldflags "-X main.releaseVersion=$version" -o "$package/tgsh-open" ./cmd/tgsh-open
+
+# Get module roots from the loaded packages. A standalone module lookup
+# can fail on an offline cache that has the sources but lacks .info files.
+release_go list -deps -mod=readonly -buildmode=exe -f \
+    '{{with .Module}}{{if not .Main}}{{if .Replace}}=>{{else}}{{printf "%s\t%s\t%s" .Path .Version .Dir}}{{end}}{{end}}{{end}}' \
+    ./cmd/tgsh-open | sed '/^$/d' | sort -u > "$work/module-dirs"
+sha256sum --check --strict "$work/source.sums"
+
+readelf -h -l -d "$package/tgsh-open" > "$work/elf.txt"
+grep -Eq 'Class:[[:space:]]+ELF64' "$work/elf.txt"
+grep -Eq 'Machine:.*X86-64' "$work/elf.txt"
+if grep -Eq '(^[[:space:]]*INTERP[[:space:]]|\(NEEDED\))' "$work/elf.txt"; then
+    fail 'The release executable must be static.'
+fi
+for private_path in "$repo" "$work" "$modcache" "$buildcache" "$goroot"; do
+    if grep -aFq -- "$private_path" "$package/tgsh-open"; then
+        fail 'The executable contains a local source, toolchain or cache path.'
+    fi
+done
+
+for file in LICENSE docs/release/README.md docs/release/README.ru.md \
+    docs/examples/archive-export/result.json docs/examples/archive-export/sample.txt \
+    scripts/release/legacy-archive.sql scripts/release/verify-linux-amd64.sh; do
+    [[ -f $file && ! -L $file ]] || fail "Missing regular release input: $file"
+done
+cp -- LICENSE docs/release/README.md docs/release/README.ru.md "$package/"
+cp -- docs/examples/archive-export/{result.json,sample.txt} scripts/release/legacy-archive.sql "$package/examples/"
+install -m 755 scripts/release/verify-linux-amd64.sh "$package/verify.sh"
+
+# Take the module inventory from the executable built for this exact target.
+release_go version -m "$package/tgsh-open" > "$work/build-info"
+awk -F '\t' '
+    $2 == "=>" { invalid = 1 }
+    $2 == "dep" {
+        if ($3 == "" || $4 == "" || $5 !~ /^h1:/) invalid = 1
+        print $3 "\t" $4 "\t" $5
+    }
+    END { if (invalid) exit 1 }
+' "$work/build-info" | sort > "$package/MODULES.tsv"
+[[ -s $package/MODULES.tsv ]] || fail 'The executable has no module inventory.'
+cut -f 1,2 "$package/MODULES.tsv" > "$work/expected-modules"
+cut -f 1,2 "$work/module-dirs" | cmp -s -- - "$work/expected-modules" ||
+    fail 'The package dependency modules do not match the executable module inventory.'
+
+copy_notices() {
+    local root=$1 target=$2 file relative name found=false
+    find "$root" -regextype posix-extended \
+        -type d \( -name .git -o -name testdata \) -prune -o \
+        -type f ! -name '*.go' \( \
+            -iregex '.*/(licen[cs]es?|copying|copyright|notice|patents|unlicense|authors|contributors|legal)([._-][^/]*)?' \
+            -o -ipath '*/LICENSES/*' \) -print0 | sort -z > "$work/notices" || return 1
+    while IFS= read -r -d '' file; do
+        relative=${file#"$root"/}
+        name=${file##*/}
+        grep -Iq . "$file" || continue
+        case ${name,,} in
+            license*|licence*|copying*|unlicense*|copyright*) found=true ;;
+        esac
+        if [[ /${relative,,} == */licenses/* ]]; then
+            found=true
+        fi
+        install -D -m 644 -- "$file" "$target/$relative" || return 1
+    done < "$work/notices"
+    "$found"
+}
+
+while IFS=$'\t' read -r module module_version dir; do
+    [[ $dir == /* && -d $dir ]] || fail "Module sources are unavailable: $module"
+    copy_notices "$dir" "$package/licenses/modules/$module@$module_version" ||
+        fail "No license text found for $module@$module_version."
+done < "$work/module-dirs"
+
+go_notices=$package/licenses/go/$toolchain
+mkdir -p -- "$go_notices"
+cp -- "$goroot/LICENSE" "$goroot/PATENTS" "$go_notices/"
+copy_notices "$goroot/src/vendor" "$go_notices/src/vendor"
+# These Go sources carry notices inline rather than in a separate license file.
+(
+    cd -- "$goroot/src"
+    awk '
+        FNR == 1 { notice = 0 }
+        /^\/\/[[:blank:]]+(Cephes Math Library Release|Copyright .* (Sun Microsystems|The fiat-crypto Authors))/ {
+            printf "\n%s\n", FILENAME
+            notice = 1
+        }
+        !/^\/\// || /^\/\/ ===+/ { notice = 0 }
+        notice { sub(/^\/\/ ?/, ""); print }
+    ' math/*.go math/cmplx/*.go crypto/internal/fips140/edwards25519/scalar.go
+) > "$go_notices/EMBEDDED-NOTICES.txt"
+[[ -s $go_notices/EMBEDDED-NOTICES.txt ]] || fail 'Go inline notices are missing.'
+
+{
+    printf 'source=https://github.com/tgsh-app/tgsh-open\ncommit=%s\n' "$commit"
+    printf 'version=%s\n' "$version"
+    if [[ -n $tag ]]; then
+        printf 'tag=%s\n' "$tag"
+    fi
+    printf 'source_epoch=%s\ntoolchain=%s\n' "$epoch" "$toolchain"
+    printf 'goos=linux\ngoarch=amd64\ngoamd64=v1\ncgo_enabled=0\n'
+    printf 'build_flags=-mod=readonly -trimpath -buildvcs=false -buildmode=exe -ldflags "-X main.releaseVersion=%s"\n' "$version"
+} > "$package/PROVENANCE.txt"
+
+(
+    cd -- "$package"
+    find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+)
+archive=$name.tar.gz
+tar --format=gnu --sort=name --mtime="@$epoch" --numeric-owner --owner=0 --group=0 \
+    --mode='a=rX,u+w' -C "$work" -cf - "$name" | gzip -n > "$work/$archive"
+(
+    cd -- "$work"
+    sha256sum -- "$archive" > "$archive.sha256"
+)
+mkdir -- "$output"
+cp -- "$work/$archive" "$work/$archive.sha256" "$output/"
+printf 'Created %s and %s.sha256\n' "$archive" "$archive"
