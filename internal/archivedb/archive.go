@@ -215,7 +215,9 @@ func Show(ctx context.Context, path string, channel int64) (View, error) {
 	}
 	view := View{ChannelID: channel, ChannelSources: []ChannelSource{}, Messages: []Message{}}
 	err := transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
-		if err := readChannelSources(ctx, tx, &view); err != nil {
+		var err error
+		view.ChannelSources, err = readChannelSources(ctx, tx, channel)
+		if err != nil {
 			return err
 		}
 		if len(view.ChannelSources) == 0 {
@@ -236,22 +238,23 @@ func Show(ctx context.Context, path string, channel int64) (View, error) {
 	return view, nil
 }
 
-func readChannelSources(ctx context.Context, tx *sql.Tx, view *View) error {
+func readChannelSources(ctx context.Context, tx *sql.Tx, channel int64) ([]ChannelSource, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT source, name, date_from, date_to, timezone FROM channel_sources WHERE channel_id = ?
-		ORDER BY source DESC, name, date_from, date_to, timezone`, view.ChannelID)
+		ORDER BY source DESC, name, date_from, date_to, timezone`, channel)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
+	sources := []ChannelSource{}
 	for rows.Next() {
 		var c ChannelSource
 		if err := rows.Scan(&c.Source, &c.Name, &c.From, &c.To, &c.Timezone); err != nil {
-			return err
+			return nil, err
 		}
-		view.ChannelSources = append(view.ChannelSources, c)
+		sources = append(sources, c)
 	}
-	return rows.Err()
+	return sources, rows.Err()
 }
 
 // Within a message, descending source order puts gotd first. The digest is
@@ -268,15 +271,9 @@ func readMessages(rows *sql.Rows) ([]Message, error) {
 	var message *Message
 	for rows.Next() {
 		var id int64
-		var o Observation
-		var a Attachment
-		if err := rows.Scan(&id, &o.Source, &o.Date, &o.Text, &o.Media, &a.Status,
-			&a.Path, &a.OriginalName, &a.MIMEType, &a.Size, &a.Width, &a.Height, &a.SHA256); err != nil {
+		o, err := scanObservation(rows, &id)
+		if err != nil {
 			return nil, err
-		}
-		if a.Status != "" {
-			a.Kind = o.Media
-			o.Attachment = &a
 		}
 		if message == nil || message.ID != id {
 			messages = append(messages, Message{ID: id, Date: o.Date, Text: o.Text, Media: o.Media})
@@ -284,33 +281,77 @@ func readMessages(rows *sql.Rows) ([]Message, error) {
 		}
 		message.Observations = append(message.Observations, o)
 		if o.Attachment != nil && (message.Attachment == nil ||
-			(message.Attachment.Status != stored && a.Status == stored)) {
+			(message.Attachment.Status != stored && o.Attachment.Status == stored)) {
 			message.Attachment = o.Attachment
 		}
 	}
 	return messages, rows.Err()
 }
 
+// scanObservation reads observationColumns after any leading columns.
+func scanObservation(rows *sql.Rows, leading ...any) (Observation, error) {
+	var o Observation
+	var a Attachment
+	if err := rows.Scan(append(leading, &o.Source, &o.Date, &o.Text, &o.Media, &a.Status,
+		&a.Path, &a.OriginalName, &a.MIMEType, &a.Size, &a.Width, &a.Height, &a.SHA256)...); err != nil {
+		return Observation{}, err
+	}
+	if a.Status != "" {
+		a.Kind = o.Media
+		o.Attachment = &a
+	}
+	return o, nil
+}
+
 // Extract writes the preferred stored attachment to out without consulting
 // the source directory or constructing an output name from export metadata.
 func Extract(ctx context.Context, path string, channel, message int64, out io.Writer) error {
+	return extract(ctx, path, channel, message, nil, out)
+}
+
+// ExtractObservation writes the exact observation's stored attachment.
+func ExtractObservation(ctx context.Context, path, value string, out io.Writer) error {
+	key, err := parseObservationKey(value)
+	if err != nil {
+		return err
+	}
+	return extract(ctx, path, key.channel, key.message, &key, out)
+}
+
+func extract(ctx context.Context, path string, channel, message int64, key *observationKey, out io.Writer) error {
 	if strings.TrimSpace(path) == "" || channel <= 0 || message <= 0 {
+		if key != nil {
+			return errors.New("archive extract --observation requires --db FILE")
+		}
 		return errors.New("archive extract requires --db FILE and positive --channel and --message IDs")
 	}
+	args := []any{channel, message}
+	filter := ""
+	if key != nil {
+		filter = " AND source = ? AND digest = ?"
+		args = append(args, key.source, key.digest)
+	}
 	var data []byte
+	var hash string
 	err := transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `
-			SELECT data FROM blobs WHERE sha256 = (
+			SELECT sha256, data FROM blobs WHERE sha256 = (
 				SELECT sha256 FROM message_observations
-				WHERE channel_id = ? AND message_id = ? AND file_status = 'stored'
+				WHERE channel_id = ? AND message_id = ? AND file_status = 'stored'`+filter+`
 				ORDER BY `+observationOrder+` LIMIT 1
-			)`, channel, message).Scan(&data)
+			)`, args...).Scan(&hash, &data)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
+		if key != nil {
+			return errors.New("no stored attachment for archive observation")
+		}
 		return errors.New("no stored attachment for channel and message")
 	}
 	if err != nil {
 		return err
+	}
+	if key != nil && digest(data) != hash {
+		return errors.New("archive is corrupt: attachment SHA-256 mismatch")
 	}
 	_, err = bytes.NewReader(data).WriteTo(out)
 	return err

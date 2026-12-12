@@ -204,6 +204,32 @@ Use `--channel ID` to search one channel, `--kind photo|document` to filter by a
 
 Context returns `target`, `before`, and `after` as JSON with the same message fields as `show`. Neighbours are the closest archived IDs in that channel, in ascending order. `--before` and `--after` each accept 0 through 50 (default 3). An absent channel or context target produces an error. Search, context, and extract use the existing archive offline.
 
+### Read archived messages from a local knowledge base
+
+`archive export` reads an existing SQLite archive offline. Supply a numeric channel ID and inclusive local dates in an IANA time zone. This synthetic example uses a confirmed day followed by an unknown day. For your own archive, start at `archive export` with your SQLite file and dates.
+
+```bash
+mkdir -p var
+./tgsh-open archive import --db var/kb-example.sqlite --source desktop --account example \
+  --from 1970-01-01 --to 1970-01-01 --timezone UTC --confirm-complete \
+  docs/examples/archive-export/result.json
+./tgsh-open archive export --db var/kb-example.sqlite --channel 725 \
+  --from 1970-01-01 --to 1970-01-02 --timezone UTC > var/kb-export.json
+key=$(python3 docs/examples/archive-export/read_twice.py ./tgsh-open \
+  var/kb-example.sqlite 725 1970-01-01 1970-01-02 UTC)
+./tgsh-open archive context --db var/kb-example.sqlite --observation "$key" --before 0 --after 0
+./tgsh-open archive extract --db var/kb-example.sqlite --observation "$key" > var/sample.txt
+```
+
+The Python example uses only the standard library. It compares two exports byte for byte, reopens one exact observation and verifies the file's SHA-256 before printing its key.
+
+- JSON `format` is `tgsh-open.archive-export`, `version` is `1`. Each `observations` row has `source_type` (`channel`), decimal string IDs `channel_id` and `message_id`, Unix seconds `date`, `text`, and `source` (`gotd` or `desktop`). `channel_sources` contains the saved names and available export header dates. Account, owner, and live/import/legacy provenance belong to coverage evidence. The archive has no per-message link to an individual import or fetch attempt.
+- Use `key` as an opaque identifier for one observation. It combines source type, channel and message IDs, source, and the saved observation `digest`. Replays of the same observation keep their key. Conflicting copies and edits have separate keys and carry no revision chronology. The export filters each observation by its own date and orders rows by message ID, then gotd before Desktop, then digest. `--observation` opens that exact target or file, including a non-preferred copy.
+- `attachment.status` is `stored`, `omitted` (the export left out the file), or `missing` (the path was present but its file was absent). A row without an attachment has no `attachment` field. `attachment.path` is original export metadata. To open a stored file offline, use the row's key with `extract` and use `attachment.sha256` to identify its bytes.
+- `coverage` contains the same report as `archive coverage` for all account/owner scopes in the requested window. Read `scopes[].confirmed_intervals` and `scopes[].gaps` separately. UTC bounds are Unix seconds with an exclusive end. If no scope confirms a whole day, `days` labels it `need_check`. A date absent from the local calendar is `skipped`. A message in an unknown interval is still exported when present.
+
+Version 1 returns one JSON document for one channel and date range, with metadata for the archived primary attachment. Keep the SQLite file to reopen messages and files. Narrow the date range to limit memory use. The date range follows the same bounds as `archive coverage`.
+
 ## Save your own chat list
 
 Connecting to Telegram requires a file-based session from [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1). Its command, `tg`, handles the initial sign-in. After that, `tgsh-open` can read the saved session.

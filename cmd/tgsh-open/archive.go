@@ -17,21 +17,24 @@ import (
 
 func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("archive requires fetch, update, update-folder, import, coverage, show, search, context or extract"))
+		return finish(errors.New("archive requires fetch, update, update-folder, import, coverage, export, show, search, context or extract"))
 	}
 	switch args[0] {
 	case "fetch", "update":
 		return runArchiveLive(ctx, args[0], args[1:], out, diagnostics)
 	case "update-folder":
 		return runArchiveUpdateFolder(ctx, args[1:], out, diagnostics)
+	case "export":
+		return runArchiveExport(ctx, args[1:], out)
 	case "help", "--help", "-h":
-		_, err := io.WriteString(out, usage)
+		_, err := io.WriteString(out, usage+archiveExportUsage)
 		return finish(err)
 	}
 	flags := flag.NewFlagSet("archive "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	path := flags.String("db", "", "local archive SQLite file")
 	var source, channel, message string
+	var observation *string
 	var search archivedb.SearchOptions
 	var imported archivedb.ImportOptions
 	var coverage archivedb.CoverageOptions
@@ -55,6 +58,10 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		flags.StringVar(&channel, "channel", "", "positive decimal channel ID")
 		if args[0] != "show" {
 			flags.StringVar(&message, "message", "", "positive decimal message ID")
+			flags.Func("observation", "exact observation key from archive export", func(value string) error {
+				observation = &value
+				return nil
+			})
 		}
 		if args[0] == "context" {
 			flags.IntVar(&before, "before", archivedb.DefaultContextCount, "number of earlier archived messages")
@@ -77,7 +84,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := io.WriteString(out, usage)
+			_, err := io.WriteString(out, usage+archiveExportUsage)
 			return finish(err)
 		}
 		return finish(err)
@@ -97,6 +104,21 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	}
 	if args[0] == "search" {
 		result, err := archivedb.Search(ctx, *path, search)
+		if err != nil {
+			return finish(err)
+		}
+		return finish(inventory.WriteJSON(out, result))
+	}
+	if observation != nil {
+		mixed := false
+		flags.Visit(func(f *flag.Flag) { mixed = mixed || f.Name == "channel" || f.Name == "message" })
+		if mixed {
+			return finish(errors.New("--observation cannot be combined with --channel or --message"))
+		}
+		if args[0] == "extract" {
+			return finish(archivedb.ExtractObservation(ctx, *path, *observation, out))
+		}
+		result, err := archivedb.ContextObservation(ctx, *path, *observation, before, after)
 		if err != nil {
 			return finish(err)
 		}
