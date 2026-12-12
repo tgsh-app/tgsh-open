@@ -10,12 +10,53 @@ The OS versions below are the Go runtime baseline. Application compatibility on 
 
 | Target | Runtime baseline and package | Native verification |
 | --- | --- | --- |
-| `linux-amd64` | 64-bit x86 with `GOAMD64=v1`, Linux kernel 3.2 or later, static ELF in `.tar.gz` | Existing Linux release path. Run `verify.sh` and the portable check. A minimum tested distribution and kernel version remain to be established. |
-| `windows-amd64` | 64-bit x86 with `GOAMD64=v1`, Windows 10 or later, PE32+ `.exe` in `.zip` | Cross-build candidate. Run the package, portable and session ACL checks in a dedicated native Windows slot. Record the Windows version, architecture, candidate version, archive SHA-256 and results before claiming compatibility. |
-| `darwin-arm64` | Apple silicon with `GOARM64=v8.0`, macOS 12 Monterey or later, Mach-O in `.tar.gz` | Cross-build candidate. Native CI on Apple silicon is required before announcing support. |
-| `darwin-amd64` | Intel Mac with `GOAMD64=v1`, macOS 12 Monterey or later, Mach-O in `.tar.gz` | Cross-build candidate. Native CI on Intel is required before announcing support. |
+| `linux-amd64` | 64-bit x86 with `GOAMD64=v1`, Linux kernel 3.2 or later, static ELF in `.tar.gz` | `ubuntu-24.04` |
+| `windows-amd64` | 64-bit x86 with `GOAMD64=v1`, Windows 10 or later, PE32+ `.exe` in `.zip` | `windows-2025` |
+| `darwin-arm64` | Apple silicon with `GOARM64=v8.0`, macOS 12 Monterey or later, Mach-O in `.tar.gz` | `macos-15` |
+| `darwin-amd64` | Intel Mac with `GOAMD64=v1`, macOS 12 Monterey or later, Mach-O in `.tar.gz` | `macos-15-intel` |
 
-The builder checks executable format and architecture on Linux. For macOS, run the unpacked candidate and the portable check on each architecture in CI and record the exact OS version. Check normal installation and launch for the intended distribution method. The artifacts have no Developer ID signature or notarization. On Windows and macOS, the portable check covers creating and reading a test SQLite archive. The packaged Linux verifier also covers WAL backup, migration and restore.
+The builder checks executable format and architecture on Linux. The runner labels describe the configured coverage. Record a pass only when the corresponding native job succeeds for the candidate's commit and archive SHA-256. Checks of the minimum supported OS, installation through the intended distribution method, Windows session ACLs and Linux WAL migration and rollback can be run separately as described below. macOS candidates have no Developer ID signature or notarization.
+
+## Run candidate CI manually
+
+When the workflow is available in the repository's default branch, open **Actions → Release candidates → Run workflow** and select the ref to test. Enable Actions in a fork to run it there. The workflow uses read-only repository access and requires no configured secrets. Linux runs `go test -mod=readonly ./...` and builds all four archives at the dispatched commit with `build-linux-amd64.sh`. Go setup and fetching modules require network access on the hosted runner. The builder uses the populated cache offline.
+
+The archive and checksum pairs transfer through a run-scoped Actions artifact with one-day retention. Anyone with sufficient access to the run may be able to download it during that period. Each native job checks its matching archive from that artifact and reports the OS version, architecture, candidate version and archive SHA-256 in its log. The artifact contains packages built from public source and synthetic examples. The smoke check uses an isolated profile, temporary files and synthetic input. Hosted runners retain network access.
+
+GitHub Releases remains closed pending a separate manual decision by the repository owner.
+
+## Verify the exact archive locally
+
+Use the Go 1.26 toolchain and the source checkout for the candidate. Keep the builder's archive and `.sha256` file together. The same check as CI verifies the outer SHA-256 and the package's `SHA256SUMS`, checks that provenance matches the version and native target, then stages and runs only the packaged executable. Go's standard library is sufficient.
+
+On Linux x86-64, run the following from the source checkout after building or transferring the candidate. Set `archive` to the actual path. For macOS, use the same commands with the matching `darwin-arm64` or `darwin-amd64` archive.
+
+```bash
+set -e
+revision=$(git rev-parse --verify HEAD)
+archive="path to candidates/tgsh-open-commit-${revision}-linux-amd64.tar.gz"
+export GO111MODULE=off GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off CGO_ENABLED=0
+go test ./scripts/release/...
+go run ./scripts/release/verify-binary.go -archive -expected-version "commit-$revision" "$archive"
+```
+
+On Windows x86-64, run the equivalent in PowerShell from the source checkout.
+
+```powershell
+$revision = git rev-parse --verify HEAD
+$archive = "path to candidates/tgsh-open-commit-${revision}-windows-amd64.zip"
+$env:GO111MODULE = 'off'
+$env:GOTOOLCHAIN = 'local'
+$env:GOPROXY = 'off'
+$env:GOSUMDB = 'off'
+$env:CGO_ENABLED = '0'
+go test ./scripts/release/...
+if ($LASTEXITCODE -ne 0) { throw 'Release script tests failed' }
+go run ./scripts/release/verify-binary.go -archive -expected-version "commit-$revision" "$archive"
+if ($LASTEXITCODE -ne 0) { throw 'Candidate verification failed' }
+```
+
+For an archive built from a tag, pass the tag as `-expected-version`. For the full source suite on Linux with preloaded modules, run `GO111MODULE=on go test -mod=readonly ./...` with the same offline Go settings.
 
 ## Verify and install on Linux
 
@@ -32,7 +73,7 @@ install -D -m 755 tgsh-open "$HOME/.local/bin/tgsh-open"
 "$HOME/.local/bin/tgsh-open" --version
 ```
 
-`PROVENANCE.txt` records the public source repository, exact commit, tag when used, source commit timestamp, Go version and build options. Compare the commit with the expected revision. The output of `--version` matches `version` in that file. `SHA256SUMS` covers the executable and all other package files apart from the manifest itself. `LICENSE` is the project MIT license. `MODULES.tsv` lists the linked module paths, versions and Go module checksums. `licenses/` contains their license and notice files along with those for Go.
+`PROVENANCE.txt` records the canonical public source repository, exact commit, tag when used, source commit timestamp, Go version and build options. For a build from a fork, the Actions run identifies the fork. Compare the commit with the expected revision. The output of `--version` matches `version` in that file. `SHA256SUMS` covers the executable and all other package files apart from the manifest itself. `LICENSE` is the project MIT license. `MODULES.tsv` lists the linked module paths, versions and Go module checksums. `licenses/` contains their license and notice files along with those for Go.
 
 ## Check a Windows or macOS candidate package
 
@@ -100,7 +141,7 @@ For the Windows session ACL check, use a fresh directory on NTFS and the same or
 
 This check covers offline CLI behavior. The extracted Linux package's `verify.sh` also covers package integrity, migration and rollback. Use a network-disabled runner when you need enforced network isolation for the candidate process.
 
-Run `go test ./scripts/release/...` for tests of the portable verifier, binary format checks and ZIP packaging. In offline CI, set `GOTOOLCHAIN=local`, `GOPROXY=off` and `GOSUMDB=off` for the Go invocations.
+Run `go test ./scripts/release/...` for tests of the portable verifier, release archive integrity, binary formats and ZIP packaging. In offline CI, set `GOTOOLCHAIN=local`, `GOPROXY=off` and `GOSUMDB=off` for the Go invocations.
 
 ## Back up and restore your SQLite databases
 
