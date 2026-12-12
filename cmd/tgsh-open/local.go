@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"os"
 	"runtime/debug"
 
 	"github.com/tgsh-app/tgsh-open"
@@ -81,7 +82,7 @@ func runDoctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	return 1, nil
 }
 
-func runAccount(ctx context.Context, args []string, out io.Writer) (int, error) {
+func runAccount(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
 		return finish(errors.New("choose a subcommand. Run tgsh-open account --help"))
 	}
@@ -90,6 +91,8 @@ func runAccount(ctx context.Context, args []string, out io.Writer) (int, error) 
 		return writeHelp(out, "account")
 	case "connect":
 		return runAccountConnect(ctx, args[1:], out)
+	case "login":
+		return runAccountLogin(ctx, args[1:], os.Stdin, out, diagnostics)
 	case "list":
 	default:
 		return finish(errors.New("unknown account subcommand. Run tgsh-open account --help"))

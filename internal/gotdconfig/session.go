@@ -91,6 +91,10 @@ func ConfirmOwner(ctx context.Context, client selfReader, expected string) (stri
 	if err != nil {
 		return "", fmt.Errorf("read self with the selected session: %w", err)
 	}
+	return confirmSessionUser(self, expected)
+}
+
+func confirmSessionUser(self *tg.User, expected string) (string, error) {
 	if self == nil || self.ID <= 0 || self.Bot {
 		return "", errInvalidSessionUser
 	}
@@ -162,19 +166,26 @@ func loadSession(ctx context.Context, path string) (*session.StorageMemory, erro
 	if err := memory.StoreSession(ctx, data); err != nil {
 		return nil, err
 	}
+	if err := validateSessionKey(ctx, memory); err != nil {
+		return nil, err
+	}
+	return memory, nil
+}
+
+func validateSessionKey(ctx context.Context, memory *session.StorageMemory) error {
 	loader := session.Loader{Storage: memory}
 	saved, err := loader.Load(ctx)
 	if err != nil {
-		return nil, errSessionInvalid
+		return errSessionInvalid
 	}
 	var key crypto.Key
 	if len(saved.AuthKey) != len(key) {
-		return nil, errSessionKey
+		return errSessionKey
 	}
 	copy(key[:], saved.AuthKey)
 	id := key.ID()
 	if key.Zero() || !bytes.Equal(id[:], saved.AuthKeyID) {
-		return nil, errSessionKey
+		return errSessionKey
 	}
-	return memory, nil
+	return nil
 }
