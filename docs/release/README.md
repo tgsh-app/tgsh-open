@@ -58,60 +58,69 @@ if ($LASTEXITCODE -ne 0) { throw 'Candidate verification failed' }
 
 For an archive built from a tag, pass the tag as `-expected-version`. For the full source suite on Linux with preloaded modules, run `GO111MODULE=on go test -mod=readonly ./...` with the same offline Go settings.
 
-## Verify and install on Linux
+## Install, update and roll back a local package
 
-Put the archive and its companion `.sha256` file in a directory of their own. Verify the SHA-256 against a checksum obtained through a trusted channel before extracting. Use GNU tar, gzip and coreutils on Linux.
+Use the installer from a trusted source checkout and the package's original filename. Set `sha` or `$sha` below to the 64 hexadecimal digits supplied by a trusted release channel. A `.sha256` file can supply that value if you obtained the checksum through that channel. Run as your ordinary user in a writable, user-controlled directory on a local filesystem. The scripts use local files and need no Go, downloads or administrator rights. Allow temporary space for a copy of the archive and the staged executable.
+
+Run the same install command with the new archive and its trusted checksum to update. Close `tgsh-open` and pause scheduled jobs first, especially on Windows where a running executable can block replacement. Each installer checks the archive SHA-256 before extraction and the executable against `SHA256SUMS` before replacement. The target holds the active executable and, after an update, the displaced executable with a `.previous` suffix. If the verified executable matches the installed one, installation succeeds without replacing either file. The rollback command reactivates the `.previous` copy and keeps it available for repeat use. The installer touches only those executable paths and temporary installer files. For data that may be migrated by the new executable, follow [the separate SQLite procedure](#back-up-and-restore-your-sqlite-databases) before using it.
+
+### Linux amd64
+
+Use Bash 4 or later, GNU tar, gzip and GNU coreutils on a local filesystem that supports hard links. Select a directory where execution is allowed.
 
 ```bash
-set -e
-sha256sum --check --strict tgsh-open-*-linux-amd64.tar.gz.sha256
-tar -tzf tgsh-open-*-linux-amd64.tar.gz
-tar -xzf tgsh-open-*-linux-amd64.tar.gz
-cd tgsh-open-*-linux-amd64/
-sha256sum --check --strict SHA256SUMS
-install -D -m 755 tgsh-open "$HOME/.local/bin/tgsh-open"
-"$HOME/.local/bin/tgsh-open" --version
+archive='path to packages/tgsh-open-v0.1.0-rc.1-linux-amd64.tar.gz'
+sha='paste the trusted SHA-256 here'
+target="$HOME/Local Tools/tgsh-open"
+bash scripts/release/install-linux-amd64.sh "$archive" "$sha" "$target" &&
+  "$target/tgsh-open" --version
 ```
 
-`PROVENANCE.txt` records the canonical public source repository, exact commit, tag when used, source commit timestamp, Go version and build options. For a build from a fork, the Actions run identifies the fork. Compare the commit with the expected revision. The output of `--version` matches `version` in that file. `SHA256SUMS` covers the executable and all other package files apart from the manifest itself. `LICENSE` is the project MIT license. `MODULES.tsv` lists the linked module paths, versions and Go module checksums. `licenses/` contains their license and notice files along with those for Go.
+```bash
+bash scripts/release/install-linux-amd64.sh --rollback "$target" &&
+  "$target/tgsh-open" --version
+```
 
-## Check a Windows or macOS candidate package
+### Windows amd64
 
-Verify the archive against the SHA-256 obtained through a trusted channel. Run these commands in a fresh directory with the selected archive and its companion checksum. Compare the displayed version with `PROVENANCE.txt`.
-
-On Windows, use PowerShell.
+Use Windows PowerShell 5.1 on Windows 10 or later with a local NTFS target. Use short paths if your environment applies legacy Windows path limits. Run the trusted script under your applicable PowerShell execution policy.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$archive = Get-Item -LiteralPath 'tgsh-open-v0.1.0-rc.1-windows-amd64.zip'
-$expected = ((Get-Content -LiteralPath "$($archive.FullName).sha256" -Raw) -split '\s+')[0]
-if ((Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash -ne $expected) {
-    throw 'Archive checksum mismatch'
-}
-Expand-Archive -LiteralPath $archive.FullName -DestinationPath unpacked
-$package = (Resolve-Path (Join-Path unpacked $archive.BaseName)).Path
-Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS') -Encoding UTF8 | ForEach-Object {
-    if ($_ -notmatch '^([0-9a-f]{64})  \./(.+)$') { throw 'Invalid checksum entry' }
-    $file = Join-Path $package $Matches[2]
-    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Matches[1]) {
-        throw "Package checksum mismatch for $file"
-    }
-}
-& (Join-Path $package 'tgsh-open.exe') --version
+$archive = 'path to packages\tgsh-open-v0.1.0-rc.1-windows-amd64.zip'
+$sha = 'paste the trusted SHA-256 here'
+$target = Join-Path $env:LOCALAPPDATA 'Local Tools\tgsh-open'
+& .\scripts\release\install-windows-amd64.ps1 -Archive $archive -TrustedSha256 $sha -TargetDirectory $target
+& (Join-Path $target 'tgsh-open.exe') --version
 ```
 
-On macOS, choose the archive that matches the Mac's architecture.
+```powershell
+& .\scripts\release\install-windows-amd64.ps1 -Rollback -TargetDirectory $target
+& (Join-Path $target 'tgsh-open.exe') --version
+```
+
+### Verify the install and update in a scratch directory
+
+On each native OS, use a fresh target whose path contains spaces. Install an older local package, check `--version`, and put synthetic profile and archive files in the target. Try the newer archive with an incorrect checksum and expect an error, the original version, and intact test files. Update with the trusted checksum, verify the newer version, then repeat the same update. Check that rollback still restores the older version and preserves the test files. The first install has no previous executable. The synthetic `TestInstallRelease` automates these file checks, including invalid inner manifests and consecutive updates, in `go test ./scripts/release/...` on the respective OS. Run the extracted Linux package's [offline smoke](#run-offline-on-a-clean-machine) for the WAL, migration and restore checks.
+
+If the installer was forcibly stopped and left `.tgsh-open-install.lock`, confirm that no installer is running and inspect the active executable and `.previous` before clearing the stale lock and retrying. Any saved executable named in an error can be used for manual recovery.
+
+### Manual verification on macOS
+
+Use the manual flow until the install and rollback procedure has native validation. In a fresh directory, select the archive for your Mac (`darwin-arm64` for Apple silicon or `darwin-amd64` for Intel). Use the 64-digit SHA-256 from the trusted release channel. Run the executable from its verified versioned directory and keep the previous verified directory for manual rollback. Release candidates have no Developer ID signature or Apple notarization and may be blocked by local policy.
 
 ```bash
 set -e
 archive=tgsh-open-v0.1.0-rc.1-darwin-arm64.tar.gz
-shasum -a 256 -c "$archive.sha256"
-tar -tzf "$archive"
+sha='paste the trusted SHA-256 here'
+printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c -
 tar -xzf "$archive"
 cd "${archive%.tar.gz}"
 shasum -a 256 -c SHA256SUMS
 ./tgsh-open --version
 ```
+
+`PROVENANCE.txt` records the public source repository, exact commit, tag when used, commit timestamp, Go version and build options. For a fork, the Actions run identifies the fork. Compare the commit with the expected revision and `--version` with `version` in that file. `SHA256SUMS` covers the executable and the other package files apart from the manifest itself. `LICENSE` contains the project MIT license. `MODULES.tsv` lists the linked module paths, versions and Go module checksums. `licenses/` contains their license and notice files and those for Go.
 
 ## Run offline on a clean machine
 
@@ -145,24 +154,21 @@ Run `go test ./scripts/release/...` for tests of the portable verifier, release 
 
 ## Back up and restore your SQLite databases
 
-Close applications using the databases and pause scheduled jobs before an upgrade. Keep the old binary and make a backup of each archive or inventory database while all writers are stopped. Use SQLite's backup API through `.backup`. If `-wal`, `-shm` or `-journal` files exist, leave them alongside the source so SQLite can read the complete state. A copy of the main file alone can miss committed WAL data. Keep the backup private and use fresh backup, trial and restore paths.
+Close applications using the databases and pause scheduled jobs before an upgrade. Keep the old binary and back up each archive or inventory database while all writers are stopped. These commands use the separately installed `sqlite3` CLI and SQLite's `.backup` API, as in the Linux smoke. Leave any `-wal`, `-shm` or `-journal` files next to the source so SQLite can read committed WAL data. Keep backups private and run in a private local directory with fresh backup, trial and restore filenames. Stop if a command fails.
 
-```bash
-set -e
-sqlite3 -batch -bail -readonly archive.sqlite '.backup archive.before-rc.sqlite'
-sqlite3 -batch -bail -readonly archive.before-rc.sqlite \
-  'PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;'
+```text
+sqlite3 -batch -bail -readonly "archive data.sqlite" '.backup archive.before-rc.sqlite'
+sqlite3 -batch -bail -readonly archive.before-rc.sqlite 'PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;'
 sqlite3 -batch -bail archive.trial.sqlite '.restore archive.before-rc.sqlite'
 ```
 
 Expect `ok`, no foreign-key rows, and the original schema version. Try the candidate on `archive.trial.sqlite`. A successful write such as `archive import` can migrate a supported old archive. Verify familiar search results and extract an attachment. Check the trial again with the same PRAGMAs and keep the original and backup until validation is complete.
 
-To roll back, quiesce the applications again and restore the pre-upgrade backup to a fresh path. Check its integrity and schema version, then point the previous binary's `--db` at that path. Restoring to a fresh path keeps the restored database clear of journals from the upgraded database.
+To roll back after a migration, stop the applications again, roll back the executable, and restore the pre-upgrade backup to a fresh path. Verify integrity, foreign keys and the original schema version, then point the restored executable's `--db` at the restored database. Keep the upgraded database separately if it has writes made since the backup.
 
-```bash
+```text
 sqlite3 -batch -bail archive.restored.sqlite '.restore archive.before-rc.sqlite'
-sqlite3 -batch -bail -readonly archive.restored.sqlite \
-  'PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;'
+sqlite3 -batch -bail -readonly archive.restored.sqlite 'PRAGMA integrity_check; PRAGMA foreign_key_check; PRAGMA user_version;'
 ```
 
 ## Connect your own Telegram account
