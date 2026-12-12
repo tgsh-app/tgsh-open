@@ -1,19 +1,26 @@
-// verify-binary exercises the offline CLI of a locally runnable release candidate.
+// verify-binary exercises the offline CLI of a locally runnable binary or release archive.
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -45,10 +52,11 @@ func main() {
 func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 	flags := flag.NewFlagSet("verify-binary", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
+	archive := flags.Bool("archive", false, "verify a candidate archive and its adjacent .sha256 file")
 	expectedVersion := flags.String("expected-version", "", "require this exact version from --version")
 	timeout := flags.Duration("timeout", time.Minute, "time limit for the candidate checks")
 	flags.Usage = func() {
-		fmt.Fprintln(diagnostics, "Usage: verify-binary [options] BINARY")
+		fmt.Fprintln(diagnostics, "Usage: verify-binary [options] BINARY (or -archive with ARCHIVE)")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -62,15 +70,227 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 		return 2
 	}
 
+	path := flags.Arg(0)
+	version := *expectedVersion
+	var checksum string
+	if *archive {
+		work, err := os.MkdirTemp("", "tgsh-open package ")
+		if err != nil {
+			fmt.Fprintln(diagnostics, "Offline verification failed:", err)
+			return 1
+		}
+		defer os.RemoveAll(work)
+		target := runtime.GOOS + "-" + runtime.GOARCH
+		var binary string
+		binary, version, checksum, err = stageArchive(path, work, target, version)
+		if err != nil {
+			fmt.Fprintln(diagnostics, "Package verification failed:", err)
+			return 1
+		}
+		path = binary
+		fmt.Fprintf(out, "Package verified for %s: %s  %s\n", target, checksum, filepath.Base(flags.Arg(0)))
+	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
-	version, err := verifyBinary(ctx, flags.Arg(0), *expectedVersion)
+	version, err := verifyBinary(ctx, path, version)
 	if err != nil {
 		fmt.Fprintln(diagnostics, "Offline verification failed:", err)
 		return 1
 	}
 	fmt.Fprintf(out, "Offline verification passed for %q (doctor, Desktop import, IANA date filtering, missing Poppler, extraction, malformed import).\n", version)
 	return 0
+}
+
+// stageArchive checks both checksum layers and stages only the executable.
+func stageArchive(archivePath, work, target, expectedVersion string) (string, string, string, error) {
+	extension, executable := ".tar.gz", "tgsh-open"
+	switch target {
+	case "linux-amd64", "darwin-amd64", "darwin-arm64":
+	case "windows-amd64":
+		extension, executable = ".zip", "tgsh-open.exe"
+	default:
+		return "", "", "", fmt.Errorf("unsupported native target %q", target)
+	}
+	filename := filepath.Base(archivePath)
+	root, ok := strings.CutSuffix(filename, extension)
+	version, hasPrefix := strings.CutPrefix(root, "tgsh-open-")
+	version, hasTarget := strings.CutSuffix(version, "-"+target)
+	if !ok || !hasPrefix || !hasTarget || version == "" {
+		return "", "", "", fmt.Errorf("expected a tgsh-open archive for %s", target)
+	}
+	if expectedVersion != "" && version != expectedVersion {
+		return "", "", "", fmt.Errorf("archive version %q, want %q", version, expectedVersion)
+	}
+
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return "", "", "", err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		return "", "", "", err
+	}
+	checksum := hex.EncodeToString(hash.Sum(nil))
+	sidecar, err := os.ReadFile(archivePath + ".sha256")
+	if err != nil {
+		return "", "", "", err
+	}
+	if string(sidecar) != checksum+"  "+filename+"\n" {
+		return "", "", "", errors.New("archive SHA-256 or checksum filename mismatch")
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", "", "", err
+	}
+
+	binary := filepath.Join(work, executable)
+	sums := make(map[string]string)
+	var manifest, provenance []byte
+	err = visitArchive(f, extension, func(name string, mode fs.FileMode, contents io.Reader) error {
+		name = strings.TrimSuffix(name, "/")
+		if !fs.ValidPath(name) || strings.ContainsAny(name, "\\\r\n") || (name != root && !strings.HasPrefix(name, root+"/")) {
+			return fmt.Errorf("invalid package path %q", name)
+		}
+		if mode.IsDir() {
+			return nil
+		}
+		if !mode.IsRegular() || name == root {
+			return fmt.Errorf("nonregular package member %q", name)
+		}
+		name = strings.TrimPrefix(name, root+"/")
+		if _, ok := sums[name]; ok {
+			return fmt.Errorf("duplicate package member %q", name)
+		}
+
+		hash := sha256.New()
+		switch name {
+		case "PROVENANCE.txt", "SHA256SUMS":
+			const maxMetadata = 1 << 20
+			data, err := io.ReadAll(io.LimitReader(contents, maxMetadata+1))
+			if err != nil {
+				return err
+			}
+			if len(data) > maxMetadata {
+				return fmt.Errorf("oversized package member %q", name)
+			}
+			if name == "SHA256SUMS" {
+				manifest = data
+			} else {
+				provenance = data
+			}
+			hash.Write(data)
+		case executable:
+			if extension != ".zip" && mode.Perm()&0100 == 0 {
+				return errors.New("packaged executable has no owner execute bit")
+			}
+			file, err := os.OpenFile(binary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(io.MultiWriter(hash, file), contents)
+			if err := errors.Join(err, file.Close()); err != nil {
+				return err
+			}
+		default:
+			if _, err := io.Copy(hash, contents); err != nil {
+				return err
+			}
+		}
+		sums[name] = hex.EncodeToString(hash.Sum(nil))
+		return nil
+	})
+	if err != nil {
+		return "", "", "", err
+	}
+	delete(sums, "SHA256SUMS")
+	names := make([]string, 0, len(sums))
+	for name := range sums {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var actual bytes.Buffer
+	for _, name := range names {
+		fmt.Fprintf(&actual, "%s  ./%s\n", sums[name], name)
+	}
+	if !bytes.Equal(manifest, actual.Bytes()) {
+		return "", "", "", errors.New("package contents do not match SHA256SUMS")
+	}
+
+	fields := make(map[string]string)
+	for line := range strings.SplitSeq(string(provenance), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok {
+			if _, exists := fields[key]; exists {
+				return "", "", "", fmt.Errorf("duplicate provenance field %q", key)
+			}
+			fields[key] = value
+		}
+	}
+	commit := fields["commit"]
+	if _, err := hex.DecodeString(commit); err != nil || (len(commit) != 40 && len(commit) != 64) {
+		return "", "", "", errors.New("invalid provenance commit")
+	}
+	recordedVersion := "commit-" + commit
+	if !strings.HasPrefix(version, "commit-") {
+		recordedVersion = fields["tag"]
+	}
+	if fields["source"] == "" || fields["version"] != version ||
+		fields["goos"]+"-"+fields["goarch"] != target ||
+		version != recordedVersion {
+		return "", "", "", errors.New("provenance does not match the candidate version and target")
+	}
+	goLicenseDir := "licenses/go/" + fields["toolchain"]
+	for _, name := range []string{executable, "LICENSE", "MODULES.tsv", goLicenseDir + "/LICENSE", goLicenseDir + "/PATENTS"} {
+		if _, ok := sums[name]; !ok {
+			return "", "", "", fmt.Errorf("missing package member %q", name)
+		}
+	}
+	return binary, version, checksum, nil
+}
+
+func visitArchive(file *os.File, extension string, visit func(string, fs.FileMode, io.Reader) error) error {
+	if extension == ".zip" {
+		info, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		archive, err := zip.NewReader(file, info.Size())
+		if err != nil {
+			return err
+		}
+		for _, entry := range archive.File {
+			contents, err := entry.Open()
+			if err != nil {
+				return err
+			}
+			if err := errors.Join(visit(entry.Name, entry.Mode(), contents), contents.Close()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	compressed, err := gzip.NewReader(file)
+	if err != nil {
+		return err
+	}
+	defer compressed.Close()
+	archive := tar.NewReader(compressed)
+	for {
+		entry, err := archive.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// Hard links can have regular file mode bits in tar headers.
+		if entry.Typeflag != tar.TypeReg && entry.Typeflag != tar.TypeDir {
+			return fmt.Errorf("unsupported tar member %q", entry.Name)
+		}
+		if err := visit(entry.Name, entry.FileInfo().Mode(), archive); err != nil {
+			return err
+		}
+	}
 }
 
 func verifyBinary(ctx context.Context, path, expectedVersion string) (version string, err error) {
