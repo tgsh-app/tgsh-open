@@ -1,0 +1,14 @@
+{
+  "name": "Example channel",
+  "type": "public_channel",
+  "id": 725,
+  "messages": [
+    {
+      "id": 2,
+      "type": "message",
+      "date_unixtime": "123",
+      "text": "Offline example",
+      "file": "sample.txt"
+    }
+  ]
+}

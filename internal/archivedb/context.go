@@ -21,7 +21,23 @@ type ContextResult struct {
 }
 
 func Context(ctx context.Context, dbPath string, channel, message int64, before, after int) (ContextResult, error) {
+	return messageContext(ctx, dbPath, channel, message, before, after, nil)
+}
+
+// ContextObservation selects the exact archived observation as the target.
+func ContextObservation(ctx context.Context, dbPath, value string, before, after int) (ContextResult, error) {
+	key, err := parseObservationKey(value)
+	if err != nil {
+		return ContextResult{}, err
+	}
+	return messageContext(ctx, dbPath, key.channel, key.message, before, after, &key)
+}
+
+func messageContext(ctx context.Context, dbPath string, channel, message int64, before, after int, key *observationKey) (ContextResult, error) {
 	if strings.TrimSpace(dbPath) == "" || channel <= 0 || message <= 0 {
+		if key != nil {
+			return ContextResult{}, errors.New("archive context --observation requires --db FILE")
+		}
 		return ContextResult{}, errors.New("archive context requires --db FILE and positive --channel and --message IDs")
 	}
 	if before < 0 || before > maxContextCount || after < 0 || after > maxContextCount {
@@ -31,6 +47,12 @@ func Context(ctx context.Context, dbPath string, channel, message int64, before,
 	err := transaction(ctx, dbPath, "ro", false, func(tx *sql.Tx) error {
 		if err := requireChannel(ctx, tx, channel); err != nil {
 			return err
+		}
+		args := []any{channel, message, before, channel, message, after, channel, message}
+		filter := ""
+		if key != nil {
+			filter = " AND (message_id <> ? OR (source = ? AND digest = ?))"
+			args = append(args, message, key.source, key.digest)
 		}
 		rows, err := tx.QueryContext(ctx, `
 			WITH earlier AS (
@@ -44,9 +66,8 @@ func Context(ctx context.Context, dbPath string, channel, message int64, before,
 			FROM message_observations
 			WHERE channel_id = ? AND message_id IN (
 				SELECT message_id FROM earlier UNION ALL SELECT ? UNION ALL SELECT message_id FROM later
-			)
-			ORDER BY message_id, `+observationOrder,
-			channel, message, before, channel, message, after, channel, message)
+			)`+filter+`
+			ORDER BY message_id, `+observationOrder, args...)
 		if err != nil {
 			return err
 		}
@@ -62,6 +83,9 @@ func Context(ctx context.Context, dbPath string, channel, message int64, before,
 			}
 		}
 		if result.Target.ID == 0 {
+			if key != nil {
+				return errors.New("observation is not in the archive")
+			}
 			return errors.New("message is not in the archive for this channel")
 		}
 		for _, candidate := range messages {

@@ -51,24 +51,31 @@ func Coverage(ctx context.Context, path string, opts CoverageOptions) (CoverageR
 	if err != nil {
 		return CoverageReport{}, err
 	}
-	bounds := dates.Bounds()
 	var observations []CoverageObservation
 	err = transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
-		version, err := readSchemaVersion(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if version == legacyVersion {
-			observations, err = readLegacyCoverage(ctx, tx, opts.ChannelID)
-		} else {
-			observations, err = readCoverage(ctx, tx, opts.ChannelID, bounds)
-		}
+		var err error
+		observations, err = readCoverageForRange(ctx, tx, opts.ChannelID, dates.Bounds())
 		return err
 	})
 	if err != nil {
 		return CoverageReport{}, err
 	}
+	return summarizeCoverage(ctx, opts, dates, observations)
+}
 
+func readCoverageForRange(ctx context.Context, tx *sql.Tx, channel int64, bounds archivecalendar.Interval) ([]CoverageObservation, error) {
+	version, err := readSchemaVersion(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if version == legacyVersion {
+		return readLegacyCoverage(ctx, tx, channel)
+	}
+	return readCoverage(ctx, tx, channel, bounds)
+}
+
+func summarizeCoverage(ctx context.Context, opts CoverageOptions, dates archivecalendar.Range, observations []CoverageObservation) (CoverageReport, error) {
+	bounds := dates.Bounds()
 	report := CoverageReport{CoverageOptions: opts, Days: []CoverageDay{}, Scopes: []ScopeCoverage{},
 		Observations: []CoverageObservation{}, Unattributed: []CoverageObservation{},
 		Interrupted: []CoverageObservation{}, Unfinished: []CoverageObservation{}}
