@@ -153,3 +153,147 @@ accounts:
 		t.Fatalf("unexpected files after doctor: %v, %v", entries, err)
 	}
 }
+
+func TestAccountListSingleProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gotd.cli.yaml")
+	if err := os.WriteFile(path, []byte("keychain: false\napp_id: 41\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"status":"ok","accounts":[{"label":"default","status":"session_missing"}]}`
+	if got := accountListJSON(t, 0, "--config", path); got != want {
+		t.Fatalf("list = %s, want %s", got, want)
+	}
+}
+
+func TestAccountListMultipleProfiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "gotd.cli.yaml")
+	const config = `keychain: false
+app_id: 41
+app_hash: synthetic-config-hash
+proxy: socks5://synthetic-user:synthetic-proxy-secret@example.invalid:1080
+default_account: zeta
+accounts:
+  zeta:
+    app_id: 42
+    app_hash: synthetic-named-hash
+    bot_token: synthetic-token-with-user-file
+  bot:
+    bot_token: synthetic-token-without-user-file
+  default:
+    bot_token: synthetic-shadow-token
+  alpha: {}
+  example: {}
+  "пример": {}
+  all: {}
+  "": {}
+  "..": {}
+  "../synthetic-traversal": {}
+  'synthetic\path': {}
+  "synthetic:stream": {}
+  "synthetic\u001b[31m": {}
+  "synthetic\u0085control": {}
+  "synthetic\u202edirection": {}
+`
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APP_ID", "synthetic-invalid-app-id")
+	t.Setenv("APP_HASH", "synthetic-env-hash")
+	t.Setenv("TG_ACCOUNT", "zeta")
+	key := crypto.Key{1, 2, 3}
+	id := key.ID()
+	before := map[string][]byte{path: []byte(config)}
+	for _, label := range []string{"default", "alpha", "zeta"} {
+		_, sessionPath, err := gotdconfig.Select(path, label)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loader := session.Loader{Storage: &session.FileStorage{Path: sessionPath}}
+		if err := loader.Save(t.Context(), &session.Data{DC: 2, AuthKey: key[:], AuthKeyID: id[:]}); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(sessionPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[sessionPath] = data
+	}
+
+	const want = `{"status":"ok","accounts":[` +
+		`{"label":"default","status":"ready"},` +
+		`{"label":"alpha","status":"app_id_invalid"},` +
+		`{"label":"bot","status":"session_unsupported"},` +
+		`{"label":"example","status":"session_missing"},` +
+		`{"label":"zeta","status":"ready"},` +
+		`{"label":"пример","status":"session_missing"}]}`
+	for range 3 {
+		if got := accountListJSON(t, 0, "--config", path); got != want {
+			t.Fatalf("list = %s, want %s", got, want)
+		}
+	}
+	for file, data := range before {
+		after, err := os.ReadFile(file)
+		if err != nil || !bytes.Equal(data, after) {
+			t.Fatalf("list changed %s: %v", filepath.Base(file), err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != len(before) {
+		t.Fatalf("unexpected files after list: %v, %v", entries, err)
+	}
+}
+
+func TestAccountListConfigErrors(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "synthetic-missing.yaml")
+	invalid := filepath.Join(dir, "synthetic-invalid.yaml")
+	if err := os.WriteFile(invalid, []byte("app_hash: [synthetic-secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		status string
+		args   []string
+	}{
+		{"config_missing", []string{"--config", missing}},
+		{"config_unreadable", []string{"--config", dir}},
+		{"config_invalid", []string{"--config", invalid}},
+		{"invalid_arguments", []string{"--account", "synthetic-secret"}},
+		{"invalid_arguments", []string{"--config", missing, "synthetic-secret"}},
+	} {
+		want := `{"status":"` + tc.status + `","accounts":[]}`
+		if got := accountListJSON(t, 1, tc.args...); got != want {
+			t.Errorf("list = %s, want %s", got, want)
+		}
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("list created the missing config: %v", err)
+	}
+}
+
+func TestAccountListKeychain(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("gotd/cli Keychain storage is specific to macOS")
+	}
+	path := filepath.Join(t.TempDir(), "gotd.cli.yaml")
+	if err := os.WriteFile(path, []byte("keychain: true\naccounts:\n  example: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"status":"ok","accounts":[{"label":"default","status":"session_unsupported"},{"label":"example","status":"session_unsupported"}]}`
+	if got := accountListJSON(t, 0, "--config", path); got != want {
+		t.Fatalf("list = %s, want %s", got, want)
+	}
+}
+
+func accountListJSON(t *testing.T, wantCode int, args ...string) string {
+	t.Helper()
+	var out, diagnostics, compact bytes.Buffer
+	code, err := run(t.Context(), append([]string{"account", "list"}, args...), &out, &diagnostics)
+	if code != wantCode || err != nil || diagnostics.Len() != 0 {
+		t.Fatalf("list = (%d, %v), output %q, diagnostics %q", code, err, &out, &diagnostics)
+	}
+	if err := json.Compact(&compact, out.Bytes()); err != nil {
+		t.Fatalf("list output is invalid JSON: %v", err)
+	}
+	return compact.String()
+}

@@ -15,10 +15,21 @@ var commandHelp = []struct {
 }{
 	{"help", "  tgsh-open help [COMMAND [SUBCOMMAND]]", "Show the complete command list or the help for one group or command."},
 	{"--version", "  tgsh-open --version", "Print the module version from Go build metadata as JSON, or dev when no module version is available."},
+	{"account list", "  tgsh-open account list [--config FILE]", `List gotd/cli labels and check their user sessions using only local reads.
+With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
+JSON lists default first, followed by safe named labels in lexical order.
+It skips reserved labels and labels with path separators, colons or non-printable characters.
+Exit 0 means the list was read, even if some sessions need attention. Exit 1 means
+invalid arguments or a configuration error. Per-label ready means locally usable files
+and application ID. Telegram authorization is checked only when connecting.
+
+  tgsh-open account list
+  tgsh-open doctor --account default`},
 	{"doctor", "  tgsh-open doctor --account LABEL [--config FILE]", `Check one gotd/cli file-backed user session using only local reads.
 With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
 The JSON report gives a status and next_step. Exit 0 means ready locally, 1 needs attention.
 Telegram authorization and connectivity require a separate online command.
+Use tgsh-open account list to discover labels.
 
   tgsh-open doctor --account default`},
 	{"collect", `  tgsh-open collect --account LABEL [--config FILE] [--expect-owner ID]

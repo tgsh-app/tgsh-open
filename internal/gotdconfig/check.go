@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sort"
+	"strings"
+	"unicode"
 )
 
 type LocalStatus string
@@ -20,25 +23,79 @@ const (
 	LocalSessionUnreadable  LocalStatus = "session_unreadable"
 	LocalSessionInvalid     LocalStatus = "session_invalid"
 	LocalAppIDInvalid       LocalStatus = "app_id_invalid"
+	LocalListOK             LocalStatus = "ok"
 )
+
+type LocalAccount struct {
+	Label  string      `json:"label"`
+	Status LocalStatus `json:"status"`
+}
+
+type LocalAccountList struct {
+	Status   LocalStatus    `json:"status"`
+	Accounts []LocalAccount `json:"accounts"`
+}
+
+// ListLocal discovers labels in one local configuration and checks their user files.
+func ListLocal(ctx context.Context, path string) LocalAccountList {
+	cfg, path, err := loadConfig(path, readRegularConfig)
+	if err != nil {
+		return LocalAccountList{Status: localConfigStatus(err), Accounts: []LocalAccount{}}
+	}
+	labels := make([]string, 1, len(cfg.Accounts)+1)
+	labels[0] = "default"
+	for label := range cfg.Accounts {
+		if label != "default" && safeListLabel(label) {
+			labels = append(labels, label)
+		}
+	}
+	sort.Strings(labels[1:])
+
+	report := LocalAccountList{Status: LocalListOK, Accounts: make([]LocalAccount, 0, len(labels))}
+	for _, label := range labels {
+		account, sessionPath, err := cfg.selectAccount(path, label)
+		status := checkLocalAccount(ctx, account, sessionPath, err)
+		report.Accounts = append(report.Accounts, LocalAccount{Label: label, Status: status})
+	}
+	return report
+}
+
+func safeListLabel(label string) bool {
+	// Exclude unsafe filename components, Windows stream syntax and terminal controls.
+	return validAccountLabel(label) && label != "." && label != ".." &&
+		!strings.ContainsRune(label, ':') && !strings.ContainsFunc(label, func(r rune) bool {
+		return !unicode.IsPrint(r)
+	})
+}
 
 // CheckLocal validates one selected user session without creating a Telegram client.
 // The status contains no details from the configuration, paths, or session.
 func CheckLocal(ctx context.Context, path, label string) LocalStatus {
 	account, sessionPath, err := selectAccount(path, label, readRegularConfig)
+	return checkLocalAccount(ctx, account, sessionPath, err)
+}
+
+func localConfigStatus(err error) LocalStatus {
 	switch {
-	case errors.Is(err, errInvalidLabel):
-		return LocalInvalidAccount
 	case errors.Is(err, os.ErrNotExist):
 		return LocalConfigMissing
 	case errors.Is(err, errInvalidConfig):
 		return LocalConfigInvalid
+	default:
+		return LocalConfigUnreadable
+	}
+}
+
+func checkLocalAccount(ctx context.Context, account Account, sessionPath string, err error) LocalStatus {
+	switch {
+	case errors.Is(err, errInvalidLabel):
+		return LocalInvalidAccount
 	case errors.Is(err, errUnknownAccount):
 		return LocalAccountUnknown
 	case errors.Is(err, errUnsupportedStorage):
 		return LocalSessionUnsupported
 	case err != nil:
-		return LocalConfigUnreadable
+		return localConfigStatus(err)
 	}
 
 	_, err = loadSession(ctx, sessionPath)
