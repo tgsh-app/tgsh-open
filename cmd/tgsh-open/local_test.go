@@ -38,6 +38,24 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+func TestReleaseVersionOverridesBuildInfo(t *testing.T) {
+	previous := releaseVersion
+	t.Cleanup(func() { releaseVersion = previous })
+	releaseVersion = "v1.2.3-rc.1"
+
+	info := &debug.BuildInfo{Main: debug.Module{Version: "v1.2.2"}}
+	if got := buildVersion(info); got != releaseVersion {
+		t.Fatalf("build version = %q, want %q", got, releaseVersion)
+	}
+	var out, diagnostics bytes.Buffer
+	code, err := run(t.Context(), []string{"--version"}, &out, &diagnostics)
+	var report map[string]string
+	if code != 0 || err != nil || diagnostics.Len() != 0 ||
+		json.Unmarshal(out.Bytes(), &report) != nil || len(report) != 1 || report["version"] != releaseVersion {
+		t.Fatalf("release version = (%d, %v), output %q, diagnostics %q", code, err, &out, &diagnostics)
+	}
+}
+
 func TestDoctorLocalStatus(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "synthetic-config.yaml")

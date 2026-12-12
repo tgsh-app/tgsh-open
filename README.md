@@ -12,6 +12,8 @@
 
 ## Try it with sample data
 
+[Linux amd64 install and release verification](docs/release/README.md) · [Установка и проверка сборки Linux amd64](docs/release/README.ru.md)
+
 Build from source with Go 1.26 or later. Cloning and downloading uncached Go dependencies require network access. The examples below use local files and need no Telegram account.
 
 ```bash
@@ -21,7 +23,7 @@ CGO_ENABLED=0 go build -trimpath -o tgsh-open ./cmd/tgsh-open
 ./tgsh-open --version
 ```
 
-`--version` prints the module version recorded in Go build metadata, which may be a version or pseudo-version derived from Git. If the build has no module version, it prints `{"version":"dev"}`.
+`--version` prints the version assigned by the release builder or the module version recorded in Go build metadata. A source build with neither prints `{"version":"dev"}`.
 
 Import the bundled synthetic export, find its message, and extract the attachment. Run from the repository root in a POSIX shell with `mktemp` and `cmp`. The temporary directory must support hard links.
 
