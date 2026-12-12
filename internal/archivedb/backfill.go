@@ -9,6 +9,10 @@ import (
 
 var ErrAttachmentConflict = errors.New("fresh media conflicts with the archived attachment")
 
+// BackfillNeedsOwnerRead means a file is stored for the message and the
+// verified owner still needs to read it from the source.
+const BackfillNeedsOwnerRead = "needs_owner_read"
+
 type AttachmentTarget struct {
 	Status       string
 	SHA256       string
@@ -16,19 +20,32 @@ type AttachmentTarget struct {
 }
 
 func ReadAttachmentTarget(ctx context.Context, path string, channel, message int64) (AttachmentTarget, error) {
+	return readBackfillTarget(ctx, path, channel, message, 0)
+}
+
+// ReadAttachmentTargetForOwner checks whether a verified owner has already
+// observed a stored attachment for the message.
+func ReadAttachmentTargetForOwner(ctx context.Context, path string, channel, message, owner int64) (AttachmentTarget, error) {
+	if channel <= 0 || owner <= 0 {
+		return AttachmentTarget{}, errors.New("owner-scoped backfill requires a positive channel and verified owner")
+	}
+	return readBackfillTarget(ctx, path, channel, message, owner)
+}
+
+func readBackfillTarget(ctx context.Context, path string, channel, message, owner int64) (AttachmentTarget, error) {
 	var target AttachmentTarget
 	err := transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
 		if err := requireChannel(ctx, tx, channel); err != nil {
 			return err
 		}
 		var err error
-		target, err = readAttachmentTarget(ctx, tx, channel, message)
+		target, err = readAttachmentTarget(ctx, tx, channel, message, owner)
 		return err
 	})
 	return target, err
 }
 
-func readAttachmentTarget(ctx context.Context, tx *sql.Tx, channel, message int64) (AttachmentTarget, error) {
+func readAttachmentTarget(ctx context.Context, tx *sql.Tx, channel, message, owner int64) (AttachmentTarget, error) {
 	columns, err := observationColumns(ctx, tx, "''")
 	if err != nil {
 		return AttachmentTarget{}, err
@@ -52,10 +69,20 @@ func readAttachmentTarget(ctx context.Context, tx *sql.Tx, channel, message int6
 		return AttachmentTarget{Status: "no_attachment"}, nil
 	}
 	if a := m.Attachment; a.Status == stored {
-		if err := verifyBlob(ctx, tx, a.SHA256); err != nil {
+		hash := a.SHA256
+		if owner > 0 {
+			hash, err = backfillOwnerHash(ctx, tx, channel, message, owner)
+			if err != nil {
+				return AttachmentTarget{}, err
+			}
+			if hash == "" {
+				return AttachmentTarget{Status: BackfillNeedsOwnerRead}, nil
+			}
+		}
+		if err := verifyBlob(ctx, tx, hash); err != nil {
 			return AttachmentTarget{}, err
 		}
-		return AttachmentTarget{Status: "already_stored", SHA256: a.SHA256}, nil
+		return AttachmentTarget{Status: "already_stored", SHA256: hash}, nil
 	}
 	status := unsupported
 	for _, o := range m.Observations {
@@ -70,6 +97,23 @@ func readAttachmentTarget(ctx context.Context, tx *sql.Tx, channel, message int6
 		}
 	}
 	return AttachmentTarget{Status: status, observations: m.Observations}, nil
+}
+
+func backfillOwnerHash(ctx context.Context, tx *sql.Tx, channel, message, owner int64) (string, error) {
+	version, err := readSchemaVersion(ctx, tx)
+	if err != nil || version < incrementalVersion {
+		return "", err
+	}
+	var hash string
+	err = tx.QueryRowContext(ctx, `
+		SELECT sha256 FROM observation_feed
+		JOIN message_observations USING (channel_id, message_id, source, digest)
+		WHERE channel_id = ? AND message_id = ? AND owner_id = ? AND file_status = 'stored'
+		ORDER BY `+observationOrder+` LIMIT 1`, channel, message, owner).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return hash, err
 }
 
 // Match checks the available evidence. Legacy imports can have no Telegram
@@ -96,6 +140,19 @@ func (t AttachmentTarget) Match(fresh Observation) error {
 // StoreBackfilledAttachment rechecks the target in the write transaction.
 // The old observations and coverage remain intact.
 func StoreBackfilledAttachment(ctx context.Context, path string, channel, message int64, fresh Observation, data []byte) (AttachmentTarget, error) {
+	return storeBackfilledAttachment(ctx, path, channel, message, 0, fresh, data)
+}
+
+// StoreBackfilledAttachmentForOwner records a fresh message and bytes read by
+// the verified owner. A matching archived blob still needs that fresh evidence.
+func StoreBackfilledAttachmentForOwner(ctx context.Context, path string, channel, message, owner int64, fresh Observation, data []byte) (AttachmentTarget, error) {
+	if channel <= 0 || owner <= 0 {
+		return AttachmentTarget{}, errors.New("owner-scoped backfill requires a positive channel and verified owner")
+	}
+	return storeBackfilledAttachment(ctx, path, channel, message, owner, fresh, data)
+}
+
+func storeBackfilledAttachment(ctx context.Context, path string, channel, message, owner int64, fresh Observation, data []byte) (AttachmentTarget, error) {
 	if fresh.Attachment == nil {
 		return AttachmentTarget{}, errors.New("backfill requires an attachment")
 	}
@@ -108,17 +165,21 @@ func StoreBackfilledAttachment(ctx context.Context, path string, channel, messag
 	fresh.Source, fresh.Attachment = gotd, &a
 	var result AttachmentTarget
 	err := transaction(ctx, path, "rw", false, func(tx *sql.Tx) error {
-		current, err := readAttachmentTarget(ctx, tx, channel, message)
+		current, err := readAttachmentTarget(ctx, tx, channel, message, 0)
 		if err != nil {
 			return err
 		}
+		status := stored
 		switch current.Status {
 		case "already_stored":
 			if current.SHA256 != a.SHA256 {
 				return fmt.Errorf("%w: stored SHA-256 differs", ErrAttachmentConflict)
 			}
-			result = current
-			return nil
+			if owner == 0 {
+				result = current
+				return nil
+			}
+			status = current.Status
 		case missing, omitted:
 			if err := current.Match(fresh); err != nil {
 				return err
@@ -126,13 +187,13 @@ func StoreBackfilledAttachment(ctx context.Context, path string, channel, messag
 		default:
 			return ErrAttachmentConflict
 		}
-		if err := writeMessage(ctx, tx, channel, message, fresh, data); err != nil {
+		if err := writeMessage(ctx, tx, archiveTarget{channel: channel}, owner, message, fresh, data); err != nil {
 			return err
 		}
 		if err := verifyBlob(ctx, tx, a.SHA256); err != nil {
 			return err
 		}
-		result = AttachmentTarget{Status: stored, SHA256: a.SHA256}
+		result = AttachmentTarget{Status: status, SHA256: a.SHA256}
 		return nil
 	})
 	return result, err

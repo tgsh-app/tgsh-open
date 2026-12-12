@@ -82,7 +82,7 @@ func backfill(ctx context.Context, opts BackfillOptions, run runSession) (*Backf
 			if err := ctx.Err(); err != nil {
 				return errors.Join(failures, err)
 			}
-			file, err := backfillFile(ctx, api, channel, opts.DB, id)
+			file, err := backfillFile(ctx, api, channel, opts.DB, id, ownerID)
 			result.Files = append(result.Files, file)
 			if err != nil {
 				failures = errors.Join(failures, fmt.Errorf("message %d: %w", id, err))
@@ -109,7 +109,7 @@ func backfill(ctx context.Context, opts BackfillOptions, run runSession) (*Backf
 	return result, nil
 }
 
-func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, db string, id int64) (file BackfillFile, err error) {
+func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, db string, id, owner int64) (file BackfillFile, err error) {
 	file = BackfillFile{MessageID: id, Status: "failed"}
 	defer func() {
 		if errors.Is(err, archivedb.ErrAttachmentConflict) {
@@ -119,7 +119,7 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 			file.Status = "unavailable"
 		}
 	}()
-	target, err := archivedb.ReadAttachmentTarget(ctx, db, channel.ChannelID, id)
+	target, err := archivedb.ReadAttachmentTargetForOwner(ctx, db, channel.ChannelID, id, owner)
 	if err != nil {
 		return file, err
 	}
@@ -129,6 +129,8 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 		return file, nil
 	case "missing", "omitted":
 		file.PreviousStatus = target.Status
+	case archivedb.BackfillNeedsOwnerRead:
+		// Record a fresh read by this owner before reusing a matching blob.
 	default:
 		file.Status = target.Status
 		return file, fmt.Errorf("archive attachment status is %s", target.Status)
@@ -177,7 +179,7 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 			return file, err
 		}
 	}
-	saved, err := archivedb.StoreBackfilledAttachment(ctx, db, channel.ChannelID, id, fresh, data.Bytes())
+	saved, err := archivedb.StoreBackfilledAttachmentForOwner(ctx, db, channel.ChannelID, id, owner, fresh, data.Bytes())
 	if err != nil {
 		return file, err
 	}

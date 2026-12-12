@@ -122,6 +122,10 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 	}
 	coverage.ChannelID = e.id
 	target := archiveTarget{channel: e.id, dialog: e.dialog}
+	var owner int64
+	if live {
+		owner = coverage.OwnerID
+	}
 	var result ImportResult
 	err = importTransaction(ctx, path, func(tx *sql.Tx) error {
 		// This callback may run again if another import first publishes the
@@ -162,7 +166,7 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 			if live && a != nil && a.Status != stored && !unavailable {
 				return fmt.Errorf("messages row %d: staged attachment is unavailable", i+1)
 			}
-			if err := writeMessage(ctx, tx, target.key(), id, observation, data); err != nil {
+			if err := writeMessage(ctx, tx, target, owner, id, observation, data); err != nil {
 				return fmt.Errorf("store messages row %d: %w", i+1, err)
 			}
 			result.Messages++
@@ -218,7 +222,7 @@ func digest(data []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func writeMessage(ctx context.Context, tx *sql.Tx, channel any, id int64, o Observation, data []byte) error {
+func writeMessage(ctx context.Context, tx *sql.Tx, target archiveTarget, owner, id int64, o Observation, data []byte) error {
 	normalized, err := json.Marshal(o)
 	if err != nil {
 		return err
@@ -231,6 +235,7 @@ func writeMessage(ctx context.Context, tx *sql.Tx, channel any, id int64, o Obse
 	if a.Status == unsupported {
 		media, a.Status = "", ""
 	}
+	channel := target.key()
 	direction := ""
 	if o.Provenance != nil {
 		direction = o.Provenance.Direction
@@ -250,14 +255,24 @@ func writeMessage(ctx context.Context, tx *sql.Tx, channel any, id int64, o Obse
 			return err
 		}
 	}
+	hash := digest(normalized)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO message_observations(channel_id, message_id, source, digest, date, text, media,
 			file_status, file_path, original_name, mime_type, size, width, height, sha256,
 			grouped_id, media_id, rendition, unsupported_type, user_direction)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-		channel, id, o.Source, digest(normalized), o.Date, o.Text, media,
+		channel, id, o.Source, hash, o.Date, o.Text, media,
 		a.Status, a.Path, a.OriginalName, a.MIMEType, a.Size, a.Width, a.Height, a.SHA256,
 		o.GroupedID, a.MediaID, a.Rendition, a.UnsupportedType, direction)
+	// A basic group observation needs a verified owner to enter the feed.
+	if err != nil || (target.channel < 0 && owner == 0) {
+		return err
+	}
+	// A deduplicated observation can still be new to this owner.
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO observation_feed(channel_id, owner_id, message_id, source, digest)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT(channel_id, owner_id, message_id, source, digest) DO NOTHING`,
+		channel, owner, id, o.Source, hash)
 	return err
 }
 

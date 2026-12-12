@@ -82,6 +82,11 @@ Telegram authorization and connectivity require a separate online command.
 		"Use the archive ID from import or fetch and specify inclusive local dates."},
 	{"archive export", "  tgsh-open archive export --db FILE --channel ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA",
 		"Export observations offline for inclusive local dates. Pass an observation's key to archive context or extract with --observation."},
+	{"archive export-incremental", `  tgsh-open archive export-incremental --db FILE --channel ID (--owner ID | --unattributed)
+                                        [--cursor TOKEN | --bootstrap] [--limit N]
+  tgsh-open archive export-incremental --db FILE --dialog user:OWNER:PEER
+                                        [--cursor TOKEN | --bootstrap] [--limit N]`,
+		"Read new archive observations offline. Save next_cursor after applying the page. Use --unattributed for channel imports and --owner for verified live reads and backfills. An older archive can be upgraded offline with --bootstrap."},
 	{"archive show", "  tgsh-open archive show --db FILE (--channel ID | --dialog user:OWNER:PEER)",
 		"Use the archive ID returned by import or fetch to list messages and attachment metadata."},
 	{"archive search", `  tgsh-open archive search --db FILE --query TEXT [--channel ID | --dialog user:OWNER:PEER]

@@ -26,6 +26,8 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		return runArchiveUpdateFolder(ctx, args[1:], out, diagnostics)
 	case "export":
 		return runArchiveExport(ctx, args[1:], out)
+	case "export-incremental":
+		return runArchiveExportIncremental(ctx, args[1:], out)
 	case "index-pdf", "search-pdf":
 		return runArchivePDF(ctx, args[0], args[1:], out)
 	case "help", "--help", "-h":
