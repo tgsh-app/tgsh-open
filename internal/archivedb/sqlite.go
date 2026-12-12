@@ -16,11 +16,12 @@ import (
 )
 
 const (
-	applicationID = 0x54474152 // TGAR
-	legacyVersion = 1
-	mediaVersion  = 3
-	dialogVersion = 5
-	schemaVersion = dialogVersion
+	applicationID      = 0x54474152 // TGAR
+	legacyVersion      = 1
+	mediaVersion       = 3
+	dialogVersion      = 5
+	incrementalVersion = 6
+	schemaVersion      = incrementalVersion
 )
 
 // Archive IDs retain the original positive channel IDs and use -id for basic chats.
@@ -199,7 +200,7 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 		if err != nil {
 			return err
 		}
-		if version < schemaVersion {
+		if version < dialogVersion {
 			// SQLite requires disabling enforcement before the transaction
 			// to rebuild a referenced table. This connection is private.
 			if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
@@ -215,7 +216,7 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 	defer tx.Rollback()
 	if initialize {
 		identity := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, schemaVersion)
-		if _, err := tx.ExecContext(ctx, dialogSchema+identity); err != nil {
+		if _, err := tx.ExecContext(ctx, dialogSchema+incrementalSchema+identity); err != nil {
 			return err
 		}
 	} else {
@@ -233,9 +234,14 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 				return err
 			}
 		}
-		if checkForeignKeys && version < dialogVersion {
+		if mode == "rw" && version < dialogVersion {
+			if _, err := tx.ExecContext(ctx, dialogMigration); err != nil {
+				return err
+			}
+		}
+		if mode == "rw" && version < incrementalVersion {
 			identity := fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)
-			if _, err := tx.ExecContext(ctx, dialogMigration+identity); err != nil {
+			if _, err := tx.ExecContext(ctx, incrementalSchema+incrementalBootstrap+identity); err != nil {
 				return err
 			}
 		}

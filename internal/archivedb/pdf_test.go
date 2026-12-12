@@ -27,7 +27,7 @@ func TestPDFIndexAndSearch(t *testing.T) {
 			return err
 		}
 		write := func(id int64, source, name, mime, hash string, data []byte) error {
-			return writeMessage(ctx, tx, 725, id, Observation{
+			return writeMessage(ctx, tx, archiveTarget{channel: 725}, 0, id, Observation{
 				Source: source, Date: 123, Text: "Attachment", Media: "document",
 				Attachment: &Attachment{
 					Kind: "document", Status: stored, OriginalName: name, MIMEType: mime, SHA256: hash,
@@ -134,6 +134,7 @@ func TestPDFSearchDialogObservations(t *testing.T) {
 	keys := make(map[string]string)
 	if err := create(ctx, path, func(tx *sql.Tx) error {
 		write := func(target archiveTarget, name string, data []byte) error {
+			owner := int64(0)
 			o := Observation{Source: gotd, Date: 123, Text: "Attachment " + name, Media: "document",
 				Attachment: &Attachment{Kind: "document", Status: stored, OriginalName: name, SHA256: digest(data)}}
 			if target.dialog != "" {
@@ -142,13 +143,14 @@ func TestPDFSearchDialogObservations(t *testing.T) {
 				if err != nil {
 					return err
 				}
+				owner = o.Provenance.OwnerID
 			}
 			encoded, err := json.Marshal(o)
 			if err != nil {
 				return err
 			}
 			keys[name] = digest(encoded)
-			return writeMessage(ctx, tx, target.key(), message, o, data)
+			return writeMessage(ctx, tx, target, owner, message, o, data)
 		}
 		for _, fixture := range []struct {
 			target archiveTarget
