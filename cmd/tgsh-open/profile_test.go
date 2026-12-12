@@ -97,7 +97,7 @@ accounts:
 
 	profileTestRun(t, "profile", "disconnect", "second")
 	checkProfileResolution(t, profileBinding{})
-	profileTestReject(t, "unknown local session profile", "collect", "--session-profile=second")
+	profileTestReject(t, "profile_failed:", "collect", "--session-profile=second")
 	if store := read(); store.Current != "" || len(store.Profiles) != 1 || store.Profiles["first"] != first {
 		t.Fatalf("unexpected bindings after disconnect: %+v", store)
 	}
@@ -145,26 +145,30 @@ func TestProfileSelectionRejectsConflictingFlags(t *testing.T) {
 		{"membership", "join-invite", "--expect-owner=202"},
 		{"membership", "leave", "--expect-owner=202"},
 	} {
-		profileTestReject(t, "differs from", args...)
+		want := "differs from"
+		if args[0] == "collect" || args[0] == "folders" && args[1] == "collect" {
+			want = "profile_failed:"
+		}
+		profileTestReject(t, want, args...)
 	}
 	for _, tc := range []struct {
 		want string
 		args []string
 	}{
-		{"--expect-owner", []string{"-expect-owner=202", "--expect-owner", "101"}},
-		{"--account", []string{"-account", "other", "--account=default"}},
-		{"--config", []string{"--config=other.yaml", "-config", binding.Config}},
-		{"--session-profile", []string{"--session-profile=unknown", "-session-profile", "first"}},
-		{"cannot be combined", []string{"--session-profile=first", "-account=default"}},
-		{"cannot be combined", []string{"--session-profile=first", "-config", binding.Config}},
-		{"--config requires --account", []string{"--config", binding.Config}},
+		{"invalid_arguments:", []string{"-expect-owner=202", "--expect-owner", "101"}},
+		{"invalid_arguments:", []string{"-account", "other", "--account=default"}},
+		{"invalid_arguments:", []string{"--config=other.yaml", "-config", binding.Config}},
+		{"invalid_arguments:", []string{"--session-profile=unknown", "-session-profile", "first"}},
+		{"profile_failed:", []string{"--session-profile=first", "-account=default"}},
+		{"profile_failed:", []string{"--session-profile=first", "-config", binding.Config}},
+		{"profile_failed:", []string{"--config", binding.Config}},
 	} {
 		profileTestReject(t, tc.want, append([]string{"collect"}, tc.args...)...)
 	}
 	path := filepath.Join(t.TempDir(), "inventory.sqlite")
 	profileTestRun(t, "db", "import", "--db", path, "--profile", "sample-b", "--bind-owner", "202",
 		filepath.Join("..", "..", "docs", "contracts", "inventory-v1", "examples", "b-complete.json"))
-	profileTestReject(t, "bound to owner 202, which differs from --expect-owner 101",
+	profileTestReject(t, "owner_mismatch:",
 		"folders", "collect", "--db", path, "--profile", "sample-b", "--session-profile=first")
 }
 
@@ -185,8 +189,8 @@ func TestCorruptProfilesDoNotAffectExplicitOrOfflineCommands(t *testing.T) {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		profileTestReject(t, "invalid local profiles.yaml", "collect")
-		profileTestReject(t, "invalid local profiles.yaml", "collect", "--session-profile=first")
+		profileTestReject(t, "profile_failed:", "collect")
+		profileTestReject(t, "profile_failed:", "collect", "--session-profile=first")
 		profileTestReject(t, "invalid local profiles.yaml", "profile", "list")
 		profileTestReject(t, "invalid local profiles.yaml", "profile", "use", "first")
 		profileTestReject(t, "invalid local profiles.yaml", "profile", "disconnect", "first")
@@ -195,7 +199,7 @@ func TestCorruptProfilesDoNotAffectExplicitOrOfflineCommands(t *testing.T) {
 		}
 	}
 	missing := filepath.Join(dir, "absent.yaml")
-	profileTestReject(t, "read gotd/cli config", "collect", "-account=default", "--config", missing)
+	profileTestReject(t, "startup_failed:", "collect", "-account=default", "--config", missing)
 	profileTestRun(t, "archive", "import", "--db", filepath.Join(t.TempDir(), "archive.sqlite"), "--source", "desktop",
 		"--account", "synthetic", profileTestExportPath(t))
 	profileTestRun(t, "list", filepath.Join("..", "..", "docs", "contracts", "inventory-v1", "examples", "a-complete.json"))

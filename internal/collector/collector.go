@@ -28,14 +28,14 @@ type Options struct {
 
 func Collect(ctx context.Context, opts Options, diagnostics io.Writer) (*inventory.Observation, error) {
 	if err := gotdconfig.ValidateExpectedOwner(opts.ExpectedOwner); err != nil {
-		return nil, err
+		return nil, SafeError(err, ArgumentsFailure)
 	}
 	if opts.Limit < 0 {
-		return nil, errors.New("--limit must be nonnegative")
+		return nil, SafeError(errors.New("invalid limit"), ArgumentsFailure)
 	}
 	client, err := gotdconfig.NewClient(ctx, opts.Config, opts.Account, opts.Proxy)
 	if err != nil {
-		return nil, err
+		return nil, SafeError(err, StartupFailure)
 	}
 	return observe(ctx, client, opts, diagnostics)
 }
@@ -51,21 +51,18 @@ func observe(ctx context.Context, client connection, opts Options, diagnostics i
 	err := client.Run(ctx, func(ctx context.Context) error {
 		started := time.Now().UTC()
 		owner, err := gotdconfig.ConfirmOwner(ctx, client, opts.ExpectedOwner)
-		if errors.Is(err, gotdconfig.ErrOwnerMismatch) {
-			return fmt.Errorf("owner mismatch: got %s, expected %s", owner, opts.ExpectedOwner)
-		}
 		if err != nil {
-			return err
+			return SafeError(err, IdentityFailure)
 		}
 
 		main := readFolder(ctx, client.API(), 0, opts.Limit)
 		archive := readFolder(ctx, client.API(), 1, opts.Limit)
 		if markPlacementConflicts(&main, &archive) {
-			fmt.Fprintln(diagnostics, "a dialog key appears in both folders")
+			fmt.Fprintln(diagnostics, "inconsistent: a dialog key appears in both folders; collect again to confirm placement.")
 		}
 		finished := time.Now().UTC()
 		if finished.Before(started) {
-			return errors.New("system clock moved backwards during collection")
+			return SafeError(errors.New("clock changed"), ClockFailure)
 		}
 		observation = &inventory.Observation{
 			Format: "inventory", Source: "gotd", Version: "1",
@@ -78,27 +75,24 @@ func observe(ctx context.Context, client connection, opts Options, diagnostics i
 			folderResult
 		}{{"main", main}, {"archive", archive}} {
 			if result.folder.Status == inventory.Partial {
-				fmt.Fprintf(diagnostics, "%s: %s (%s rows)\n", result.name, result.folder.Reason, result.folder.Count)
-				if result.err != nil {
-					fmt.Fprintf(diagnostics, "%s: %v\n", result.name, result.err)
-				}
+				writeFolderDiagnostic(diagnostics, result.name, result.folderResult)
 			}
 		}
 		return nil
 	})
 	if observation != nil {
 		if err != nil {
-			fmt.Fprintf(diagnostics, "connection ended after observation: %v\n", err)
+			fmt.Fprintf(diagnostics, "connection ended after observation: %s\n", SafeError(err, ConnectionFailure))
 		}
 		return observation, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, SafeError(err, ConnectionFailure)
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, SafeError(ctx.Err(), ConnectionFailure)
 	}
-	return nil, errors.New("connection ended before self was confirmed")
+	return nil, SafeError(io.ErrUnexpectedEOF, ConnectionFailure)
 }
 
 type folderResult struct {

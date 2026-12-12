@@ -1,9 +1,7 @@
 package main
 
 import (
-	"errors"
 	"io"
-	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,7 +16,7 @@ func TestCollectExpectOwner(t *testing.T) {
 		}
 	}
 	code, err := run(t.Context(), args, io.Discard, io.Discard)
-	if code != 1 || !errors.Is(err, fs.ErrNotExist) {
+	if code != 1 || err == nil || !strings.HasPrefix(err.Error(), "startup_failed:") {
 		t.Errorf("collect without --expect-owner returned (%d, %v), want a missing config error", code, err)
 	}
 }

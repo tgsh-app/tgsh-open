@@ -16,11 +16,11 @@ import (
 
 func CollectFolders(ctx context.Context, opts Options, diagnostics io.Writer) (string, *folderinventory.Snapshot, error) {
 	if err := gotdconfig.ValidateExpectedOwner(opts.ExpectedOwner); err != nil {
-		return "", nil, err
+		return "", nil, SafeError(err, ArgumentsFailure)
 	}
 	client, err := gotdconfig.NewClient(ctx, opts.Config, opts.Account, opts.Proxy)
 	if err != nil {
-		return "", nil, err
+		return "", nil, SafeError(err, StartupFailure)
 	}
 	return observeFolders(ctx, client, opts.ExpectedOwner, diagnostics)
 }
@@ -30,17 +30,14 @@ func observeFolders(ctx context.Context, client connection, expected string, dia
 	var snapshot *folderinventory.Snapshot
 	err := client.Run(ctx, func(ctx context.Context) error {
 		verified, err := gotdconfig.ConfirmOwner(ctx, client, expected)
-		if errors.Is(err, gotdconfig.ErrOwnerMismatch) {
-			return fmt.Errorf("owner mismatch: got %s, expected %s", verified, expected)
-		}
 		if err != nil {
-			return err
+			return SafeError(err, IdentityFailure)
 		}
 		owner = verified
 		started := time.Now().UTC()
 		wire, err := client.API().MessagesGetDialogFilters(ctx)
 		if err != nil {
-			return fmt.Errorf("messages.getDialogFilters: %w", err)
+			return SafeError(err, ReadFailure)
 		}
 		folders := make([]folderinventory.Folder, 0, len(wire.Filters))
 		needDialogs := false
@@ -73,16 +70,16 @@ func observeFolders(ctx context.Context, client connection, expected string, dia
 			}
 			for _, failure := range []struct {
 				name string
-				err  error
-			}{{"main", main.err}, {"archive", archive.err}} {
-				if failure.err != nil {
-					fmt.Fprintf(diagnostics, "%s: %v\n", failure.name, failure.err)
+				folderResult
+			}{{"main", main}, {"archive", archive}} {
+				if failure.folder.Status == inventory.Partial {
+					writeFolderDiagnostic(diagnostics, failure.name, failure.folderResult)
 				}
 			}
 		}
 		finished := time.Now().UTC()
 		if finished.Before(started) {
-			return errors.New("system clock moved backwards during collection")
+			return SafeError(errors.New("clock changed"), ClockFailure)
 		}
 		result := folderinventory.Evaluate(folders, scan, observed, finished)
 		snapshot = &result
@@ -90,17 +87,17 @@ func observeFolders(ctx context.Context, client connection, expected string, dia
 	})
 	if snapshot != nil {
 		if err != nil {
-			fmt.Fprintf(diagnostics, "connection ended after observation: %v\n", err)
+			fmt.Fprintf(diagnostics, "connection ended after observation: %s\n", SafeError(err, ConnectionFailure))
 		}
 		return owner, snapshot, nil
 	}
 	if err != nil {
-		return "", nil, err
+		return "", nil, SafeError(err, ConnectionFailure)
 	}
 	if ctx.Err() != nil {
-		return "", nil, ctx.Err()
+		return "", nil, SafeError(ctx.Err(), ConnectionFailure)
 	}
-	return "", nil, errors.New("connection ended before folder rules were read")
+	return "", nil, SafeError(io.ErrUnexpectedEOF, ConnectionFailure)
 }
 
 func mapFilter(raw tg.DialogFilterClass, owner string) folderinventory.Folder {
