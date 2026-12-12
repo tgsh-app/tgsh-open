@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"github.com/tgsh-app/tgsh-open"
@@ -21,6 +22,7 @@ type FolderOptions struct {
 	Options
 	InventoryDB, Profile string
 	FolderID             int
+	Plan                 bool
 }
 
 type FolderUpdateResult struct {
@@ -33,8 +35,11 @@ type FolderUpdateResult struct {
 	Window        archivedb.Window                   `json:"window"`
 	Change        *archivedb.FolderCompositionChange `json:"composition_change,omitempty"`
 	Results       []FolderSourceResult               `json:"results"`
+	Mode          string                             `json:"mode"`
+	Summary       FolderUpdateSummary                `json:"summary"`
 }
 
+// Complete preserves the live command's legacy exit rule for supported sources.
 func (r FolderUpdateResult) Complete() bool {
 	if !r.snapshotComplete() {
 		return false
@@ -53,19 +58,22 @@ func (r FolderUpdateResult) snapshotComplete() bool {
 
 type FolderSourceResult struct {
 	inventory.Key
-	Availability string        `json:"availability"`
-	Status       string        `json:"status"`
-	Reason       string        `json:"reason,omitempty"`
-	Error        string        `json:"error,omitempty"`
-	Update       *UpdateResult `json:"update,omitempty"`
+	Availability string               `json:"availability"`
+	Status       string               `json:"status"`
+	Reason       string               `json:"reason,omitempty"`
+	Error        string               `json:"error,omitempty"`
+	Update       *UpdateResult        `json:"update,omitempty"`
+	Coverage     FolderSourceCoverage `json:"coverage"`
 }
 
 func UpdateFolder(ctx context.Context, opts FolderOptions, diagnostics io.Writer) (*FolderUpdateResult, error) {
-	return updateFolder(ctx, opts, liveSession, diagnostics)
+	return updateFolder(ctx, opts, func(opts Options, diagnostics io.Writer) runSession {
+		return archiveSession(opts, stopOnFloodWait(diagnostics))
+	}, diagnostics)
 }
 
 func updateFolder(ctx context.Context, opts FolderOptions,
-	session func(Options, io.Writer) runSession, diagnostics io.Writer) (*FolderUpdateResult, error) {
+	session func(Options, io.Writer) runSession, diagnostics io.Writer) (_ *FolderUpdateResult, err error) {
 	if strings.TrimSpace(opts.DB) == "" || strings.TrimSpace(opts.InventoryDB) == "" ||
 		strings.TrimSpace(opts.Profile) == "" || strings.TrimSpace(opts.Account) == "" || opts.FolderID <= 0 {
 		return nil, errors.New("archive update-folder requires --db, --inventory-db, --profile, --folder and --account")
@@ -96,7 +104,13 @@ func updateFolder(ctx context.Context, opts FolderOptions,
 		Folder:   folder,
 		Window:   archivedb.Window{From: opts.From, To: opts.To, Timezone: opts.Timezone},
 		Results:  make([]FolderSourceResult, len(folder.Members)),
+		Mode:     "update",
+		Summary:  FolderUpdateSummary{AsOf: opts.now().UTC()},
 	}
+	if opts.Plan {
+		result.Mode = "plan"
+	}
+	defer func() { result.summarize(err) }()
 	members := make([]inventory.Key, 0, len(folder.Members))
 	for i, member := range folder.Members {
 		members = append(members, member.Key)
@@ -106,24 +120,36 @@ func updateFolder(ctx context.Context, opts FolderOptions,
 		return result, fmt.Errorf("profile %q is bound to owner %s, which differs from --expect-owner %s",
 			view.Profile, view.OwnerUserID, opts.ExpectedOwner)
 	}
+	ownerID, err := strconv.ParseInt(view.OwnerUserID, 10, 64)
+	if err != nil {
+		return result, err
+	}
+	scope := archivedb.FolderScope{
+		CoverageScope: archivedb.CoverageScope{Account: opts.Account, OwnerID: ownerID},
+		Profile:       view.Profile, FolderID: folder.ID,
+	}
+	if opts.Plan {
+		_, err := result.readCoverage(ctx, opts, scope.CoverageScope)
+		return result, err
+	}
 	opts.ExpectedOwner = view.OwnerUserID
 	var callbackErr error
 	runErr := session(opts.Options, diagnostics)(ctx, func(sessionCtx context.Context, api *tg.Client, ownerID int64) (err error) {
 		defer func() { callbackErr = err }()
-		if ownerID <= 0 || strconv.FormatInt(ownerID, 10) != view.OwnerUserID {
+		if ownerID != scope.OwnerID {
 			return fmt.Errorf("verified Telegram owner differs from saved profile owner: %w", gotdconfig.ErrOwnerMismatch)
 		}
 		result.OwnerVerified = true
-		scope := archivedb.FolderScope{
-			CoverageScope: archivedb.CoverageScope{Account: opts.Account, OwnerID: ownerID},
-			Profile:       view.Profile, FolderID: folder.ID,
-		}
 		observation := archivedb.FolderObservation{ObservedAt: view.ObservedAt, Complete: result.snapshotComplete()}
 		change, err := archivedb.RecordFolderComposition(sessionCtx, opts.DB, scope, observation, members)
 		if err != nil {
 			return fmt.Errorf("record folder composition: %w", err)
 		}
 		result.Change = &change
+		days, err := result.readCoverage(sessionCtx, opts, scope.CoverageScope)
+		if err != nil {
+			return err
+		}
 		var failures []error
 		for i, member := range folder.Members {
 			if err := sessionCtx.Err(); err != nil {
@@ -133,17 +159,18 @@ func updateFolder(ctx context.Context, opts FolderOptions,
 			if source.Status == "unsupported" {
 				continue
 			}
-			err := updateFolderSource(sessionCtx, ctx, api, opts.Options, ownerID, member, source, diagnostics)
+			channelID, _ := strconv.ParseInt(member.PeerID, 10, 64)
+			err := updateFolderSource(sessionCtx, ctx, api, opts.Options, ownerID, member, source,
+				days[channelID], result.Summary.AsOf, diagnostics)
 			if err == nil {
 				continue
 			}
 			failures = append(failures, fmt.Errorf("%s %s: %w", member.PeerType, member.PeerID, err))
-			var floodStop floodWaitStopped
-			switch {
-			case sessionCtx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+			switch folderFailure(errors.Join(err, sessionCtx.Err())) {
+			case "interrupted":
 				source.Reason = "interrupted"
 				return errors.Join(append(failures, sessionCtx.Err())...)
-			case errors.As(err, &floodStop):
+			case "flood_wait":
 				source.Reason = "flood_wait"
 				return errors.Join(failures...)
 			}
@@ -204,18 +231,23 @@ func findSavedFolder(folders []folderinventory.Folder, id int) (folderinventory.
 }
 
 func classifyFolderSource(member folderinventory.Member) FolderSourceResult {
-	source := FolderSourceResult{Key: member.Key, Availability: "unverified", Status: "skipped", Reason: "not_attempted"}
+	source := FolderSourceResult{Key: member.Key, Availability: "unverified", Status: "skipped", Reason: "not_attempted",
+		Coverage: FolderSourceCoverage{Status: "unknown", Days: []FolderCoverageDay{}}}
 	switch {
 	case member.PeerType != "channel" || member.Kind != "broadcast":
 		source.Status, source.Reason = "unsupported", "unsupported_source_type"
 	case member.Username == nil || !usernamePattern.MatchString(*member.Username):
 		source.Status, source.Reason = "unsupported", "no_saved_public_username"
 	}
+	if source.Status == "unsupported" {
+		source.Coverage.Status = "unsupported"
+	}
 	return source
 }
 
 func updateFolderSource(ctx, commandCtx context.Context, api *tg.Client, opts Options, ownerID int64,
-	member folderinventory.Member, source *FolderSourceResult, diagnostics io.Writer) (err error) {
+	member folderinventory.Member, source *FolderSourceResult, days []archivedb.CoverageDay, asOf time.Time,
+	diagnostics io.Writer) (err error) {
 	defer func() {
 		if err != nil {
 			source.Status, source.Error = "error", err.Error()
@@ -240,14 +272,15 @@ func updateFolderSource(ctx, commandCtx context.Context, api *tg.Client, opts Op
 	if _, err := fmt.Fprintf(diagnostics, "archive update-folder channel %s\n", member.PeerID); err != nil {
 		return err
 	}
-	source.Update, err = updateResolved(ctx, commandCtx, api, channel, opts.DB, opts.coverage(channel.ChannelID, ownerID),
-		username, opts.now, diagnostics)
+	plan := planUpdate(opts.coverage(channel.ChannelID, ownerID), days, asOf)
+	source.Update, err = executeUpdate(ctx, commandCtx, api, channel, opts.DB, plan, username, opts.now, diagnostics)
+	source.Coverage.apply(source.Update)
 	if err != nil {
 		return err
 	}
 	if len(source.Update.Remaining) > 0 {
 		source.Status, source.Reason = "incomplete", "open_days"
-		if source.Update.hasUnavailableFiles {
+		if len(source.Update.unavailableFiles) > 0 {
 			source.Reason = "unavailable_attachments"
 		}
 		return nil

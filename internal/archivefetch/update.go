@@ -17,7 +17,7 @@ type UpdateResult struct {
 	Completed []archivedb.Window `json:"completed"`
 	Remaining []archivedb.Window `json:"remaining"`
 
-	hasUnavailableFiles bool
+	unavailableFiles map[string]archivedb.ImportResult
 }
 
 // Update returns a report once coverage has been read and a plan is available,
@@ -68,22 +68,31 @@ func updateResolved(ctx, commandCtx context.Context, api *tg.Client, channel *tg
 	if err != nil {
 		return nil, err
 	}
+	result := planUpdate(scope, coverage.Days, now())
+	return executeUpdate(ctx, commandCtx, api, channel, db, result, username, now, diagnostics)
+}
+
+func planUpdate(scope archivedb.CoverageOptions, days []archivedb.CoverageDay, asOf time.Time) *UpdateResult {
 	result := &UpdateResult{CoverageOptions: scope, Planned: []archivedb.Window{}, Completed: []archivedb.Window{}}
-	asOf := now().Unix()
 	var future []archivedb.Window
-	for _, day := range coverage.Days {
+	for _, day := range days {
 		if day.Status != "need_check" {
 			continue
 		}
 		window := archivedb.Window{From: day.Date, To: day.Date, Timezone: scope.Timezone}
-		if day.Start > asOf {
+		if day.Start > asOf.Unix() {
 			future = append(future, window)
 			continue
 		}
 		result.Planned = append(result.Planned, window)
 	}
-	result.Remaining = result.Planned
-	defer func() { result.Remaining = append(result.Remaining, future...) }()
+	result.Remaining = append(append([]archivedb.Window{}, result.Planned...), future...)
+	return result
+}
+
+func executeUpdate(ctx, commandCtx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
+	db string, result *UpdateResult, username string, now func() time.Time, diagnostics io.Writer) (*UpdateResult, error) {
+	scope := result.CoverageOptions
 	if _, err := fmt.Fprintf(diagnostics, "archive update plan: %d window(s) in %s\n", len(result.Planned), scope.Timezone); err != nil {
 		return result, err
 	}
@@ -92,7 +101,9 @@ func updateResolved(ctx, commandCtx context.Context, api *tg.Client, channel *tg
 			return result, err
 		}
 	}
+	future := result.Remaining[len(result.Planned):]
 	result.Remaining = []archivedb.Window{}
+	defer func() { result.Remaining = append(result.Remaining, future...) }()
 	for i, window := range result.Planned {
 		scope.Window = window
 		published, closed, err := updateWindow(ctx, commandCtx, api, channel, db, scope, username, now)
@@ -101,7 +112,12 @@ func updateResolved(ctx, commandCtx context.Context, api *tg.Client, channel *tg
 			return result, fmt.Errorf("archive update window %s: %w", window.From, err)
 		}
 		unavailable := published.HasUnavailableFiles()
-		result.hasUnavailableFiles = result.hasUnavailableFiles || unavailable
+		if unavailable {
+			if result.unavailableFiles == nil {
+				result.unavailableFiles = make(map[string]archivedb.ImportResult)
+			}
+			result.unavailableFiles[window.From] = published
+		}
 		if !closed || unavailable {
 			result.Remaining = append(result.Remaining, window)
 			continue

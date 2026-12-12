@@ -475,18 +475,53 @@ Rerun the same `archive update` command to resume, including for archives that p
 
 ### Update archives for a saved folder
 
+Use `folders show --db var/inventory.sqlite --profile personal` to find the saved owner and folder ID. `--profile` selects the local inventory snapshot, `--folder` is the numeric ID within that snapshot, and `--account` selects the gotd/cli session and the archive coverage scope. Pass `--expect-owner` with that profile's decimal Telegram user ID to check the binding explicitly.
+
+Add `--plan` to inspect the saved owner, snapshot observation time and day-by-day coverage before writing. It reads the local databases, works with a missing archive and leaves both databases untouched. It opens no session and needs no session config or proxy. `owner_verified` is false in a plan. The live update verifies the session owner against the saved owner before it writes, then resolves each saved public broadcast username and checks the channel ID before reading history. Groups, users and broadcasts without a usable saved public username are reported as `unsupported`. Both modes leave Telegram subscriptions and folders unchanged.
+
+For a daily run on Linux, put the following in a Bash script and have cron or a systemd timer run it after local midnight from the project directory. Set `TGSH_OWNER` to the saved owner ID and `TGSH_FROM` to the first local date you want covered. The example uses GNU `date` and `flock`.
+
 ```bash
-./tgsh-open folders show --db var/inventory.sqlite --profile personal
-./tgsh-open archive update-folder --inventory-db var/inventory.sqlite --profile personal --folder 4 \
-  --db var/history.sqlite --account default --from 2026-04-14 --to 2026-04-15 \
-  --timezone Asia/Novosibirsk
+#!/usr/bin/env bash
+set -eu
+zone=Asia/Novosibirsk
+to=$(TZ="$zone" date -d yesterday +%F)
+owner=${TGSH_OWNER:?set the saved owner ID}
+from=${TGSH_FROM:?set the first archive date}
+mkdir -p var
+exec 9>var/archive-folder.lock
+flock -n 9 || exit 1
+
+./tgsh-open folders collect --db var/inventory.sqlite --profile personal \
+  --account personal-session --expect-owner "$owner" || {
+    status=$?
+    [ "$status" -eq 2 ] || exit "$status"
+  }
+args=(--inventory-db var/inventory.sqlite --profile personal --folder 4
+      --db var/history.sqlite --account personal-session --expect-owner "$owner"
+      --from "$from" --to "$to" --timezone "$zone")
+./tgsh-open archive update-folder --plan "${args[@]}" > var/folder-plan.json
+./tgsh-open archive update-folder "${args[@]}" > var/folder-update.json
 ```
 
-Use the folder ID from `folders show`. The command reads the latest saved snapshot for that profile and verifies the session against its saved owner. The archive database is separate and can be created on the first verified run. The same optional flags as `archive update` apply. The timeout covers the whole folder.
+For example, save the script as `archive-folder-daily.sh`, set `TGSH_OWNER` and `TGSH_FROM` in the crontab, and add this entry with Cronie. Adjust the project directory for your checkout.
 
-The JSON report includes the account, saved owner, observation time, snapshot and folder status, saved members, and a result for each member. Public broadcasts with a saved username are processed sequentially after verification of their typed peer ID. Other sources are marked `unsupported` with a reason and unverified availability. For each channel that reaches planning, the report lists planned, completed, and remaining days. A channel has status `incomplete` with reason `unavailable_attachments` when attachments are missing or unsupported. If only open or future days remain, the reason is `open_days`. A channel error allows later channels to proceed. Cancellation or a flood wait that exceeds the budget stops the run and leaves later eligible channels `skipped`. Repeat the command to resume from each channel's committed coverage.
+```cron
+CRON_TZ=Asia/Novosibirsk
+15 0 * * * cd "$HOME/tgsh-open" && bash ./archive-folder-daily.sh
+```
 
-Composition is compared with the prior recorded run for the same archive, account, owner, profile, and folder. The first run establishes the baseline. The report lists `newly_observed` members and marks missing members in a partial snapshot as `not_observed`. Only a complete snapshot can report `removed` members, whose archive data and coverage remain available. Exit status is `1` on error, `2` for a partial snapshot or pending archive days without errors, and `0` when the snapshot and planned archive windows are complete.
+Use the same lock for manual runs and other jobs that refresh the same snapshot or write the same archive. The script proceeds with the observed members after a partial refresh. Compare `snapshot.observed_at` with the expected refresh time and check `summary.snapshot_complete` before using the report. Keep the start date fixed so gaps stay in the window. To resume, rerun with the same scope and dates after resolving the error or waiting for the reported FloodWait. Committed days are skipped and replayed observations are deduplicated. A whole-folder timeout applies. An ordinary source error lets later sources proceed. A FloodWait or interruption stops the folder run, leaving later sources `skipped`. The command does not retry FloodWait.
+
+For a two-profile check, run the plan for each profile using its own folder ID, session label and expected owner, with the same dates. Compare `profile`, `owner_user_id`, `folder.id` and `results[].coverage`. Equal numeric folder IDs in distinct profiles select each profile's own saved members. Even for a shared channel ID, coverage is scoped to the selected account and saved owner. Substituting the other profile's owner in `--expect-owner` exits 1 before a session can start.
+
+For automation, `mode` identifies `plan` or `update`. Read `summary.status` for `complete`, `partial`, `no_supported_sources`, `failed`, `flood_wait` or `interrupted`. `complete` requires a complete snapshot, at least one supported source, coverage of every applicable day and zero unsupported members. In plan mode it describes saved evidence. `no_supported_sources` applies to the observed members, including an empty snapshot. The summary counts sources and days across sources. Coverage is `unknown` for a candidate whose local coverage could not be read.
+
+Each source's `coverage.days` shows `confirmed`, `pending` for a closed day needing work, `current_day` for a day that may be read but can only be confirmed by a fetch started after it ends, `future_day` for a day that makes no history request, or `skipped` for a date absent from the local calendar. Day categories use `summary.as_of` at the start of planning. `missing_files` and `unsupported_files` count attachments reported by this run's committed attempts. They leave the day open. The offline plan shows prior unconfirmed days as gaps because historical coverage does not attribute attachment counts to a saved attempt. Coverage reflects the history visible at fetch time.
+
+Existing live JSON fields, source statuses and `update.planned`, `update.completed` and `update.remaining` retain their meaning. The new fields are additive. `composition_change` compares live runs in the same archive for the same account, owner, profile and folder. It reports `newly_observed`, `not_observed` for absences in a partial snapshot, and `removed` for absences confirmed by a complete snapshot. Removed members retain their archive data and coverage.
+
+A successful plan exits `0` regardless of coverage. A live run exits `2` for a partial snapshot or remaining eligible days without errors. Legacy live exit `0` means the snapshot and eligible days passed that check, including a mixed or wholly unsupported folder. Use `summary.status == "complete"` for full coverage. Both modes exit `1` on error or interruption, including a FloodWait stop in live mode, and emit the report if the saved folder was loaded and validated.
 
 ### Find a post and save its attachment
 

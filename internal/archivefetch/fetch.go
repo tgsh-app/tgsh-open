@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
@@ -38,8 +39,12 @@ func Fetch(ctx context.Context, opts Options, diagnostics io.Writer) (archivedb.
 }
 
 func liveSession(opts Options, diagnostics io.Writer) runSession {
+	return archiveSession(opts, floodWait(diagnostics, floodMargin))
+}
+
+func archiveSession(opts Options, middleware telegram.Middleware) runSession {
 	return func(ctx context.Context, read func(context.Context, *tg.Client, int64) error) error {
-		client, err := gotdconfig.NewClient(ctx, opts.Config, opts.Account, opts.Proxy, floodWait(diagnostics, floodMargin))
+		client, err := gotdconfig.NewClient(ctx, opts.Config, opts.Account, opts.Proxy, middleware)
 		if err != nil {
 			return err
 		}
