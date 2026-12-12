@@ -31,6 +31,22 @@ Use an offline Linux x86-64 environment without Go, gotd/cli or a Telegram accou
 
 The script installs a disposable copy of the executable, runs it with a fresh `HOME`, and checks the version and `doctor`'s missing-configuration status. It imports the synthetic Desktop export, finds message 2 in channel 725, moves the source attachment out of the export directory, and compares the extracted bytes with the original. It then backs up a synthetic schema-v1 archive with committed pages in WAL, migrates a restored copy by importing the sample, and checks both attachments. Finally it restores the unchanged backup to a new path and compares its contents with the old archive. The script checks schema versions, SQLite integrity and foreign keys.
 
+## Verify a prebuilt binary in development or CI
+
+Run the portable smoke check from a source checkout with Go 1.26 installed locally. It uses only the Go standard library and needs no Bash, SQLite CLI, Telegram account or network. Use a trusted `tgsh-open` binary that can run on the current OS and architecture. The OS temporary directory must be writable and on a local filesystem that supports file locking and hard links.
+
+```text
+go run ./scripts/release/verify-binary.go -expected-version v0.1.0-rc.1 "path with spaces/tgsh-open"
+```
+
+On Windows, pass the path to `tgsh-open.exe`. Substitute the version you expect, or omit `-expected-version` to require only a nonempty version. The candidate checks share a one-minute deadline. Set `-timeout 2m` before the binary path if the runner needs more time.
+
+The verifier runs the binary directly with a minimal environment, an empty temporary profile and a temporary working directory. It expects `doctor` to report `config_missing`. It imports a synthetic Desktop export, checks the search hit, deletes the source attachment and compares the extracted bytes. It also checks that a malformed `result.json` fails without creating an archive. The verifier uses paths with spaces, removes its workspace on success or failure, and exits nonzero if a check fails.
+
+This check covers offline CLI behavior. The extracted Linux package's `verify.sh` also covers package integrity, migration and rollback. Use a network-disabled runner when you need enforced network isolation for the candidate process.
+
+Run `go test ./scripts/release` for the verifier's tests with an offline stand-in executable. In offline CI, set `GOTOOLCHAIN=local` and `GOPROXY=off` for the Go invocations.
+
 ## Back up and restore your SQLite databases
 
 Close applications using the databases and pause scheduled jobs before an upgrade. Keep the old binary and make a backup of each archive or inventory database while all writers are stopped. Use SQLite's backup API through `.backup`. If `-wal`, `-shm` or `-journal` files exist, leave them alongside the source so SQLite can read the complete state. A copy of the main file alone can miss committed WAL data. Keep the backup private and use fresh backup, trial and restore paths.
