@@ -27,7 +27,7 @@ const usage = `Usage:
   tgsh-open folders collect --db FILE --profile LABEL --account LABEL
                             [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
   tgsh-open folders show --db FILE --profile LABEL
-` + messagesUsage + "\n" + membershipUsage + `
+` + folderEditUsage + "\n" + messagesUsage + "\n" + membershipUsage + `
   tgsh-open archive fetch --db FILE --account LABEL --channel USERNAME
                           --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]

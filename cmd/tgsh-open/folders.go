@@ -16,12 +16,14 @@ import (
 
 func runFolders(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("folders requires collect or show"))
+		return finish(errors.New("folders requires collect, show or edit"))
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
 		_, err := io.WriteString(out, usage)
 		return finish(err)
+	case "edit":
+		return runFolderEdit(ctx, args[1:], out)
 	case "collect", "show":
 	default:
 		return finish(fmt.Errorf("unknown folders command %q; run tgsh-open folders help", args[0]))
