@@ -8,8 +8,24 @@ fail() {
     exit 1
 }
 
-[[ $# == 2 ]] || fail 'Usage: build-linux-amd64.sh FULL_COMMIT_OR_VERSION_TAG NEW_OUTPUT_DIR'
+usage='Usage: build-linux-amd64.sh FULL_COMMIT_OR_VERSION_TAG NEW_OUTPUT_DIR [linux-amd64|windows-amd64|darwin-arm64|darwin-amd64]'
+[[ $# == 2 || $# == 3 ]] || fail "$usage"
 [[ $(uname -s) == Linux ]] || fail 'The release builder requires Linux.'
+target=${3-linux-amd64}
+executable=tgsh-open
+archive_extension=tar.gz
+target_flags=(-buildmode=exe)
+case $target in
+    linux-amd64|darwin-amd64|darwin-arm64) ;;
+    windows-amd64)
+        executable=tgsh-open.exe
+        archive_extension=zip
+        target_flags+=(-tags=timetzdata)
+        ;;
+    *) fail "$usage" ;;
+esac
+goos=${target%-*}
+goarch=${target##*-}
 script=$(realpath -- "${BASH_SOURCE[0]}")
 repo=$(git -C "$(dirname -- "$script")" rev-parse --show-toplevel)
 output_parent=$(cd -- "$(dirname -- "$2")" && pwd -P)
@@ -41,7 +57,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd -- "$work" && pwd -P)
 source=$work/source
-name=tgsh-open-${version}-linux-amd64
+name=tgsh-open-${version}-${target}
 package=$work/$name
 mkdir -- "$source" "$package" "$package/examples" "$work/home"
 git archive --format=tar "$commit" | tar -xf - -C "$source"
@@ -51,11 +67,14 @@ unexpected=$(find "$source" ! -type d ! -type f -print -quit)
 # Keep only the build caches and the selected Go installation from the host.
 modcache=$(GOENV=off GOTOOLCHAIN=local go env GOMODCACHE)
 buildcache=$(GOENV=off GOTOOLCHAIN=local go env GOCACHE)
-release_go() {
+offline_go() {
     env -i PATH="$PATH" HOME="$work/home" LC_ALL=C TZ=UTC TMPDIR="$work" \
         GOCACHE="$buildcache" GOMODCACHE="$modcache" \
         GOENV=off GOWORK=off GOPROXY=off GOSUMDB=off GOVCS='*:off' GOAUTH=off GOTOOLCHAIN=local \
-        GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 go "$@"
+        CGO_ENABLED=0 "$@"
+}
+release_go() {
+    offline_go GOOS="$goos" GOARCH="$goarch" GOAMD64=v1 GOARM64=v8.0 go "$@"
 }
 
 cd -- "$source"
@@ -64,24 +83,29 @@ toolchain=$(release_go env GOVERSION)
 goroot=$(release_go env GOROOT)
 sha256sum go.mod go.sum > "$work/source.sums"
 release_go mod verify
-release_go build -mod=readonly -trimpath -buildvcs=false -buildmode=exe \
-    -ldflags "-X main.releaseVersion=$version" -o "$package/tgsh-open" ./cmd/tgsh-open
+release_go build -mod=readonly -trimpath -buildvcs=false "${target_flags[@]}" \
+    -ldflags "-X main.releaseVersion=$version" -o "$package/$executable" ./cmd/tgsh-open
 
 # Get module roots from the loaded packages. A standalone module lookup
 # can fail on an offline cache that has the sources but lacks .info files.
-release_go list -deps -mod=readonly -buildmode=exe -f \
+release_go list -deps -mod=readonly "${target_flags[@]}" -f \
     '{{with .Module}}{{if not .Main}}{{if .Replace}}=>{{else}}{{printf "%s\t%s\t%s" .Path .Version .Dir}}{{end}}{{end}}{{end}}' \
     ./cmd/tgsh-open | sed '/^$/d' | sort -u > "$work/module-dirs"
 sha256sum --check --strict "$work/source.sums"
 
-readelf -h -l -d "$package/tgsh-open" > "$work/elf.txt"
-grep -Eq 'Class:[[:space:]]+ELF64' "$work/elf.txt"
-grep -Eq 'Machine:.*X86-64' "$work/elf.txt"
-if grep -Eq '(^[[:space:]]*INTERP[[:space:]]|\(NEEDED\))' "$work/elf.txt"; then
-    fail 'The release executable must be static.'
+if [[ $goos == linux ]]; then
+    readelf -h -l -d "$package/$executable" > "$work/elf.txt"
+    grep -Eq 'Class:[[:space:]]+ELF64' "$work/elf.txt"
+    grep -Eq 'Machine:.*X86-64' "$work/elf.txt"
+    if grep -Eq '(^[[:space:]]*INTERP[[:space:]]|\(NEEDED\))' "$work/elf.txt"; then
+        fail 'The release executable must be static.'
+    fi
+else
+    offline_go GO111MODULE=off go build -trimpath -o "$work/artifact" ./scripts/release/internal/artifact
+    "$work/artifact" check-binary "$target" "$package/$executable"
 fi
 for private_path in "$repo" "$work" "$modcache" "$buildcache" "$goroot"; do
-    if grep -aFq -- "$private_path" "$package/tgsh-open"; then
+    if grep -aFq -- "$private_path" "$package/$executable"; then
         fail 'The executable contains a local source, toolchain or cache path.'
     fi
 done
@@ -93,10 +117,16 @@ for file in LICENSE docs/release/README.md docs/release/README.ru.md \
 done
 cp -- LICENSE docs/release/README.md docs/release/README.ru.md "$package/"
 cp -- docs/examples/archive-export/{result.json,sample.txt} scripts/release/legacy-archive.sql "$package/examples/"
-install -m 755 scripts/release/verify-linux-amd64.sh "$package/verify.sh"
+if [[ $goos == linux ]]; then
+    install -m 755 scripts/release/verify-linux-amd64.sh "$package/verify.sh"
+fi
 
 # Take the module inventory from the executable built for this exact target.
-release_go version -m "$package/tgsh-open" > "$work/build-info"
+release_go version -m "$package/$executable" > "$work/build-info"
+grep -Fxq -- $'\tbuild\tGOOS='"$goos" "$work/build-info" &&
+    grep -Fxq -- $'\tbuild\tGOARCH='"$goarch" "$work/build-info" &&
+    grep -Fxq -- $'\tbuild\tCGO_ENABLED=0' "$work/build-info" ||
+    fail 'The executable build settings do not match the selected target.'
 awk -F '\t' '
     $2 == "=>" { invalid = 1 }
     $2 == "dep" {
@@ -164,17 +194,27 @@ copy_notices "$goroot/src/vendor" "$go_notices/src/vendor"
         printf 'tag=%s\n' "$tag"
     fi
     printf 'source_epoch=%s\ntoolchain=%s\n' "$epoch" "$toolchain"
-    printf 'goos=linux\ngoarch=amd64\ngoamd64=v1\ncgo_enabled=0\n'
-    printf 'build_flags=-mod=readonly -trimpath -buildvcs=false -buildmode=exe -ldflags "-X main.releaseVersion=%s"\n' "$version"
+    printf 'goos=%s\ngoarch=%s\n' "$goos" "$goarch"
+    case $goarch in
+        amd64) printf 'goamd64=v1\n' ;;
+        arm64) printf 'goarm64=v8.0\n' ;;
+    esac
+    printf 'cgo_enabled=0\nbuild_flags=-mod=readonly -trimpath -buildvcs=false'
+    printf ' %s' "${target_flags[@]}"
+    printf ' -ldflags "-X main.releaseVersion=%s"\n' "$version"
 } > "$package/PROVENANCE.txt"
 
 (
     cd -- "$package"
     find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
-archive=$name.tar.gz
-tar --format=gnu --sort=name --mtime="@$epoch" --numeric-owner --owner=0 --group=0 \
-    --mode='a=rX,u+w' -C "$work" -cf - "$name" | gzip -n > "$work/$archive"
+archive=$name.$archive_extension
+if [[ $archive_extension == zip ]]; then
+    "$work/artifact" zip "$package" "$work/$archive" "$epoch"
+else
+    tar --format=gnu --sort=name --mtime="@$epoch" --numeric-owner --owner=0 --group=0 \
+        --mode='a=rX,u+w' -C "$work" -cf - "$name" | gzip -n > "$work/$archive"
+fi
 (
     cd -- "$work"
     sha256sum -- "$archive" > "$archive.sha256"

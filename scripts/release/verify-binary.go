@@ -13,18 +13,25 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 )
 
 const (
-	searchQuery = "Offline release check"
-	attachment  = "\x00\x01\xff\r\nOffline attachment\n"
-	desktopJSON = `{
+	searchQuery      = "Offline release check"
+	searchZone       = "America/New_York"
+	exportDir        = "Desktop export é"
+	attachmentName   = "sample attachment.pdf"
+	attachment       = "%PDF-1.7\n\x00\x01\xff\r\nOffline attachment\n"
+	popplerRequired  = "requires Poppler pdftotext on PATH"
+	sessionName      = "gotd.session.default.user.e2d82b69c20f92e586daf09225696352.json" // MD5 of default:41:user:
+	syntheticSession = "invalid synthetic session\n"
+	desktopJSON      = `{
 		"name": "Synthetic channel", "type": "public_channel", "id": 725,
 		"messages": [{"id": 2, "type": "message", "date_unixtime": "123",
-			"text": "` + searchQuery + `", "file": "sample attachment.bin"}]
+			"text": "` + searchQuery + `", "file": "` + attachmentName + `"}]
 	}`
 )
 
@@ -62,7 +69,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 		fmt.Fprintln(diagnostics, "Offline verification failed:", err)
 		return 1
 	}
-	fmt.Fprintf(out, "Offline verification passed for %q (doctor, Desktop import, search, extraction, malformed import).\n", version)
+	fmt.Fprintf(out, "Offline verification passed for %q (doctor, Desktop import, IANA date filtering, missing Poppler, extraction, malformed import).\n", version)
 	return 0
 }
 
@@ -95,7 +102,7 @@ func verifyBinary(ctx context.Context, path, expectedVersion string) (version st
 
 	home := filepath.Join(work, "empty profile")
 	temp := filepath.Join(work, "temp files")
-	export := filepath.Join(work, "Desktop export")
+	export := filepath.Join(work, exportDir)
 	for _, dir := range []string{home, temp, export} {
 		if err := os.Mkdir(dir, 0700); err != nil {
 			return "", err
@@ -149,29 +156,75 @@ func verifyBinary(ctx context.Context, path, expectedVersion string) (version st
 		return "", fmt.Errorf("--version returned %q, want %q", release.Version, expectedVersion)
 	}
 
-	stdout, _, err = invoke(1, "doctor", "--account", "default")
-	if err != nil {
+	checkDoctor := func(want string, args ...string) error {
+		stdout, _, err := invoke(1, append([]string{"doctor", "--account", "default"}, args...)...)
+		if err != nil {
+			return err
+		}
+		var doctor struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(stdout, &doctor); err != nil {
+			return fmt.Errorf("decode doctor output: %w", err)
+		}
+		if doctor.Status != want {
+			return fmt.Errorf("doctor reported %q, want %s", doctor.Status, want)
+		}
+		return nil
+	}
+	if err := checkDoctor("config_missing"); err != nil {
 		return "", err
 	}
-	var doctor struct {
-		Status string `json:"status"`
+	config := filepath.Join(home, "synthetic config.yaml")
+	session := filepath.Join(home, sessionName)
+	if err := os.WriteFile(config, []byte("keychain: false\napp_id: 41\n"), 0600); err != nil {
+		return "", err
 	}
-	if err := json.Unmarshal(stdout, &doctor); err != nil {
-		return "", fmt.Errorf("decode doctor output: %w", err)
+	if err := checkDoctor("session_missing", "--config", config); err != nil {
+		return "", err
 	}
-	if doctor.Status != "config_missing" {
-		return "", fmt.Errorf("doctor reported %q, want config_missing", doctor.Status)
+	if err := os.Mkdir(session, 0700); err != nil {
+		return "", err
+	}
+	if err := checkDoctor("session_unreadable", "--config", config); err != nil {
+		return "", err
+	}
+	if err := os.Remove(session); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(session, []byte(syntheticSession), 0600); err != nil {
+		return "", err
+	}
+	if err := checkDoctor("session_invalid", "--config", config); err != nil {
+		return "", err
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(session, 0000); err != nil {
+			return "", err
+		}
+		// A privileged runner may still read chmod 0000 files.
+		file, err := os.Open(session)
+		switch {
+		case errors.Is(err, os.ErrPermission):
+			if err := checkDoctor("session_unreadable", "--config", config); err != nil {
+				return "", err
+			}
+		case err != nil:
+			return "", err
+		default:
+			file.Close()
+		}
 	}
 
 	input := filepath.Join(export, "result.json")
-	source := filepath.Join(export, "sample attachment.bin")
+	source := filepath.Join(export, attachmentName)
 	if err := os.WriteFile(input, []byte(desktopJSON), 0600); err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(source, []byte(attachment), 0600); err != nil {
 		return "", err
 	}
-	db := filepath.Join(work, "sample archive.sqlite")
+	db := filepath.Join(work, "sample archive é.sqlite")
 	stdout, _, err = invoke(0, "archive", "import", "--db", db, "--source", "desktop", input)
 	if err != nil {
 		return "", err
@@ -189,23 +242,48 @@ func verifyBinary(ctx context.Context, path, expectedVersion string) (version st
 		return "", fmt.Errorf("archive import returned %+v, want one Desktop message and one stored file in channel 725", imported)
 	}
 
-	stdout, _, err = invoke(0, "archive", "search", "--db", db, "--query", searchQuery)
+	// The message at 00:02 UTC on Jan 1 belongs to Dec 31 in New York.
+	type searchHit struct {
+		ChannelID   int64 `json:"channel_id"`
+		MessageID   int64 `json:"message_id"`
+		Extractable bool  `json:"extractable"`
+	}
+	searchDate := func(date string) ([]searchHit, error) {
+		stdout, _, err := invoke(0, "archive", "search", "--db", db, "--query", searchQuery,
+			"--from", date, "--to", date, "--timezone", searchZone)
+		if err != nil {
+			return nil, err
+		}
+		var search struct {
+			Matches []searchHit `json:"matches"`
+		}
+		if err := json.Unmarshal(stdout, &search); err != nil {
+			return nil, fmt.Errorf("decode archive search output: %w", err)
+		}
+		return search.Matches, nil
+	}
+	matches, err := searchDate("1969-12-31")
 	if err != nil {
 		return "", err
 	}
-	var search struct {
-		Matches []struct {
-			ChannelID   int64 `json:"channel_id"`
-			MessageID   int64 `json:"message_id"`
-			Extractable bool  `json:"extractable"`
-		} `json:"matches"`
+	if len(matches) != 1 || matches[0] != (searchHit{ChannelID: 725, MessageID: 2, Extractable: true}) {
+		return "", fmt.Errorf("archive search returned %+v, want one extractable hit for channel 725 message 2", matches)
 	}
-	if err := json.Unmarshal(stdout, &search); err != nil {
-		return "", fmt.Errorf("decode archive search output: %w", err)
+	matches, err = searchDate("1970-01-01")
+	if err != nil {
+		return "", err
 	}
-	if len(search.Matches) != 1 || search.Matches[0].ChannelID != 725 ||
-		search.Matches[0].MessageID != 2 || !search.Matches[0].Extractable {
-		return "", fmt.Errorf("archive search returned %+v, want one extractable hit for channel 725 message 2", search.Matches)
+	if len(matches) != 0 {
+		return "", fmt.Errorf("archive search included the message on the wrong date in %s", searchZone)
+	}
+
+	// The fixture has a PDF header so indexing attempts to find the extractor.
+	_, diagnostic, err := invoke(1, "archive", "index-pdf", "--db", db)
+	if err != nil {
+		return "", err
+	}
+	if !strings.Contains(diagnostic, popplerRequired) {
+		return "", fmt.Errorf("archive index-pdf: want missing Poppler diagnostic, got %q", diagnostic)
 	}
 
 	// Require extraction from the archive after the original file is gone.
@@ -225,7 +303,7 @@ func verifyBinary(ctx context.Context, path, expectedVersion string) (version st
 		return "", err
 	}
 	rejectedDB := filepath.Join(work, "rejected archive.sqlite")
-	_, diagnostic, err := invoke(1, "archive", "import", "--db", rejectedDB, "--source", "desktop", broken)
+	_, diagnostic, err = invoke(1, "archive", "import", "--db", rejectedDB, "--source", "desktop", broken)
 	if err != nil {
 		return "", err
 	}
