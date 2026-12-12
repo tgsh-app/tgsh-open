@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gotd/td/crypto"
 	"github.com/gotd/td/session"
@@ -23,6 +24,15 @@ import (
 
 // NewClient loads one existing file-backed session into memory.
 func NewClient(ctx context.Context, config, account, proxy string, middlewares ...telegram.Middleware) (*telegram.Client, error) {
+	return newClient(ctx, config, account, proxy, 0, middlewares...)
+}
+
+// NewClientWithoutTimedResends puts MTProto's retry timer beyond the command budget.
+func NewClientWithoutTimedResends(ctx context.Context, config, account, proxy string, middlewares ...telegram.Middleware) (*telegram.Client, error) {
+	return newClient(ctx, config, account, proxy, time.Duration(1<<63-1), middlewares...)
+}
+
+func newClient(ctx context.Context, config, account, proxy string, retryInterval time.Duration, middlewares ...telegram.Middleware) (*telegram.Client, error) {
 	acc, path, err := Select(config, account)
 	if err != nil {
 		return nil, err
@@ -45,6 +55,7 @@ func NewClient(ctx context.Context, config, account, proxy string, middlewares .
 		Resolver:       resolver,
 		NoUpdates:      true,
 		Middlewares:    middlewares,
+		RetryInterval:  retryInterval,
 	}
 	if acc.Test {
 		settings.DCList = dcs.Test()

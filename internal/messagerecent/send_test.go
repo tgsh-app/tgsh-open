@@ -16,6 +16,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+	"github.com/tgsh-app/tgsh-open/internal/planfile"
 )
 
 const syntheticText = "Проверка\nsecond line"
@@ -144,14 +145,14 @@ func TestSendPreviewConfirmationAndReplay(t *testing.T) {
 				preview.SavedMessages != (peer.id == 101) {
 				t.Fatalf("unexpected preview: %+v", preview)
 			}
-			root, err := openSendPlan(opts.PlanPath)
+			root, err := planfile.Open(opts.PlanPath)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			digest, err := readPlanRecord(root, sendPlanFile, &plan)
+			digest, err := planfile.Read(root, sendPlanFile, &plan)
 			if err != nil || digest != opts.Confirmation || plan.RandomID == 0 ||
-				!validHex(plan.OperationID, 16) || plan.OperationID != preview.OperationID {
+				!planfile.ValidHex(plan.OperationID, 16) || plan.OperationID != preview.OperationID {
 				t.Fatalf("invalid persisted plan: %+v, %v", plan, err)
 			}
 			result := callSend(t, opts, nil, connect, "confirmed")

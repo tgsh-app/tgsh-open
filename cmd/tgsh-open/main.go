@@ -27,7 +27,7 @@ const usage = `Usage:
   tgsh-open folders collect --db FILE --profile LABEL --account LABEL
                             [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
   tgsh-open folders show --db FILE --profile LABEL
-` + messagesUsage + `
+` + messagesUsage + "\n" + membershipUsage + `
   tgsh-open archive fetch --db FILE --account LABEL --channel USERNAME
                           --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
@@ -93,6 +93,9 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 	}
 	if args[0] == "messages" {
 		return runMessages(ctx, args[1:], out, diagnostics)
+	}
+	if args[0] == "membership" {
+		return runMembership(ctx, args[1:], out)
 	}
 	if args[0] == "archive" {
 		return runArchive(ctx, args[1:], out, diagnostics)

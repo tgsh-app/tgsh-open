@@ -16,6 +16,8 @@ Read up to 100 recent messages in one selected private chat, group, or channel w
 
 Fetch a public channel by username or import an existing export into a local SQLite archive. Search and read its messages and extract attachments offline. [Archive a public channel](#archive-public-channel-history-offline).
 
+Preview, confirm, and verify participation in one channel or group with [`membership join`](#join-one-channel-or-group).
+
 ## Try it with sample data
 
 Build the program from source with Go 1.26 or later.
@@ -154,6 +156,55 @@ confirmation='PASTE_PREVIEW_CONFIRMATION'
 Both texts must differ and contain 1–4096 UTF-8 characters, including any newlines, with at least one non-whitespace character. The command accepts your own plain text without formatting, forwarded content, or media including link previews. The JSON result omits both texts. `--config`, `--proxy` and `--timeout` work as with `messages send`.
 
 Exit 0 means `preview` or `confirmed`. `confirmed` means an exact live read found the replacement at the same `message_id`. Exit 1 covers `stale_text`, permission errors, FloodWait with `retry_after_seconds`, and other refusals or errors. Exit 2 means `uncertain`. After a failed or interrupted edit attempt, rerun the exact confirmation command with the original intact plan. Once the attempt is recorded, that plan only reads the target, even after a crash. The check and the edit are separate Telegram requests, so avoid editing the same message from another client or plan at the same time.
+
+## Join one channel or group
+
+Use an existing gotd/cli user session and the expected owner ID. Choose one test channel or supergroup you are authorized to join. Set `account`, `owner`, `username` and `plan` for the examples below. Use a new plan directory outside the checkout with an existing parent on a local Unix filesystem.
+
+```bash
+./tgsh-open membership join --account "$account" --expect-owner "$owner" \
+  --username "$username" --plan "$plan"
+
+./tgsh-open membership join --account "$account" --expect-owner "$owner" \
+  --username "$username" --plan "$plan" --confirm "$confirmation"
+```
+
+Check the preview's account, `owner_user_id`, username, title, `target.peer_type`, `target.peer_id` and `target.kind`. The preview also reads the selected account's current `membership` in Telegram. An inconclusive read shows `unknown`. Set `confirmation` to the exact preview value. Before any join attempt, confirmation checks the owner, resolves the username again and reads membership again. Keep the plan and all its records intact. The first matching confirmation consumes the plan's write opportunity, including when preflight refuses. Repeating the same command only checks the outcome and current participation.
+
+The output includes `membership` as `member`, `not_member` or `unknown` when checked. `joined` means Telegram verified participation after the recorded attempt, even if the join reply was lost. `already_member` means Telegram verified existing participation. `requested` records Telegram's acknowledgement of a join request. An acknowledged request can later show `joined` after approval. Telegram's self-membership check cannot establish a pending request when the acknowledgement is lost, or tell whether an acknowledged request was later declined. `refused` includes the rejection reason and a wait duration when Telegram supplies one. `uncertain` means the outcome remains unverified. Exit codes are 0 for preview, joined, already member or requested, 1 for refusal or error, and 2 for uncertain. The timeout defaults to 1 minute. `--config`, `--proxy` and `TG_PROXY` work as with `messages send`.
+
+### Join by private invitation
+
+Use the separate `join-invite` command for a private channel, supergroup or basic group. Use a different new plan directory. Save a single HTTPS Telegram invite in an owner-only regular file using an editor, then set `invite_file` to its path. Both current and legacy HTTPS invite links on `t.me` are accepted.
+
+```bash
+./tgsh-open membership join-invite --account "$account" --expect-owner "$owner" \
+  --plan "$plan" --invite-file "$invite_file"
+
+./tgsh-open membership join-invite --account "$account" --expect-owner "$owner" \
+  --plan "$plan" --confirm "$confirmation"
+```
+
+Review the JSON preview. The private plan file contains the re-entry link. Keep it as a secret and pass only the new preview's `confirmation` to the second command. A preview with `identity: "invite_bound"` means Telegram supplied the title and kind and omitted the peer ID. Confirmation rechecks those details using the exact saved link. If Telegram provides a peer ID, the command binds subsequent checks to it. An expired invite or changed target can prevent verification. Paid invitations and joins that require a web view have no continuation in this command.
+
+### Verify with the official app and SQLite
+
+Collect a complete baseline before confirmation and a second complete snapshot after Telegram shows participation. Check that the signed-in account in the official Telegram app matches the expected account. Match the result's peer type and ID against the snapshots. Run the following locally with `db`, `profile`, `before` and `after` set to your database, profile and private snapshot paths.
+
+```bash
+# Before confirmation
+umask 077
+./tgsh-open collect --account "$account" --expect-owner "$owner" > "$before"
+./tgsh-open db import --db "$db" --profile "$profile" --bind-owner "$owner" "$before"
+
+# After the official app shows participation
+./tgsh-open collect --account "$account" --expect-owner "$owner" > "$after"
+./tgsh-open db import --db "$db" --profile "$profile" --bind-owner "$owner" "$after"
+./tgsh-open db snapshots --db "$db" --profile "$profile"
+./tgsh-open db diff --db "$db" --profile "$profile" --from "$before_at" --to "$after_at"
+```
+
+Proceed with the imports after each `collect` exits 0. Use the corresponding `finished_at` values from `db snapshots` for `before_at` and `after_at`. Use `db diff` for the two snapshots of the same profile. A newly observed peer appears in `added`. A peer already visible in both snapshots has no `added` row, even if participation changed. Verify participation in Telegram.
 
 ## Archive public channel history offline
 

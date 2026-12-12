@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/gotd/td/tg"
+	"github.com/tgsh-app/tgsh-open/internal/planfile"
 )
 
 func attemptSend(ctx context.Context, root *os.Root, plan sendPlan, digest string, api *tg.Client, peer tg.InputPeerClass, owner int64) error {
@@ -20,7 +21,7 @@ func attemptSend(ctx context.Context, root *os.Root, plan sendPlan, digest strin
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := writePlanRecord(root, sendIntentFile, intent); err != nil {
+	if _, err := planfile.Write(root, sendIntentFile, intent); err != nil {
 		return err
 	}
 	receipt := sendReceipt{Confirmation: digest}
@@ -42,7 +43,7 @@ func attemptSend(ctx context.Context, root *os.Root, plan sendPlan, digest strin
 			}
 		}
 	}
-	_, err = writePlanRecord(root, sendReceiptFile, receipt)
+	_, err = planfile.Write(root, sendReceiptFile, receipt)
 	return err
 }
 
@@ -73,7 +74,7 @@ func acknowledgedMessage(response tg.UpdatesClass, randomID int64) int {
 
 func verifySend(ctx context.Context, root *os.Root, plan sendPlan, intent sendIntent, dialog sendDialog, result *SendResult) *SendResult {
 	var receipt sendReceipt
-	_, err := readPlanRecord(root, sendReceiptFile, &receipt)
+	_, err := planfile.Read(root, sendReceiptFile, &receipt)
 	if err == nil {
 		if receipt.Confirmation != intent.Confirmation || receipt.MessageID < 0 ||
 			(receipt.MessageID > 0) == (receipt.Reason != "") ||
@@ -87,7 +88,7 @@ func verifySend(ctx context.Context, root *os.Root, plan sendPlan, intent sendIn
 		result.MessageID = receipt.MessageID
 
 		var confirmed sendReceipt
-		_, err := readPlanRecord(root, sendConfirmedFile, &confirmed)
+		_, err := planfile.Read(root, sendConfirmedFile, &confirmed)
 		if err == nil && confirmed == receipt {
 			result.Status = "confirmed"
 			return result
@@ -116,7 +117,7 @@ func verifySend(ctx context.Context, root *os.Root, plan sendPlan, intent sendIn
 			continue
 		}
 		if result.MessageID == row.ID {
-			if _, err := writePlanRecord(root, sendConfirmedFile, receipt); err != nil && !errors.Is(err, os.ErrExist) {
+			if _, err := planfile.Write(root, sendConfirmedFile, receipt); err != nil && !errors.Is(err, os.ErrExist) {
 				return result.fail("uncertain", "history_confirmation_not_saved", nil)
 			}
 			result.Status = "confirmed"
