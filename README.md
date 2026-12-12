@@ -8,7 +8,22 @@
 - Read, send, and edit messages from the account you choose.
 - Work with multiple accounts. See which chats each account can access and manage its chats, groups, and channels.
 
-[Offline quickstart](#try-it-with-sample-data) · [Connect your account](#connect-your-own-account) · [Command reference](#command-reference)
+[Offline quickstart](#try-it-with-sample-data) · [Use with Codex or Claude Code](#use-with-codex-or-claude-code) · [Connect your account](#connect-your-own-account) · [Command reference](#command-reference)
+
+## Use with Codex or Claude Code
+
+Manually copy the whole [`skills/tgsh-open`](skills/tgsh-open/SKILL.md) directory from this checkout into the location for your agent. If the destination already exists, keep your installed copy.
+
+| Agent | Destination | Invoke in chat |
+| --- | --- | --- |
+| Codex | `~/.agents/skills/tgsh-open` | `$tgsh-open` |
+| Claude Code | `~/.claude/skills/tgsh-open` | `/tgsh-open` |
+
+Open the repository in a new agent session with an existing `tgsh-open` binary on `PATH` or at `./tgsh-open`. Invoke the skill and try this prompt.
+
+> Search the bundled `docs/contracts/inventory-v1/examples/a-complete.json` for the title «Клуб». Use only local reads and report the matching folder and typed peer ID.
+
+The expected result is `main`, `peer_type: "chat"`, `peer_id: "733"`. The [agent examples](skills/tgsh-open/references/examples.md) cover saving a folder's history, finding PDFs and selecting an account. [Примеры на русском](skills/tgsh-open/references/examples.ru.md).
 
 ## Try it with sample data
 
