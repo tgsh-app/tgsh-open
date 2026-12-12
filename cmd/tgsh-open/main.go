@@ -41,7 +41,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 	case "doctor":
 		return runDoctor(ctx, args[1:], out)
 	case "account":
-		return runAccount(ctx, args[1:], out)
+		return runAccount(ctx, args[1:], out, diagnostics)
 	case "profile":
 		return runProfile(ctx, args[1:], out)
 	case "db":

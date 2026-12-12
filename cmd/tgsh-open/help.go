@@ -26,6 +26,7 @@ and application ID. Telegram authorization is checked only when connecting.
   tgsh-open account list
   tgsh-open doctor --account default`},
 	{"account connect", accountConnectUsage, accountConnectDetails},
+	{"account login", accountLoginUsage, accountLoginDetails},
 	{"profile add", "  tgsh-open profile add NAME --account LABEL --expect-owner ID [--config FILE]", `Add a local name for an existing file-backed gotd/cli user session.
 The profile records the account label, absolute gotd/cli YAML path and expected
 Telegram user ID. Local checks leave the owner unverified. Run account connect

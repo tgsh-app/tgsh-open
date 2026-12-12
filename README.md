@@ -54,6 +54,36 @@ The search finds the chat named «Клуб». In the comparison, `common` contai
 
 ## Connect your own account
 
+### Sign in with a new QR session
+
+Get your own [Telegram application credentials](https://core.telegram.org/api/obtaining_api_id). You also need the official Telegram app already signed in to the account you want to use.
+
+Prepare JSON with an integer `app_id` and a string `app_hash`. If you use Telegram two-step verification, include the cloud password as a JSON string named `password`. Feed the JSON through a private file or a pipe from a trusted secret source. Keep a file readable only by you (`0600` on Unix, a user-only ACL on Windows), and keep credentials out of shell arguments, shell history and terminal transcripts.
+
+```bash
+cfg="$HOME/.tgsh-open-personal/account.yaml"
+./tgsh-open account login --online --config "$cfg" < "$HOME/telegram-app.json"
+```
+
+Choose a new directory inside a parent you control. The parent must already exist, and the filesystem must support hard links. The command creates a private directory (`0700` on Unix, an ACL for the current Windows user) and the two private files (`0600` on Unix, inheriting the directory ACL on Windows). An existing destination directory is refused, even if empty. On Windows use a filesystem with persistent ACLs, such as NTFS. For file redirection, run the command in `cmd.exe` if your shell does not support redirecting stdin.
+
+Keep stderr attached to an interactive terminal with ANSI and Unicode support and enough space for the QR code. In Telegram, open **Settings → Devices → Link Desktop Device** and scan the code. The code refreshes when it expires. The command has a three-minute budget, and Ctrl+C cancels it. If you already know the Telegram user ID, pass `--expect-owner ID` to require a match. Otherwise, scan with the intended account and check the returned `owner_user_id`. The command verifies the user in Telegram before saving the session and prints JSON with `status: "created"`, `account: "default"`, and the verified ID.
+
+The new YAML contains the application credentials. Keep it together with the session file, outside repositories and shared storage. The optional password is used only for the sign-in. Remove any temporary credentials file you prepared as input. The supplied application pair is enough to sign in without installing `tg`.
+
+Login connects directly when `TG_PROXY` is unset or empty. To use a SOCKS proxy, set `TG_PROXY` to a `socks5://` or `socks5h://` URL with a host and numeric port. An invalid setting stops login before it connects or creates the destination. With a valid setting, all connection attempts use that proxy. The saved YAML omits the supplied proxy details. Keep `TG_PROXY` set for subsequent online commands that need the proxy, such as `account connect --online` and `collect`.
+
+To check the saved session and optionally give it a local profile name, substitute the returned ID below for the fictional `101`.
+
+```bash
+./tgsh-open account connect --account default --config "$cfg" --online --expect-owner 101
+./tgsh-open profile add personal --account default --config "$cfg" --expect-owner 101
+```
+
+The login command rolls back its local files on a normal failure. If it fails or is interrupted after you scan the code, review **Settings → Devices** in Telegram and terminate the new authorization if it appeared. A forced stop can leave part of the newly created directory on disk. Check it before removing its contents or choose a fresh destination for a retry.
+
+### Use an existing file-backed session
+
 If you already have a file-backed user session from gotd/cli v0.12.1, list its labels, then pass the label you want to `doctor`.
 
 ```bash
@@ -86,18 +116,9 @@ The JSON result contains `status` and `next_step`. Only `verified` exits `0` and
 - `app_id_invalid` and `proxy_invalid` identify local application ID and SOCKS5 configuration errors.
 - `session_revoked` indicates that Telegram rejected the session authorization. `flood_wait` includes `retry_after_seconds` and returns immediately. `timeout`, `interrupted`, and `connection_failed` cover other connection failures.
 
-For a first sign-in, install gotd/cli and obtain your Telegram application credentials. On macOS, set `keychain: false` in the `tg` configuration before signing in. [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1) · [Get a Telegram API ID](https://core.telegram.org/api/obtaining_api_id) · [Set up gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start)
-
-```bash
-tg init --app-id YOUR_API_ID --app-hash YOUR_API_HASH
-tg login
-```
-
-Scan the login QR code in Telegram, then run the local checks above.
-
 ## Switch local session profiles
 
-A tgsh-open session profile gives an existing file-backed gotd/cli user session a local name. It stores the gotd/cli account label, an absolute path to the configuration YAML and the expected Telegram user ID as a positive decimal string. The original YAML and session remain the source for credentials and proxy settings. `profile add` checks the local files. The expected owner is supplied by you and stays unverified until an online identity check.
+A tgsh-open session profile gives a file-backed user session a local name. It stores the account label, an absolute path to the configuration YAML and the expected Telegram user ID as a positive decimal string. The YAML and session remain the source for credentials and proxy settings. `profile add` checks the local files. The expected owner is supplied by you and stays unverified until an online identity check.
 
 These examples assume two existing gotd/cli labels and use fictional owner IDs. Replace the IDs and paths with your own. Omit `--config` to bind the usual gotd/cli YAML.
 
@@ -644,7 +665,7 @@ Use `archive export-incremental --db var/kb-example.sqlite --channel 725 --unatt
 
 ## Save your own chat list
 
-After [checking your own session](#connect-your-own-account), save the chat list. This command connects to Telegram using the main `tg` session, called `default` in this example.
+After [checking your own session](#connect-your-own-account), save the chat list. This command connects to Telegram using the session labeled `default`.
 
 ```bash
 (
@@ -654,7 +675,7 @@ After [checking your own session](#connect-your-own-account), save the chat list
 )
 ```
 
-If your `tg` configuration is in a different location, add `--config PATH_TO_CONFIG`. For a second account, pass its name with `--account` and save the output under a different name. Then pass both files to `compare`, as shown above.
+For a session created with `account login` or any configuration outside the standard gotd/cli location, add `--config PATH_TO_CONFIG`. For a second account, pass its label and configuration and save the output under a different name. Then pass both files to `compare`, as shown above.
 
 The saved lists stay on your computer. They contain chat names and IDs. Keep them and your session files outside public repositories. Git already ignores the local `var/` directory.
 
