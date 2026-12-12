@@ -154,7 +154,7 @@ func previewSend(ctx context.Context, input io.Reader, opts SendOptions, path st
 		return result.fail("refused", "dialog_check_failed", err), nil
 	}
 	plan := newSendPlan(path, opts, dialog.target, text)
-	digest, err := saveSendPlan(plan)
+	digest, err := saveMessagePlan(path, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -220,29 +220,34 @@ func applySend(ctx context.Context, root *os.Root, plan sendPlan, digest string,
 }
 
 func (r *SendResult) fail(status, reason string, err error) *SendResult {
-	r.Status, r.Reason = status, reason
+	r.Status = status
+	r.Reason, r.RetryAfterSecs = messageFailure(reason, r.RetryAfterSecs, err)
+	return r
+}
+
+func messageFailure(reason string, wait int64, err error) (string, int64) {
 	if err == nil {
-		return r
+		return reason, wait
 	}
 	switch {
 	case errors.Is(err, gotdconfig.ErrOwnerMismatch):
-		r.Reason = "owner_mismatch"
+		return "owner_mismatch", wait
 	case errors.Is(err, errPeerNotFound):
-		r.Reason = "peer_not_found"
+		return "peer_not_found", wait
 	case errors.Is(err, errScanBound):
-		r.Reason = "dialog_lookup_incomplete"
+		return "dialog_lookup_incomplete", wait
 	case errors.Is(err, errAccessDenied):
-		r.Reason = "access_denied"
+		return "access_denied", wait
 	case errors.Is(err, context.DeadlineExceeded):
-		r.Reason = "timeout"
+		return "timeout", wait
 	case errors.Is(err, context.Canceled):
-		r.Reason = "interrupted"
+		return "interrupted", wait
 	default:
-		if reason, wait := sendRefusal(err); reason != "" {
-			r.Reason, r.RetryAfterSecs = reason, wait
+		if refusal, seconds := sendRefusal(err); refusal != "" {
+			return refusal, seconds
 		}
 	}
-	return r
+	return reason, wait
 }
 
 func sendRefusal(err error) (string, int64) {

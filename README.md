@@ -134,6 +134,27 @@ To cancel a pending plan, use the same account, owner, peer and plan with `--can
 
 If the outcome is uncertain, repeat the confirmation command with the original `--plan "$plan_root/send"` and the same confirmation to check up to 50 recent entries. Once the send intent is recorded, that plan can only be checked. After a lost response, an exact new match can be reported as `candidate_message_id` and still needs manual verification. Each plan covers one plain text to one private dialog. Attachments, groups and paid sending are outside this command.
 
+## Edit one text message
+
+Use the exact ID of a test message you sent in a private `user` dialog. These synthetic IDs illustrate Saved Messages, where the owner and peer IDs are the same. Use a private plan directory outside the checkout on a local Unix filesystem, as with `messages send`.
+
+```bash
+plan_root=$(mktemp -d /tmp/tgsh-edit.XXXXXXXXXX)
+./tgsh-open messages edit --account default --expect-owner 101 --peer-type user \
+  --peer-id 101 --message-id 42 --plan "$plan_root/edit" <<'JSON'
+{"expected_old_text":"Before edit","replacement_text":"After edit"}
+JSON
+
+# Review the owner, peer, ID and both texts in the private plan.json.
+confirmation='PASTE_PREVIEW_CONFIRMATION'
+./tgsh-open messages edit --account default --expect-owner 101 --peer-type user \
+  --peer-id 101 --message-id 42 --plan "$plan_root/edit" --confirm "$confirmation"
+```
+
+Both texts must differ and contain 1–4096 UTF-8 characters, including any newlines, with at least one non-whitespace character. The command accepts your own plain text without formatting, forwarded content, or media including link previews. The JSON result omits both texts. `--config`, `--proxy` and `--timeout` work as with `messages send`.
+
+Exit 0 means `preview` or `confirmed`. `confirmed` means an exact live read found the replacement at the same `message_id`. Exit 1 covers `stale_text`, permission errors, FloodWait with `retry_after_seconds`, and other refusals or errors. Exit 2 means `uncertain`. After a failed or interrupted edit attempt, rerun the exact confirmation command with the original intact plan. Once the attempt is recorded, that plan only reads the target, even after a crash. The check and the edit are separate Telegram requests, so avoid editing the same message from another client or plan at the same time.
+
 ## Archive public channel history offline
 
 Use a separate SQLite file for message history. Fetch from Telegram with an existing [file-backed gotd/cli user session](#save-your-own-chat-list).
