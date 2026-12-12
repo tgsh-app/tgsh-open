@@ -121,13 +121,16 @@ func summarizeCoverage(ctx context.Context, opts CoverageOptions, dates archivec
 			report.Unfinished = append(report.Unfinished, o)
 		case "failed", "cancelled":
 			report.Interrupted = append(report.Interrupted, o)
+		case "complete", "empty":
+			o.Interval = confirmedInterval(o)
+			report.Observations = append(report.Observations, o)
+			if o.Interval != nil && o.Interval.Start < bounds.End && o.Interval.End > bounds.Start {
+				intervals[scope] = append(intervals[scope], archivecalendar.Interval{
+					Start: max(bounds.Start, o.Interval.Start), End: min(bounds.End, o.Interval.End),
+				})
+			}
 		default:
 			report.Observations = append(report.Observations, o)
-		}
-		if (o.Outcome == "complete" || o.Outcome == "empty") && o.Interval != nil {
-			intervals[scope] = append(intervals[scope], archivecalendar.Interval{
-				Start: max(bounds.Start, o.Interval.Start), End: min(bounds.End, o.Interval.End),
-			})
 		}
 	}
 	for scope, confirmed := range intervals {
@@ -160,6 +163,19 @@ func summarizeCoverage(ctx context.Context, opts CoverageOptions, dates archivec
 		report.Days = append(report.Days, d)
 	}
 	return report, nil
+}
+
+func confirmedInterval(o CoverageObservation) *archivecalendar.Interval {
+	if o.Origin != "live" || o.Interval == nil {
+		return o.Interval
+	}
+	// Older attempts also stored the full requested range. Finishing after
+	// midnight cannot establish coverage for time that was open at the start.
+	end := min(o.Interval.End, o.StartedAt)
+	if o.StartedAt == 0 || end <= o.Interval.Start {
+		return nil
+	}
+	return &archivecalendar.Interval{Start: o.Interval.Start, End: end}
 }
 
 func summarizeScope(scope CoverageScope, bounds archivecalendar.Interval, intervals []archivecalendar.Interval) ScopeCoverage {

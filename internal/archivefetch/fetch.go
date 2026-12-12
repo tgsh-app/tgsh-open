@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
@@ -20,6 +21,14 @@ type Options struct {
 	DB, Account, Channel, From, To, Timezone string
 	Config, Proxy, ExpectedOwner             string
 	PeerType, PeerID                         string
+	clock                                    func() time.Time
+}
+
+func (opts Options) now() time.Time {
+	if opts.clock != nil {
+		return opts.clock()
+	}
+	return time.Now()
 }
 
 type runSession func(context.Context, func(context.Context, *tg.Client, int64) error) error
@@ -120,7 +129,7 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 				if err != nil {
 					return err
 				}
-				if err := stage.begin(ctx, opts.DB, scope); err != nil {
+				if err := stage.begin(ctx, opts.DB, scope, opts.now()); err != nil {
 					return err
 				}
 			} else {
@@ -131,7 +140,7 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 				return err
 			}
 		}
-		err := stage.read(ctx, api, peer, opts.DB, scope, name, dates)
+		err := stage.read(ctx, api, peer, opts.DB, scope, name, dates, opts.now)
 		if err != nil && target.id != 0 && target.kind != "user" && tgerr.Is(err, "CHANNEL_PRIVATE", "CHAT_FORBIDDEN", "USER_BANNED_IN_CHANNEL") {
 			err = fmt.Errorf("%w: %w", ErrAccessDenied, err)
 		}

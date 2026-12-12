@@ -59,6 +59,9 @@ func readHistory(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, ow
 	} else if dialog != "" {
 		return 0, errors.New("private history requires a user peer")
 	}
+	if dates.start >= dates.end {
+		return 0, ctx.Err()
+	}
 	req := &tg.MessagesGetHistoryRequest{Peer: peer, OffsetDate: dates.end, Limit: pageSize}
 	lastID, lastDate := 0, math.MaxInt32
 	skipped := 0

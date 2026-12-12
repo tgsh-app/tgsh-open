@@ -106,6 +106,96 @@ func TestUpdateOnlyMissingLocalDay(t *testing.T) {
 	}
 }
 
+func TestUpdateOpenDayAcrossMidnight(t *testing.T) {
+	const yesterday, today, tomorrow = "2026-03-07", "2026-03-08", "2026-03-09"
+	dayEnd := time.Date(2026, 3, 9, 4, 0, 0, 0, time.UTC) // 23-hour day in New York.
+	now := dayEnd.Add(-10 * time.Second)
+	repeatStart := now.Add(2 * time.Second)
+	opts := Options{DB: filepath.Join(t.TempDir(), "archive.sqlite"), Account: "sample",
+		Channel: "sample", From: yesterday, To: tomorrow, Timezone: "America/New_York",
+		clock: func() time.Time { return now }}
+	scope := opts.coverage(channelID, 101)
+	scope.To = yesterday
+	seedEmptyFetch(t, opts.DB, scope)
+
+	var historyEnds []int
+	var secondPost, crossMidnight bool
+	firstDate := int(now.Add(-time.Minute).Unix())
+	run := updateTestSession(t, channelID, scope.OwnerID, func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+		req, ok := in.(*tg.MessagesGetHistoryRequest)
+		if !ok || req.OffsetID != 0 {
+			t.Fatalf("unexpected RPC %+v", in)
+		}
+		historyEnds = append(historyEnds, req.OffsetDate)
+		rows := []tg.MessageClass{post(23, int(dayEnd.Unix()))}
+		if secondPost {
+			rows = append(rows, post(22, int(repeatStart.Unix())))
+		}
+		rows = append(rows, post(21, firstDate), post(20, int(dayEnd.Add(-23*time.Hour).Unix())-1))
+		if crossMidnight {
+			now = dayEnd.Add(time.Second)
+		}
+		out.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: rows}
+		return nil
+	})
+	todayOpts := opts
+	todayOpts.From, todayOpts.To = today, today
+	initialEnd := int(now.Unix()) + 1
+	if fetched, err := fetch(t.Context(), todayOpts, run); err != nil || fetched.Messages != 1 {
+		t.Fatalf("fetch for open day = %+v, %v", fetched, err)
+	}
+	tomorrowOpts := opts
+	tomorrowOpts.From = tomorrow
+	if fetched, err := fetch(t.Context(), tomorrowOpts, run); err != nil || fetched.Messages != 0 ||
+		!slices.Equal(historyEnds, []int{initialEnd}) {
+		t.Fatalf("fetch for future day = %+v, %v, history ends %v", fetched, err, historyEnds)
+	}
+
+	secondPost, crossMidnight = true, true
+	now = repeatStart
+	repeatEnd := int(now.Unix()) + 1
+	result, err := update(t.Context(), opts, run, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkUpdateWindows(t, result, []string{today}, nil, []string{today, tomorrow})
+	scope.To = tomorrow
+	report, err := archivedb.Coverage(t.Context(), opts.DB, scope)
+	if err != nil || len(report.Observations) != 4 || len(report.Days) != 3 || report.Days[0].Status != "confirmed" ||
+		report.Days[1].Status != "need_check" || report.Days[2].Status != "need_check" {
+		t.Fatalf("coverage after crossing midnight = %+v, %v", report, err)
+	}
+	view, err := archivedb.Show(t.Context(), opts.DB, channelID)
+	if err != nil || len(view.Messages) != 2 || view.Messages[0].ID != 21 || view.Messages[1].ID != 22 ||
+		len(view.Messages[0].Observations) != 1 {
+		t.Fatalf("archive after repeat = %+v, %v", view, err)
+	}
+
+	opts.To = today
+	result, err = update(t.Context(), opts, run, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkUpdateWindows(t, result, []string{today}, []string{today}, nil)
+	result, err = update(t.Context(), opts, run, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkUpdateWindows(t, result, nil, nil, nil)
+	if !slices.Equal(historyEnds, []int{initialEnd, repeatEnd, int(dayEnd.Unix())}) {
+		t.Fatalf("history ends = %v", historyEnds)
+	}
+	after, err := archivedb.Coverage(t.Context(), opts.DB, scope)
+	if err != nil || len(after.Observations) != 5 || after.Days[1].Status != "confirmed" {
+		t.Fatalf("coverage after closing the day = %+v, %v", after, err)
+	}
+	for _, before := range report.Observations {
+		if !slices.ContainsFunc(after.Observations, func(o archivedb.CoverageObservation) bool { return o.ID == before.ID }) {
+			t.Fatalf("lost attempt %s after retry", before.ID)
+		}
+	}
+}
+
 func TestUpdateKeepsDayWithMissingPhotoRemaining(t *testing.T) {
 	opts := Options{DB: filepath.Join(t.TempDir(), "archive.sqlite"), Account: "example",
 		Channel: "sample", From: "2026-01-01", To: "2026-01-02", Timezone: "UTC"}
@@ -449,7 +539,11 @@ func seedEmptyFetch(t *testing.T, db string, scope archivedb.CoverageOptions) {
 	if err := os.WriteFile(path, []byte(export), 0600); err != nil {
 		t.Fatal(err)
 	}
-	attempt, err := archivedb.BeginFetch(t.Context(), db, scope)
+	dates, err := parseDates(scope.From, scope.To, scope.Timezone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := archivedb.BeginFetchAt(t.Context(), db, scope, time.Unix(int64(dates.end), 0))
 	if err != nil {
 		t.Fatal(err)
 	}
