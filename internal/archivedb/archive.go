@@ -447,7 +447,7 @@ func ExtractObservation(ctx context.Context, path, value string, out io.Writer) 
 	if err != nil {
 		return err
 	}
-	return extract(ctx, path, archiveTarget{channel: key.channel}, key.message, &key, out)
+	return extract(ctx, path, key.target, key.message, &key, out)
 }
 
 func extract(ctx context.Context, path string, target archiveTarget, message int64, key *observationKey, out io.Writer) error {

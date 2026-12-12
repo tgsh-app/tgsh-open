@@ -96,7 +96,7 @@ func exportObservations(ctx context.Context, tx *sql.Tx, channel int64, bounds a
 		if err != nil {
 			return nil, err
 		}
-		key := observationKey{channel: channel, message: message, source: o.Source, digest: digest}
+		key := observationKey{target: archiveTarget{channel: channel}, message: message, source: o.Source, digest: digest}
 		if missingBlob {
 			return nil, fmt.Errorf("archive is corrupt: stored attachment bytes are missing for %s", key)
 		}
@@ -109,25 +109,48 @@ func exportObservations(ctx context.Context, tx *sql.Tx, channel int64, bounds a
 }
 
 type observationKey struct {
-	channel, message int64
-	source, digest   string
+	target         archiveTarget
+	message        int64
+	source, digest string
 }
 
 func (k observationKey) String() string {
-	return fmt.Sprintf("%s:%d:%d:%s:%s", exportSourceType, k.channel, k.message, k.source, k.digest)
+	identity := string(k.target.dialog)
+	if identity == "" {
+		identity = exportSourceType + ":" + strconv.FormatInt(k.target.channel, 10)
+	}
+	return fmt.Sprintf("%s:%d:%s:%s", identity, k.message, k.source, k.digest)
 }
 
 func parseObservationKey(value string) (observationKey, error) {
-	invalid := errors.New("--observation must be a key from archive export")
+	invalid := errors.New("--observation must be a key from archive export or archive search-pdf")
 	parts := strings.Split(value, ":")
-	if len(parts) != 5 || parts[0] != exportSourceType || (parts[3] != gotd && parts[3] != desktop) || len(parts[4]) != sha256.Size*2 {
+	var key observationKey
+	switch {
+	case len(parts) == 5 && parts[0] == exportSourceType:
+		channel, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || !ValidArchiveID(channel) {
+			return observationKey{}, invalid
+		}
+		key.target.channel = channel
+	case len(parts) == 6:
+		dialog, err := ParseDialogID(strings.Join(parts[:3], ":"))
+		if err != nil {
+			return observationKey{}, invalid
+		}
+		key.target.dialog = dialog
+	default:
 		return observationKey{}, invalid
 	}
-	channel, channelErr := strconv.ParseInt(parts[1], 10, 64)
-	message, messageErr := strconv.ParseInt(parts[2], 10, 64)
-	key := observationKey{channel: channel, message: message, source: parts[3], digest: parts[4]}
+	fields := parts[len(parts)-3:]
+	message, messageErr := strconv.ParseInt(fields[0], 10, 64)
+	key.message, key.source, key.digest = message, fields[1], fields[2]
+	validSource := key.source == gotd || (key.source == desktop && key.target.dialog == "")
+	if !validSource || len(key.digest) != sha256.Size*2 {
+		return observationKey{}, invalid
+	}
 	if _, err := hex.DecodeString(key.digest); err != nil || key.digest != strings.ToLower(key.digest) ||
-		channelErr != nil || messageErr != nil || !ValidArchiveID(channel) || message <= 0 || key.String() != value {
+		messageErr != nil || message <= 0 || key.String() != value {
 		return observationKey{}, invalid
 	}
 	return key, nil

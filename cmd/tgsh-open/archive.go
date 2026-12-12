@@ -17,7 +17,7 @@ import (
 
 func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("archive requires fetch, backfill, update, update-folder, import, coverage, export, show, search, context or extract"))
+		return finish(errors.New("archive requires fetch, backfill, update, update-folder, import, coverage, export, show, search, index-pdf, search-pdf, context or extract"))
 	}
 	switch args[0] {
 	case "fetch", "update", "backfill":
@@ -26,6 +26,8 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		return runArchiveUpdateFolder(ctx, args[1:], out, diagnostics)
 	case "export":
 		return runArchiveExport(ctx, args[1:], out)
+	case "index-pdf", "search-pdf":
+		return runArchivePDF(ctx, args[0], args[1:], out)
 	case "help", "--help", "-h":
 		_, err := io.WriteString(out, usage+archiveExportUsage)
 		return finish(err)
