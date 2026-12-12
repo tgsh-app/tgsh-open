@@ -322,6 +322,27 @@ Use `--channel ID` to search one channel, `--kind photo|document` to filter by a
 
 Context returns `target`, `before`, and `after` as JSON with the same message fields as `show`. Neighbours are the closest archived IDs in that channel, in ascending order. `--before` and `--after` each accept 0 through 50 (default 3). An absent channel or context target produces an error. Search, context, and extract use the existing archive offline.
 
+### Find a phrase inside a saved PDF
+
+Use this when the phrase appears only in the document. Run `index-pdf` on an existing writable archive with Poppler's `pdftotext` on `PATH`. It reads stored PDF bytes, verifies their SHA-256, and writes the text to a cache in the same SQLite file. Repeat indexing after adding PDFs. Cached results are reused by SHA-256.
+
+```bash
+./tgsh-open archive index-pdf --db var/history.sqlite
+./tgsh-open archive search-pdf --db var/history.sqlite --query 'annual reporting threshold'
+```
+
+Each hit includes a snippet, a `message_id`, and either a `channel_id` or a `dialog_id`. A `post_url` is available for channels with an unambiguous public username in the archive. Set `key` to the chosen hit's `observation_key` to read that exact archived message version and save its PDF.
+
+```bash
+key='PASTE_OBSERVATION_KEY_HERE'
+./tgsh-open archive context --db var/history.sqlite --observation "$key"
+./tgsh-open archive extract --db var/history.sqlite --observation "$key" > var/report.pdf
+```
+
+Search runs offline without Poppler and matches literal substrings with case ignored and whitespace collapsed. It searches channels and basic groups by default. Use `--channel ID` for one channel or group, or `--dialog user:OWNER:PEER` for one private dialog. Use the full dialog ID from the archive. Set `--limit N` to cap matching observations (default 50, maximum 500). An archive with no indexed matches returns `{"matches":[]}`.
+
+The index report lists one status per PDF hash. `no_text` means Poppler found no extractable text, as with image-only scans. OCR is outside this feature. Missing Poppler produces an error when extraction is needed. The report flags invalid or restricted PDFs and corrupt archive blobs. Per PDF the limits are 64 MiB input, 8 MiB extracted output, and 30 seconds for extraction.
+
 ### Read archived messages from a local knowledge base
 
 `archive export` reads an existing SQLite archive offline. Supply a numeric channel ID and inclusive local dates in an IANA time zone. This synthetic example uses a confirmed day followed by an unknown day. For your own archive, start at `archive export` with your SQLite file and dates.

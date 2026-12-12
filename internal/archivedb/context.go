@@ -35,7 +35,7 @@ func ContextObservation(ctx context.Context, dbPath, value string, before, after
 	if err != nil {
 		return ContextResult{}, err
 	}
-	return messageContext(ctx, dbPath, archiveTarget{channel: key.channel}, key.message, before, after, &key)
+	return messageContext(ctx, dbPath, key.target, key.message, before, after, &key)
 }
 
 func messageContext(ctx context.Context, dbPath string, target archiveTarget, message int64, before, after int, key *observationKey) (ContextResult, error) {

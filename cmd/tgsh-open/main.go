@@ -51,6 +51,8 @@ const usage = `Usage:
   tgsh-open archive search --db FILE --query TEXT [--channel ID | --dialog user:OWNER:PEER]
                            [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--timezone IANA]
                            [--kind photo|document] [--limit N]
+  tgsh-open archive index-pdf --db FILE
+  tgsh-open archive search-pdf --db FILE --query TEXT [--channel ID | --dialog user:OWNER:PEER] [--limit N]
   tgsh-open archive context --db FILE (--channel ID | --dialog user:OWNER:PEER) --message ID [--before N] [--after N]
   tgsh-open archive extract --db FILE (--channel ID | --dialog user:OWNER:PEER) --message ID
 
