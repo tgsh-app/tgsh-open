@@ -167,7 +167,7 @@ sqlite3 -batch -bail -readonly archive.restored.sqlite \
 
 ## Подключение своего аккаунта Telegram
 
-Для сетевых команд нужны сеть и файловая пользовательская сессия, созданная отдельно с помощью gotd/cli v0.12.1. Установите `tg`, получите собственные Telegram API ID и hash, затем настройте gotd/cli и войдите в аккаунт. Храните файл сессии рядом с YAML. Передайте `--account default` для основной сессии или метку именованной пользовательской сессии. Параметр `--config FILE` задаёт путь к YAML явно. В Linux по умолчанию используется `$XDG_CONFIG_HOME/gotd/gotd.cli.yaml` или `$HOME/.config/gotd/gotd.cli.yaml`. [Настройка gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start) · [Реквизиты приложения Telegram](https://core.telegram.org/api/obtaining_api_id)
+Для сетевых команд нужны сеть и файловая пользовательская сессия. Выполните нативный `account login` со своими Telegram API ID и hash или создайте сессию с помощью gotd/cli v0.12.1. Храните файл сессии рядом с YAML. Передайте `--account default` для основной сессии или метку именованной пользовательской сессии. Параметр `--config FILE` задаёт путь к YAML явно. В Linux по умолчанию используется `$XDG_CONFIG_HOME/gotd/gotd.cli.yaml` или `$HOME/.config/gotd/gotd.cli.yaml`. [Нативный вход по QR](../../README.ru.md#войти-по-qr-и-создать-отдельную-сессию) · [Настройка gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start) · [Реквизиты приложения Telegram](https://core.telegram.org/api/obtaining_api_id)
 
 Кандидат для Windows по умолчанию использует `%APPDATA%\gotd\gotd.cli.yaml`. Кандидаты для macOS используют `$HOME/Library/Application Support/gotd/gotd.cli.yaml`. В macOS задайте `keychain: false` для работы с файловой сессией. Предоставляйте доступ к сессии и конфигурации только нужной учётной записи. На Unix используйте режим `0600` для этих файлов и `0700` для каталога. В Windows ограничьте доступ через ACL NTFS. Команда `doctor` проверяет чтение и локальную корректность сессии. Доступ других пользователей проверяйте отдельно по правам или ACL.
 
@@ -197,3 +197,88 @@ scripts/release/build-linux-amd64.sh "$revision" "$output/rc-windows" windows-am
 Вместо полного идентификатора коммита можно указать существующий тег версии, например `v0.1.0-rc.1` или `refs/tags/v0.1.0-rc.1`. Имя тега начинается с `v` и цифры, далее могут идти буквы ASCII, цифры, точки, подчёркивания, плюсы и дефисы. Сборщик определяет коммит тега и использует имя тега в `--version`. Если передан полный идентификатор, версия имеет вид `commit-<полный идентификатор>`. Сценарий сборки в выбранной ревизии должен совпадать со сценарием в рабочей копии. Для каждого запуска нужен новый выходной каталог внутри существующего каталога.
 
 Повторите сборку с той же ревизией или тегом, целью, патч-версией Go и теми же утилитами GNU, затем сравните архивы через `cmp`. Проверьте состав архива, включая `PROVENANCE.txt`, `MODULES.tsv`, `licenses/` и три файла в `examples/`. Сборщик проверяет статическую линковку ELF для Linux, заголовки PE или Mach-O для кросс-целей, а также параметры цели Go и отсутствие локальных путей сборки для каждого бинарника. Проверку пакета и нативный запуск выполните отдельно на целевой ОС.
+
+## Сборка закрытого кандидата с реквизитами издателя
+
+Публичный релизный процесс и обычная самостоятельная сборка используют только реквизиты пользователя для нативного входа по QR. Отдельная локальная команда собирает закрытый кандидат на Linux с теми же проверками ревизии, цели, версии Go и сведений о лицензиях. Подготовьте защищённый файл вне Git с десятичным ID приложения в первой строке и 32 шестнадцатеричными цифрами хеша во второй. Используйте окончания строк Unix и режим `0600` или `0400`. Две строки также можно подать через канал от доверенного источника. Храните значения вне аргументов команд, переменных окружения, истории команд и записей терминала.
+
+```bash
+revision=$(git rev-parse --verify HEAD)
+scripts/release/build-publisher-candidate.sh "$revision" "$private_dir/candidate" < "$protected_pair_file"
+```
+
+Укажите в `private_dir` существующий закрытый каталог вне рабочей копии, а в `protected_pair_file` путь к входному файлу. Необязательный аргумент цели работает как для обычной сборки. На выходе будет закрытый каталог с исполняемым файлом, сведениями о сборке, списком модулей, уведомлениями о лицензиях и контрольными суммами. Сборщик встраивает данные из временного файла и использует отдельный временный кэш сборки Go. При обычном завершении он удаляет оба. Используйте защищённую временную файловую систему вне рабочей копии и проверьте её после принудительной остановки. Реквизиты можно извлечь из исполняемого файла. Ограничивайте доступ к его копиям и резервным копиям. Значения не попадают в параметры сборки и `PROVENANCE.txt`.
+
+В закрытом кандидате `account login --online --config FILE --publisher` читает со stdin `{}` или JSON с одним полем `password`. Полная корректная пара пользователя, если она указана, всегда имеет приоритет. Неполная или некорректная пара приводит к ошибке до подключения. В YAML сессии издателя сохраняется ID приложения для имени файла сессии, а `app_hash` остаётся пустым. Последующие команды используют сохранённую сессию по действующим правилам YAML и переменных окружения. Чтобы использовать сохранённый ID, оставьте `APP_ID` незаданной. Ограничьте доступ к YAML и файлу сессии. Пароль не записывается в YAML, а `TG_PROXY` работает так же, как при входе со своими реквизитами.
+
+Для проверки используйте только фиктивные значения. Реквизиты издателя для этого режима не выдавались. Включение режима с настоящими реквизитами требует успешного разрешённого прогона с ними и явного разрешения на распространение настроенного файла.
+
+### Офлайн-проверка двух сборок
+
+На Linux amd64 нужны чистая рабочая копия ревизии с обоими сборщиками, Go 1.26.x с подготовленным кэшем модулей и `script` из util-linux для псевдотерминала. Запустите проверку с отключённой сетью. Заведомо неверный `TG_PROXY` останавливает команду после выбора реквизитов и до подключения или записи сессии. Сценарий генерирует фиктивную пару и использует один путь назначения, который должен оставаться свободным.
+
+```bash
+set -euo pipefail
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+revision=$(git rev-parse --verify HEAD)
+export GOENV=off GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off
+
+printf '%s\n' "$(( (1 << 31) - 953 ))" > "$work/pair"
+printf %s 'tgsh-open publisher QR fixture' | sha256sum | cut -c1-32 >> "$work/pair"
+printf '{}\n' > "$work/empty.json"
+printf '{"app_id":1}\n' > "$work/partial.json"
+awk 'NR == 1 { id = $0 - 1 } NR == 2 {
+    printf "{\"app_id\":%d,\"app_hash\":\"%s\"}\n", id, toupper($0)
+}' "$work/pair" > "$work/personal.json"
+
+scripts/release/build-linux-amd64.sh "$revision" "$work/stock" > "$work/stock.log" 2>&1
+scripts/release/build-publisher-candidate.sh "$revision" "$work/private" \
+    < "$work/pair" > "$work/private.log" 2>&1
+tar -xzf "$work/stock/tgsh-open-commit-$revision-linux-amd64.tar.gz" -C "$work"
+stock="$work/tgsh-open-commit-$revision-linux-amd64/tgsh-open"
+candidate="$work/private/tgsh-open"
+(cd "$work/private" && sha256sum --check --strict --quiet SHA256SUMS)
+"$stock" --version > "$work/stock.version"
+"$candidate" --version > "$work/private.version"
+cmp "$work/stock.version" "$work/private.version"
+grep -Fq -- "commit-$revision" "$work/private.version"
+go version -m "$stock" "$candidate" > "$work/build-info"
+
+check_absent() {
+    if "$@"; then
+        printf '%s\n' 'Фиктивный реквизит издателя найден в исходниках или диагностике.' >&2
+        return 1
+    else
+        test "$?" -eq 1
+    fi
+}
+
+probe() {
+    if QR_BIN=$1 QR_INPUT=$2 QR_DEST="$work/new/account.yaml" QR_OPT_IN=$3 \
+        QR_RESULT="$work/result.json" TERM=xterm TG_PROXY=invalid \
+        script -q -e -c 'exec "$QR_BIN" account login --online --config "$QR_DEST" ${QR_OPT_IN:+--publisher} < "$QR_INPUT" > "$QR_RESULT"' \
+        /dev/null < /dev/null > "$work/preflight.log"; then
+        return 1
+    else
+        test "$?" -eq 1
+    fi
+    grep -Fq -- "$4" "$work/preflight.log"
+    test ! -s "$work/result.json"
+    test ! -e "$work/new"
+    check_absent grep -Fq -f "$work/pair" "$work/preflight.log" "$work/result.json"
+}
+
+probe "$stock" "$work/empty.json" yes 'publisher application credentials are unavailable'
+probe "$candidate" "$work/empty.json" '' 'provide a positive'
+probe "$candidate" "$work/partial.json" yes 'provide a positive'
+probe "$candidate" "$work/empty.json" yes 'invalid TG_PROXY'
+probe "$stock" "$work/personal.json" yes 'invalid TG_PROXY'
+check_absent git grep -Fq -f "$work/pair" "$revision" -- .
+check_absent grep -Fq -f "$work/pair" "$work/stock.log" "$work/private.log" "$work/build-info" \
+    "$work/stock.version" "$work/private.version" \
+    "$work/private/PROVENANCE.txt" "$work/private/MODULES.tsv" "$work/private/SHA256SUMS"
+```
+
+В той же офлайн-среде запустите `go test -mod=readonly ./cmd/tgsh-open ./internal/gotdconfig`. Тесты проверяют приоритет пары, валидацию, отсутствие значений в ошибках и запись сессии с имитацией авторизации. Для этих проверок аккаунт Telegram не нужен.

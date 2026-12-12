@@ -8,6 +8,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/gotd/td/telegram/auth/qrlogin"
@@ -17,20 +18,26 @@ import (
 	"rsc.io/qr"
 )
 
-const accountLoginUsage = `  tgsh-open account login --online --config FILE [--expect-owner ID] < CREDENTIALS_JSON`
+const accountLoginUsage = `  tgsh-open account login --online --config FILE [--expect-owner ID] [--publisher] < CREDENTIALS_JSON`
 
-const accountLoginDetails = `Create a separate Telegram user session with your own application credentials.
+const accountLoginDetails = `Create a separate Telegram user session.
 Pass a YAML destination in a new directory and use a terminal for stderr.
 Pass app_id, app_hash and optional password as JSON through redirected stdin.
+In a configured private build, --publisher accepts {} or password-only JSON.
+An explicitly supplied app pair takes priority. Supply both fields together.
 Set TG_PROXY to use a SOCKS5 proxy. The proxy is used only for this run.
 Scan the QR code in Telegram. The attempt has a 3m budget. Ctrl+C cancels it.
 On success, stdout reports the verified owner and the account label default.`
+
+// The private candidate builder embeds this input in its temporary source tree.
+var publisherQRInput string
 
 func runAccountLogin(ctx context.Context, args []string, stdin *os.File, out, diagnostics io.Writer) (int, error) {
 	flags := flag.NewFlagSet("account login", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	config := flags.String("config", "", "YAML file in a new private directory")
 	online := flags.Bool("online", false, "allow Telegram QR sign-in")
+	publisher := flags.Bool("publisher", false, "explicitly select the configured publisher application")
 	var expected string
 	flags.Func("expect-owner", "positive decimal Telegram user ID", func(value string) error {
 		if value == "" {
@@ -44,7 +51,7 @@ func runAccountLogin(ctx context.Context, args []string, stdin *os.File, out, di
 		return writeHelp(out, flags.Name())
 	}
 	if err != nil || flags.NArg() != 0 || !*online || *config == "" {
-		return finish(errors.New("account login requires --online and --config FILE, with optional positive --expect-owner ID"))
+		return finish(errors.New("account login requires --online and --config FILE, with optional positive --expect-owner ID and --publisher"))
 	}
 	terminal, ok := diagnostics.(*os.File)
 	if !ok || !isatty.IsTerminal(terminal.Fd()) {
@@ -58,7 +65,7 @@ func runAccountLogin(ctx context.Context, args []string, stdin *os.File, out, di
 
 	ctx, cancel := context.WithTimeout(ctx, gotdconfig.QRLoginTimeout)
 	defer cancel()
-	creds, err := readQRCredentials(ctx, stdin)
+	creds, err := readQRCredentials(ctx, stdin, *publisher)
 	if err != nil {
 		return finish(err)
 	}
@@ -98,11 +105,12 @@ func runAccountLogin(ctx context.Context, args []string, stdin *os.File, out, di
 }
 
 var (
-	errQRTerminal    = errors.New("account login requires an interactive terminal on stderr with ANSI and Unicode support")
-	errQRCredentials = errors.New("stdin must contain one credentials JSON object with app_id, app_hash and optional password (at most 4096 bytes)")
+	errQRTerminal             = errors.New("account login requires an interactive terminal on stderr with ANSI and Unicode support")
+	errQRCredentials          = errors.New("stdin must contain one credentials JSON object (at most 4096 bytes). Supply app_id and app_hash together, with optional password")
+	errQRPublisherUnavailable = errors.New("publisher application credentials are unavailable in this build")
 )
 
-func readQRCredentials(ctx context.Context, input io.Reader) (gotdconfig.QRCredentials, error) {
+func readQRCredentials(ctx context.Context, input io.Reader, publisher bool) (gotdconfig.QRCredentials, error) {
 	type result struct {
 		creds gotdconfig.QRCredentials
 		err   error
@@ -110,7 +118,7 @@ func readQRCredentials(ctx context.Context, input io.Reader) (gotdconfig.QRCrede
 	ready := make(chan result, 1)
 	// A pipe producer may keep stdin open. Let the CLI exit on cancellation.
 	go func() {
-		creds, err := parseQRCredentials(input)
+		creds, err := parseQRCredentials(input, publisher, publisherQRInput)
 		ready <- result{creds: creds, err: err}
 	}()
 	select {
@@ -121,23 +129,45 @@ func readQRCredentials(ctx context.Context, input io.Reader) (gotdconfig.QRCrede
 	}
 }
 
-func parseQRCredentials(input io.Reader) (gotdconfig.QRCredentials, error) {
+func parseQRCredentials(input io.Reader, publisher bool, publisherInput string) (gotdconfig.QRCredentials, error) {
 	const maxBytes = 4096
 	data, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
 	defer clear(data)
 	if err != nil || len(data) > maxBytes {
 		return gotdconfig.QRCredentials{}, errQRCredentials
 	}
-	var creds gotdconfig.QRCredentials
+	var creds *gotdconfig.QRCredentials
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&creds); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+	if err := decoder.Decode(&creds); err != nil || creds == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
 		return gotdconfig.QRCredentials{}, errQRCredentials
 	}
-	if err := creds.Validate(); err != nil {
-		return gotdconfig.QRCredentials{}, err
+	validationErr := creds.Validate()
+	if validationErr == nil {
+		return *creds, nil
 	}
-	return creds, nil
+	if !publisher {
+		return gotdconfig.QRCredentials{}, validationErr
+	}
+
+	// An explicitly supplied zero, empty string or null still selects user input.
+	var fields struct {
+		AppID   json.RawMessage `json:"app_id"`
+		AppHash json.RawMessage `json:"app_hash"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return gotdconfig.QRCredentials{}, errQRCredentials
+	}
+	if fields.AppID != nil || fields.AppHash != nil {
+		return gotdconfig.QRCredentials{}, validationErr
+	}
+	id, hash, _ := strings.Cut(strings.TrimSuffix(publisherInput, "\n"), "\n")
+	parsed, err := strconv.ParseInt(id, 10, 32)
+	creds.AppID, creds.AppHash, creds.Publisher = int(parsed), hash, true
+	if err != nil || creds.Validate() != nil {
+		return gotdconfig.QRCredentials{}, errQRPublisherUnavailable
+	}
+	return *creds, nil
 }
 
 func qrFrame(token qrlogin.Token) (string, error) {

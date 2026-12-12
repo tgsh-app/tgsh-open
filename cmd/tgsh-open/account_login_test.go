@@ -48,7 +48,7 @@ func TestAccountLoginPreflight(t *testing.T) {
 
 func TestQRCredentialsJSON(t *testing.T) {
 	const valid = `{"app_id":42,"app_hash":"00112233445566778899aabbccddeeff","password":"  synthetic \"secret\"  "}`
-	creds, err := parseQRCredentials(strings.NewReader(valid))
+	creds, err := parseQRCredentials(strings.NewReader(valid), false, "")
 	if err != nil || creds.AppID != 42 || creds.Password != `  synthetic "secret"  ` {
 		t.Fatal("did not preserve valid input")
 	}
@@ -60,10 +60,58 @@ func TestQRCredentialsJSON(t *testing.T) {
 		valid + " " + valid,
 		valid + strings.Repeat(" ", 4096),
 	} {
-		if _, err := parseQRCredentials(strings.NewReader(input)); err == nil ||
+		if _, err := parseQRCredentials(strings.NewReader(input), false, ""); err == nil ||
 			strings.Contains(err.Error(), "synthetic") || strings.Contains(err.Error(), "001122") {
 			t.Fatal("accepted invalid input or disclosed credentials")
 		}
+	}
+}
+
+func TestQRPublisherSelection(t *testing.T) {
+	publisherHash := strings.Repeat("aB", 16)
+	publisherInput := "417\n" + publisherHash + "\n"
+	userHash := strings.Repeat("cD", 16)
+	userInput := `{"app_id":421,"app_hash":"` + userHash + `"}`
+	t.Setenv("APP_ID", "419")
+	t.Setenv("APP_HASH", strings.Repeat("eF", 16))
+	for _, tc := range []struct {
+		name, json, embedded string
+		optIn, wantPublisher bool
+		wantID               int
+		wantHash, wantPass   string
+		wantErr              string
+	}{
+		{name: "publisher", json: `{"password":"synthetic-password"}`, embedded: publisherInput, optIn: true,
+			wantPublisher: true, wantID: 417, wantHash: publisherHash, wantPass: "synthetic-password"},
+		{name: "user on configured build", json: userInput, embedded: publisherInput, wantID: 421, wantHash: userHash},
+		{name: "user overrides publisher", json: userInput, embedded: publisherInput, optIn: true, wantID: 421, wantHash: userHash},
+		{name: "user overrides publisher on stock", json: userInput, optIn: true, wantID: 421, wantHash: userHash},
+		{name: "no automatic publisher", json: `{}`, embedded: publisherInput, wantErr: "provide a positive"},
+		{name: "stock opt in", json: `{}`, optIn: true, wantErr: "unavailable"},
+		{name: "invalid embedded input", json: `{}`, embedded: "417\ninvalid", optIn: true, wantErr: "unavailable"},
+		{name: "no redirected JSON", embedded: publisherInput, optIn: true, wantErr: "one credentials JSON object"},
+		{name: "null document", json: `null`, embedded: publisherInput, optIn: true, wantErr: "one credentials JSON object"},
+		{name: "id alone", json: `{"app_id":421}`, embedded: publisherInput, optIn: true, wantErr: "provide a positive"},
+		{name: "hash alone", json: `{"app_hash":"` + userHash + `"}`, embedded: publisherInput, optIn: true, wantErr: "provide a positive"},
+		{name: "explicit null fields", json: `{"app_id":null,"app_hash":null}`, embedded: publisherInput, optIn: true, wantErr: "provide a positive"},
+		{name: "invalid user hash", json: `{"app_id":421,"app_hash":"synthetic-secret"}`, embedded: publisherInput, optIn: true, wantErr: "provide a positive"},
+		{name: "invalid user type", json: `{"app_id":"synthetic-secret"}`, embedded: publisherInput, optIn: true, wantErr: "one credentials JSON object"},
+		{name: "invalid duplicate type", json: `{"app_id":"synthetic-secret",` + userInput[1:], embedded: publisherInput, optIn: true, wantErr: "one credentials JSON object"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			creds, err := parseQRCredentials(strings.NewReader(tc.json), tc.optIn, tc.embedded)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || strings.Contains(err.Error(), "synthetic") ||
+					strings.Contains(err.Error(), publisherHash) || strings.Contains(err.Error(), userHash) || creds.AppID != 0 || creds.AppHash != "" {
+					t.Fatal("did not reject and redact invalid credentials")
+				}
+				return
+			}
+			if err != nil || creds.AppID != tc.wantID || creds.AppHash != tc.wantHash ||
+				creds.Publisher != tc.wantPublisher || creds.Password != tc.wantPass {
+				t.Fatal("selected the wrong credentials")
+			}
+		})
 	}
 }
 
@@ -73,7 +121,7 @@ func TestQRCredentialsReadCanBeCancelled(t *testing.T) {
 	defer writer.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if creds, err := readQRCredentials(ctx, reader); err == nil || creds.AppID != 0 {
+	if creds, err := readQRCredentials(ctx, reader, false); err == nil || creds.AppID != 0 {
 		t.Fatal("cancellation did not stop reading credentials from an open pipe")
 	}
 }

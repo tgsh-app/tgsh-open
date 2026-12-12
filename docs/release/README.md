@@ -167,7 +167,7 @@ sqlite3 -batch -bail -readonly archive.restored.sqlite \
 
 ## Connect your own Telegram account
 
-Online commands require network access and a file-backed user session created separately with gotd/cli v0.12.1. Install `tg`, obtain your own Telegram API ID and hash, then initialize and sign in with gotd/cli. Keep the session file beside the YAML. Pass `--account default` for the main session or the label of a named user session. Set `--config FILE` to select the YAML explicitly. On Linux the default is `$XDG_CONFIG_HOME/gotd/gotd.cli.yaml` or `$HOME/.config/gotd/gotd.cli.yaml`. [gotd/cli setup](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start) · [Telegram application credentials](https://core.telegram.org/api/obtaining_api_id)
+Online commands require network access and a file-backed user session. Use native `account login` with your own Telegram API ID and hash or create a session with gotd/cli v0.12.1. Keep the session file beside the YAML. Pass `--account default` for the main session or the label of a named user session. Set `--config FILE` to select the YAML explicitly. On Linux the default is `$XDG_CONFIG_HOME/gotd/gotd.cli.yaml` or `$HOME/.config/gotd/gotd.cli.yaml`. [Native QR sign-in](../../README.md#sign-in-with-a-new-qr-session) · [gotd/cli setup](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start) · [Telegram application credentials](https://core.telegram.org/api/obtaining_api_id)
 
 For the Windows candidate the default is `%APPDATA%\gotd\gotd.cli.yaml`. For macOS candidates it is `$HOME/Library/Application Support/gotd/gotd.cli.yaml`. On macOS set `keychain: false` to use a file-backed session. Restrict session and configuration files to the account that needs them. On Unix use owner-only files (mode `0600`) in an owner-only directory (mode `0700`). On Windows use the NTFS ACL to limit access. `doctor` checks readability and local session validity. Check the permissions or ACL separately for access by other users.
 
@@ -197,3 +197,88 @@ scripts/release/build-linux-amd64.sh "$revision" "$output/rc-windows" windows-am
 Pass an existing version tag such as `v0.1.0-rc.1` or `refs/tags/v0.1.0-rc.1` in place of the full commit ID. Tag names start with `v` and a digit, followed by ASCII letters, digits, dots, underscores, plus signs or hyphens. The selected tag is resolved to its commit and used for `--version`. A full commit ID gives `commit-<full ID>`. The selected revision must contain the same builder script as the checkout. Each invocation needs a fresh output directory under an existing parent directory.
 
 Rebuild with the same revision or tag, target, Go patch version and GNU tools, then compare the archives with `cmp`. Review the archive contents, including `PROVENANCE.txt`, `MODULES.tsv`, `licenses/` and the three files under `examples/`. The builder checks static ELF linkage for Linux, PE or Mach-O headers for cross targets, and embedded Go target settings and local build paths for every target. Run the package and native checks separately on the target OS.
+
+## Build a private publisher candidate
+
+The public release workflow and regular self-builds use only personal application credentials for native QR sign-in. A separate local builder prepares a private candidate on Linux with the same revision, target, toolchain and attribution checks. Use a protected file outside Git with the decimal application ID on the first line and a 32-digit hexadecimal application hash on the second line. Use Unix line endings and mode `0600` or `0400`. A trusted producer can also pipe the two lines to stdin. Keep credential values out of shell arguments, environment variables, history and terminal transcripts.
+
+```bash
+revision=$(git rev-parse --verify HEAD)
+scripts/release/build-publisher-candidate.sh "$revision" "$private_dir/candidate" < "$protected_pair_file"
+```
+
+Set `private_dir` to an existing owner-only directory outside the checkout and `protected_pair_file` to the input file. The optional target argument works as for the stock builder. The result is a private directory with the executable, provenance, module inventory, notices and checksums. The builder embeds the input from a temporary file and uses a separate temporary Go build cache. Both normally disappear on exit. Use a protected temporary filesystem outside the checkout and check it after a forced stop. The executable contains recoverable credentials. Treat copies and backups of it as sensitive. The values stay out of build flags and provenance.
+
+With a configured candidate, `account login --online --config FILE --publisher` reads `{}` or password-only JSON from redirected stdin. A complete valid personal pair always wins when provided. An incomplete or invalid pair fails before connecting. The resulting publisher session's YAML retains the application ID for the session filename and leaves `app_hash` empty. Subsequent commands use the saved session through the existing YAML/environment rules. Leave `APP_ID` unset to use the stored ID. Keep the YAML and session file private. The password stays out of YAML, and `TG_PROXY` works as for personal native sign-in.
+
+Use only synthetic values for this check. No publisher credentials have been issued for this mode. Enabling it with real credentials requires a successful authorized run with those credentials and explicit permission to distribute the configured executable.
+
+### Verify the two builds offline
+
+On Linux amd64, use a clean checkout of the revision containing both builders, Go 1.26.x with a prewarmed module cache, and util-linux `script` for a pseudoterminal. Run in a network-disabled environment. The probes set an intentionally invalid `TG_PROXY` so a successful credential selection stops before a connection or session write. They generate a synthetic pair and share the same destination, which must stay absent.
+
+```bash
+set -euo pipefail
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+revision=$(git rev-parse --verify HEAD)
+export GOENV=off GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off
+
+printf '%s\n' "$(( (1 << 31) - 953 ))" > "$work/pair"
+printf %s 'tgsh-open publisher QR fixture' | sha256sum | cut -c1-32 >> "$work/pair"
+printf '{}\n' > "$work/empty.json"
+printf '{"app_id":1}\n' > "$work/partial.json"
+awk 'NR == 1 { id = $0 - 1 } NR == 2 {
+    printf "{\"app_id\":%d,\"app_hash\":\"%s\"}\n", id, toupper($0)
+}' "$work/pair" > "$work/personal.json"
+
+scripts/release/build-linux-amd64.sh "$revision" "$work/stock" > "$work/stock.log" 2>&1
+scripts/release/build-publisher-candidate.sh "$revision" "$work/private" \
+    < "$work/pair" > "$work/private.log" 2>&1
+tar -xzf "$work/stock/tgsh-open-commit-$revision-linux-amd64.tar.gz" -C "$work"
+stock="$work/tgsh-open-commit-$revision-linux-amd64/tgsh-open"
+candidate="$work/private/tgsh-open"
+(cd "$work/private" && sha256sum --check --strict --quiet SHA256SUMS)
+"$stock" --version > "$work/stock.version"
+"$candidate" --version > "$work/private.version"
+cmp "$work/stock.version" "$work/private.version"
+grep -Fq -- "commit-$revision" "$work/private.version"
+go version -m "$stock" "$candidate" > "$work/build-info"
+
+check_absent() {
+    if "$@"; then
+        printf '%s\n' 'Synthetic publisher credential found in source or diagnostics.' >&2
+        return 1
+    else
+        test "$?" -eq 1
+    fi
+}
+
+probe() {
+    if QR_BIN=$1 QR_INPUT=$2 QR_DEST="$work/new/account.yaml" QR_OPT_IN=$3 \
+        QR_RESULT="$work/result.json" TERM=xterm TG_PROXY=invalid \
+        script -q -e -c 'exec "$QR_BIN" account login --online --config "$QR_DEST" ${QR_OPT_IN:+--publisher} < "$QR_INPUT" > "$QR_RESULT"' \
+        /dev/null < /dev/null > "$work/preflight.log"; then
+        return 1
+    else
+        test "$?" -eq 1
+    fi
+    grep -Fq -- "$4" "$work/preflight.log"
+    test ! -s "$work/result.json"
+    test ! -e "$work/new"
+    check_absent grep -Fq -f "$work/pair" "$work/preflight.log" "$work/result.json"
+}
+
+probe "$stock" "$work/empty.json" yes 'publisher application credentials are unavailable'
+probe "$candidate" "$work/empty.json" '' 'provide a positive'
+probe "$candidate" "$work/partial.json" yes 'provide a positive'
+probe "$candidate" "$work/empty.json" yes 'invalid TG_PROXY'
+probe "$stock" "$work/personal.json" yes 'invalid TG_PROXY'
+check_absent git grep -Fq -f "$work/pair" "$revision" -- .
+check_absent grep -Fq -f "$work/pair" "$work/stock.log" "$work/private.log" "$work/build-info" \
+    "$work/stock.version" "$work/private.version" \
+    "$work/private/PROVENANCE.txt" "$work/private/MODULES.tsv" "$work/private/SHA256SUMS"
+```
+
+Run `go test -mod=readonly ./cmd/tgsh-open ./internal/gotdconfig` in the same offline environment to check exact credential precedence, validation, redacted errors and session persistence with a simulated authorization. The probes and tests use no Telegram account.

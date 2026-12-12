@@ -9,6 +9,14 @@ fail() {
 }
 
 usage='Usage: build-linux-amd64.sh FULL_COMMIT_OR_VERSION_TAG NEW_OUTPUT_DIR [linux-amd64|windows-amd64|darwin-arm64|darwin-amd64]'
+private_publisher=false
+if [[ ${1-} == --private-publisher ]]; then
+    set +x
+    private_publisher=true
+    shift
+    umask 077
+    usage='Usage: build-publisher-candidate.sh FULL_COMMIT_OR_VERSION_TAG NEW_OUTPUT_DIR [linux-amd64|windows-amd64|darwin-arm64|darwin-amd64] < PUBLISHER_PAIR_FILE'
+fi
 [[ $# == 2 || $# == 3 ]] || fail "$usage"
 [[ $(uname -s) == Linux ]] || fail 'The release builder requires Linux.'
 target=${3-linux-amd64}
@@ -31,6 +39,19 @@ repo=$(git -C "$(dirname -- "$script")" rev-parse --show-toplevel)
 output_parent=$(cd -- "$(dirname -- "$2")" && pwd -P)
 output=$output_parent/$(basename -- "$2")
 [[ ! -e $output && ! -L $output ]] || fail 'Choose a new output directory.'
+if $private_publisher; then
+    [[ $output_parent != "$repo" && $output_parent != "$repo/"* ]] ||
+        fail 'Keep the private candidate outside the source checkout.'
+    input_fd=/proc/$$/fd/0
+    [[ -f $input_fd || -p $input_fd ]] || fail 'Redirect the publisher pair from a private file or pipe.'
+    input_mode=$(stat -Lc '%a:%u' -- "$input_fd")
+    [[ $input_mode == "400:$EUID" || $input_mode == "600:$EUID" ]] ||
+        fail 'The publisher pair input must be owner-only and owned by the build user.'
+    if [[ -f $input_fd ]]; then
+        input_path=$(readlink -- "$input_fd")
+        [[ $input_path != "$repo/"* ]] || fail 'Keep the publisher pair file outside the source checkout.'
+    fi
+fi
 cd -- "$repo"
 if ! git diff --no-ext-diff --quiet HEAD -- || ! git diff --no-ext-diff --cached --quiet HEAD --; then
     fail 'Commit or set aside tracked changes before building.'
@@ -56,6 +77,11 @@ epoch=$(git show -s --format=%ct "$commit")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd -- "$work" && pwd -P)
+if $private_publisher; then
+    [[ $work != "$repo" && $work != "$repo/"* ]] || fail 'Use a TMPDIR outside the source checkout.'
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+fi
 source=$work/source
 name=tgsh-open-${version}-${target}
 package=$work/$name
@@ -64,9 +90,38 @@ git archive --format=tar "$commit" | tar -xf - -C "$source"
 unexpected=$(find "$source" ! -type d ! -type f -print -quit)
 [[ -z $unexpected ]] || fail 'The source archive must contain only regular files and directories.'
 
-# Keep only the build caches and the selected Go installation from the host.
+if $private_publisher; then
+    (
+        cd -- "$source/cmd/tgsh-open"
+        set -C
+        # A signed 32-bit positive decimal ID, a newline, 32 hex digits and an optional final newline.
+        head -c 45 > publisher-qr-pair.txt
+        [[ $(wc -c < publisher-qr-pair.txt) -le 44 ]] && awk '
+            NR == 1 && $0 ~ /^[1-9][0-9]*$/ && $0 + 0 <= 2147483647 { next }
+            NR == 2 && length($0) == 32 && $0 !~ /[^0-9a-fA-F]/ { next }
+            { exit 1 }
+            END { if (NR != 2) exit 1 }
+        ' publisher-qr-pair.txt || fail 'Expected a positive 32-bit decimal app ID and 32 hexadecimal hash digits on separate lines.'
+        cat > account_login_publisher_embedded.go <<'EOF'
+package main
+
+import _ "embed"
+
+//go:embed publisher-qr-pair.txt
+var embeddedPublisherQRInput string
+
+func init() { publisherQRInput = embeddedPublisherQRInput }
+EOF
+    )
+fi
+
+# Keep the module cache and the selected Go installation from the host.
 modcache=$(GOENV=off GOTOOLCHAIN=local go env GOMODCACHE)
-buildcache=$(GOENV=off GOTOOLCHAIN=local go env GOCACHE)
+if $private_publisher; then
+    buildcache=$work/build-cache
+else
+    buildcache=$(GOENV=off GOTOOLCHAIN=local go env GOCACHE)
+fi
 offline_go() {
     env -i PATH="$PATH" HOME="$work/home" LC_ALL=C TZ=UTC TMPDIR="$work" \
         GOCACHE="$buildcache" GOMODCACHE="$modcache" \
@@ -202,12 +257,21 @@ copy_notices "$goroot/src/vendor" "$go_notices/src/vendor"
     printf 'cgo_enabled=0\nbuild_flags=-mod=readonly -trimpath -buildvcs=false'
     printf ' %s' "${target_flags[@]}"
     printf ' -ldflags "-X main.releaseVersion=%s"\n' "$version"
+    if $private_publisher; then
+        printf 'publisher_qr=enabled\n'
+    fi
 } > "$package/PROVENANCE.txt"
 
 (
     cd -- "$package"
     find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
+if $private_publisher; then
+    mkdir -- "$output"
+    cp -R -- "$package/." "$output/"
+    printf 'Created private publisher candidate directory.\n'
+    exit 0
+fi
 archive=$name.$archive_extension
 if [[ $archive_extension == zip ]]; then
     "$work/artifact" zip "$package" "$work/$archive" "$epoch"
