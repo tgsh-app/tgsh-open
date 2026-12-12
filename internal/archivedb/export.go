@@ -66,7 +66,7 @@ type Observation struct {
 	GroupedID  string      `json:"grouped_id,omitempty"`
 }
 
-func readExport(root *os.Root, name, source string) (export, error) {
+func readExport(root *os.Root, name, source string, live bool) (export, error) {
 	data, _, err := readRegular(root, name, MaxExportBytes, nil)
 	if err != nil {
 		return export{}, fmt.Errorf("read export JSON (limit %d MiB): %w", MaxExportBytes>>20, err)
@@ -99,7 +99,7 @@ func readExport(root *os.Root, name, source string) (export, error) {
 		e.id = raw.ID
 		e.channel = ChannelSource{Source: source, Name: raw.Name}
 	}
-	if e.id <= 0 || strings.TrimSpace(e.channel.Name) == "" || raw.Messages == nil {
+	if !ValidArchiveID(e.id) || (!live && e.id < 0) || strings.TrimSpace(e.channel.Name) == "" || raw.Messages == nil {
 		return export{}, errors.New("export requires a positive channel ID, a channel name and a messages array")
 	}
 	return e, nil

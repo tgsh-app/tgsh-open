@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,11 @@ type Album struct {
 	GroupedID    string  `json:"grouped_id"`
 	MessageIDs   []int64 `json:"message_ids"`
 	Completeness string  `json:"completeness"`
+}
+
+// ValidArchiveID reports whether id can identify a channel or basic chat.
+func ValidArchiveID(id int64) bool {
+	return id != 0 && id != math.MinInt64
 }
 
 func Import(ctx context.Context, path, source, exportPath string) (ImportResult, error) {
@@ -97,12 +103,12 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 		return ImportResult{}, fmt.Errorf("open export directory: %w", err)
 	}
 	defer root.Close()
-	e, err := readExport(root, filepath.Base(exportPath), coverage.Source)
+	live := coverage.Origin == "live"
+	e, err := readExport(root, filepath.Base(exportPath), coverage.Source, live)
 	if err != nil {
 		return ImportResult{}, err
 	}
 	header := Window{From: e.channel.From, To: e.channel.To, Timezone: e.channel.Timezone}
-	live := coverage.Origin == "live"
 	if live && (coverage.ChannelID != e.id || coverage.Window != header) {
 		return ImportResult{}, errors.New("staged export does not match the verified fetch scope")
 	}
@@ -237,8 +243,8 @@ func writeMessage(ctx context.Context, tx *sql.Tx, channel, id int64, o Observat
 }
 
 func Show(ctx context.Context, path string, channel int64) (View, error) {
-	if strings.TrimSpace(path) == "" || channel <= 0 {
-		return View{}, errors.New("archive show requires --db FILE and a positive --channel ID")
+	if strings.TrimSpace(path) == "" || !ValidArchiveID(channel) {
+		return View{}, errors.New("archive show requires --db FILE and an archive ID in --channel")
 	}
 	view := View{ChannelID: channel, ChannelSources: []ChannelSource{}, Messages: []Message{}}
 	err := transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
@@ -327,7 +333,7 @@ func observationColumns(ctx context.Context, tx *sql.Tx, textColumn string) (str
 		return "", err
 	}
 	media := "grouped_id, media_id, rendition, unsupported_type"
-	if version < schemaVersion {
+	if version < mediaVersion {
 		media = "'', '', '', ''"
 	}
 	return "source, date, " + textColumn + ", " + attachmentColumns + ", " + media, nil
@@ -391,11 +397,11 @@ func ExtractObservation(ctx context.Context, path, value string, out io.Writer) 
 }
 
 func extract(ctx context.Context, path string, channel, message int64, key *observationKey, out io.Writer) error {
-	if strings.TrimSpace(path) == "" || channel <= 0 || message <= 0 {
+	if strings.TrimSpace(path) == "" || !ValidArchiveID(channel) || message <= 0 {
 		if key != nil {
 			return errors.New("archive extract --observation requires --db FILE")
 		}
-		return errors.New("archive extract requires --db FILE and positive --channel and --message IDs")
+		return errors.New("archive extract requires --db FILE, an archive ID in --channel and a positive --message ID")
 	}
 	args := []any{channel, message}
 	filter := ""

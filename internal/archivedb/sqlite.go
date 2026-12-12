@@ -18,14 +18,16 @@ import (
 const (
 	applicationID = 0x54474152 // TGAR
 	legacyVersion = 1
-	schemaVersion = 3
+	mediaVersion  = 3
+	schemaVersion = 4
 )
 
-const schema = `
-CREATE TABLE channels (
-    id INTEGER PRIMARY KEY CHECK (id > 0)
-) STRICT;
+// Archive IDs retain the original positive channel IDs and use -id for basic chats.
+const archiveIDColumn = ` (id INTEGER PRIMARY KEY CHECK (id != 0 AND id > -9223372036854775808)) STRICT;`
 
+const schema = `CREATE TABLE channels` + archiveIDColumn + archiveTables
+
+const archiveTables = `
 CREATE TABLE channel_sources (
     channel_id INTEGER NOT NULL REFERENCES channels(id),
     source TEXT NOT NULL CHECK (source IN ('gotd', 'desktop')),
@@ -69,6 +71,14 @@ ALTER TABLE message_observations ADD COLUMN grouped_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE message_observations ADD COLUMN media_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE message_observations ADD COLUMN rendition TEXT NOT NULL DEFAULT '';
 ALTER TABLE message_observations ADD COLUMN unsupported_type TEXT NOT NULL DEFAULT '';
+`
+
+// Rebuild only the parent table. Its children keep their existing IDs and references.
+const peerSchema = `
+CREATE TABLE channels_new` + archiveIDColumn + `
+INSERT INTO channels_new SELECT id FROM channels;
+DROP TABLE channels;
+ALTER TABLE channels_new RENAME TO channels;
 `
 
 func openDB(path, mode string, immutable bool) (*sql.DB, error) {
@@ -137,7 +147,27 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 		return err
 	}
 	defer db.Close()
-	tx, err := db.BeginTx(ctx, nil)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	checkForeignKeys := false
+	if mode == "rw" && !initialize {
+		version, err := readSchemaVersion(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if version < schemaVersion {
+			// SQLite requires disabling enforcement before the transaction
+			// to rebuild a referenced table. This connection is private.
+			if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+				return err
+			}
+			checkForeignKeys = true
+		}
+	}
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -157,15 +187,29 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 				return err
 			}
 		}
-		if mode == "rw" && version < schemaVersion {
+		if mode == "rw" && version < mediaVersion {
+			if _, err := tx.ExecContext(ctx, mediaSchema); err != nil {
+				return err
+			}
+		}
+		if checkForeignKeys && version < schemaVersion {
 			identity := fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)
-			if _, err := tx.ExecContext(ctx, mediaSchema+identity); err != nil {
+			if _, err := tx.ExecContext(ctx, peerSchema+identity); err != nil {
 				return err
 			}
 		}
 	}
 	if err := work(tx); err != nil {
 		return err
+	}
+	if checkForeignKeys {
+		var orphaned bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&orphaned); err != nil {
+			return err
+		}
+		if orphaned {
+			return errors.New("archive migration found invalid foreign keys")
+		}
 	}
 	return tx.Commit()
 }

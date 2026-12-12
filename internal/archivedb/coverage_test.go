@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const legacySchema = `CREATE TABLE channels (id INTEGER PRIMARY KEY CHECK (id > 0)) STRICT;` + archiveTables
+
 func TestLegacyCoverageMigration(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -21,7 +23,7 @@ func TestLegacyCoverageMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_, err = conn.Exec(schema + fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = 1;", applicationID) + `
+	_, err = conn.Exec(legacySchema + fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = 1;", applicationID) + `
 		INSERT INTO channels VALUES (741);
 		INSERT INTO channel_sources VALUES
 		    (741, 'gotd', 'example', '2026-04-14', '2026-04-14', 'Asia/Novosibirsk'),

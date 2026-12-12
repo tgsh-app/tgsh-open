@@ -35,8 +35,8 @@ type ExportObservation struct {
 
 // Export reads the observations and coverage for a channel from one snapshot.
 func Export(ctx context.Context, path string, channel int64, window Window) (ArchiveExport, error) {
-	if strings.TrimSpace(path) == "" || channel <= 0 {
-		return ArchiveExport{}, errors.New("archive export requires --db FILE and a positive --channel ID")
+	if strings.TrimSpace(path) == "" || !ValidArchiveID(channel) {
+		return ArchiveExport{}, errors.New("archive export requires --db FILE and an archive ID in --channel")
 	}
 	dates, err := window.parse()
 	if err != nil {
@@ -127,7 +127,7 @@ func parseObservationKey(value string) (observationKey, error) {
 	message, messageErr := strconv.ParseInt(parts[2], 10, 64)
 	key := observationKey{channel: channel, message: message, source: parts[3], digest: parts[4]}
 	if _, err := hex.DecodeString(key.digest); err != nil || key.digest != strings.ToLower(key.digest) ||
-		channelErr != nil || messageErr != nil || channel <= 0 || message <= 0 || key.String() != value {
+		channelErr != nil || messageErr != nil || !ValidArchiveID(channel) || message <= 0 || key.String() != value {
 		return observationKey{}, invalid
 	}
 	return key, nil

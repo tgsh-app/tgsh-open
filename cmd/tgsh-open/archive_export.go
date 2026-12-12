@@ -21,7 +21,7 @@ func runArchiveExport(ctx context.Context, args []string, out io.Writer) (int, e
 	flags := flag.NewFlagSet("archive export", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	path := flags.String("db", "", "local archive SQLite file")
-	channel := flags.String("channel", "", "positive decimal channel ID")
+	channel := flags.String("channel", "", "signed decimal archive ID")
 	var window archivedb.Window
 	archiveWindowFlags(flags, &window)
 	if err := flags.Parse(args); err != nil {
@@ -34,7 +34,7 @@ func runArchiveExport(ctx context.Context, args []string, out io.Writer) (int, e
 	if flags.NArg() != 0 {
 		return finish(errors.New("archive export accepts flags only"))
 	}
-	id, err := archiveID(*channel, "--channel")
+	id, err := archiveReadID(*channel)
 	if err != nil {
 		return finish(err)
 	}
