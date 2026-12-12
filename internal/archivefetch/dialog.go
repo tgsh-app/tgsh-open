@@ -15,6 +15,7 @@ import (
 var ErrAccessDenied = errors.New("archive peer access denied")
 
 var errIncompleteScan = errors.New("dialog lookup incomplete")
+var errDialogAbsent = errors.New("is absent from the selected account's dialogs")
 
 const maxDialogPages = 20 // Per physical folder, plus pinned dialogs.
 
@@ -38,8 +39,8 @@ func (opts Options) dialogTarget(ctx context.Context) (dialogPeer, dateRange, er
 	if opts.Channel != "" {
 		return dialogPeer{}, dateRange{}, errors.New("--channel cannot be combined with --peer-type or --peer-id")
 	}
-	if opts.PeerType != "channel" && opts.PeerType != "chat" || !inventory.ValidID(opts.PeerID) {
-		return dialogPeer{}, dateRange{}, errors.New("archive fetch requires --peer-type channel|chat and a positive decimal --peer-id")
+	if opts.PeerType != "channel" && opts.PeerType != "chat" && opts.PeerType != "user" || !inventory.ValidID(opts.PeerID) {
+		return dialogPeer{}, dateRange{}, errors.New("archive fetch requires --peer-type channel|chat|user and a positive decimal --peer-id")
 	}
 	if strings.TrimSpace(opts.DB) == "" || strings.TrimSpace(opts.Account) == "" || opts.ExpectedOwner == "" {
 		return dialogPeer{}, dateRange{}, errors.New("typed archive fetch requires --db, --account and --expect-owner")
@@ -50,6 +51,9 @@ func (opts Options) dialogTarget(ctx context.Context) (dialogPeer, dateRange, er
 }
 
 func resolveDialog(ctx context.Context, api *tg.Client, target dialogPeer, owner int64) (tg.InputPeerClass, error) {
+	if target == (dialogPeer{"user", owner}) {
+		return &tg.InputPeerSelf{}, nil
+	}
 	var seen [2]map[dialogPeer]struct{}
 	for folder := range seen {
 		res, err := api.MessagesGetPinnedDialogs(ctx, folder)
@@ -79,7 +83,7 @@ func resolveDialog(ctx context.Context, api *tg.Client, target dialogPeer, owner
 	if incomplete != nil {
 		return nil, incomplete
 	}
-	return nil, fmt.Errorf("%w: %s is absent from the selected account's dialogs", ErrAccessDenied, target)
+	return nil, fmt.Errorf("%w: %s %w", ErrAccessDenied, target, errDialogAbsent)
 }
 
 type dialogPage struct {
@@ -221,10 +225,17 @@ func (p dialogPage) input(key dialogPeer, owner int64) (tg.InputPeerClass, bool)
 		if key.id == owner {
 			return &tg.InputPeerSelf{}, false
 		}
+		var input *tg.InputPeerUser
 		for _, raw := range p.users {
 			if u, ok := raw.(*tg.User); ok && u != nil && u.ID == key.id && !u.Min && u.AccessHash != 0 {
-				return &tg.InputPeerUser{UserID: key.id, AccessHash: u.AccessHash}, false
+				if input != nil && input.AccessHash != u.AccessHash {
+					return nil, false
+				}
+				input = &tg.InputPeerUser{UserID: key.id, AccessHash: u.AccessHash}
 			}
+		}
+		if input != nil {
+			return input, false
 		}
 		return nil, false
 	}

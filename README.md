@@ -171,7 +171,7 @@ Fetch saves plain text, the largest downloadable photo, and the primary document
 
 ### Fetch by saved peer ID
 
-Copy `peer_type`, `peer_id`, and `owner_user_id` from the saved inventory for the selected account. Use `channel` for broadcast channels and supergroups and `chat` for basic groups. The session owner must match `--expect-owner`. Lookup checks pinned dialogs and up to 20 pages of 100 other dialogs per main and archived list. It reads through the selected dialog without joining or following migrations. An absent dialog or denied access exits with status 3. An owner mismatch, incomplete lookup, or invalid history response exits with status 1.
+Copy `peer_type`, `peer_id`, and `owner_user_id` from the saved inventory for the selected account. Use `channel` for broadcast channels and supergroups, `chat` for basic groups, and `user` for private dialogs. The session owner must match `--expect-owner`. Lookup checks pinned dialogs and up to 20 pages of 100 other dialogs per main and archived list. It reads through the selected dialog without joining or following migrations. An absent dialog or denied access exits with status 3. An owner mismatch, incomplete lookup, or invalid history response exits with status 1.
 
 ```bash
 ./tgsh-open archive fetch --db var/history.sqlite --account default --expect-owner 101 \
@@ -183,7 +183,29 @@ Copy `peer_type`, `peer_id`, and `owner_user_id` from the saved inventory for th
 ./tgsh-open archive extract --db var/history.sqlite --channel -725 --message 42 > var/group-file.bin
 ```
 
-These IDs are synthetic. For offline commands, pass the returned `channel_id` to `--channel`. It is the positive inventory ID for a channel or supergroup and the negative inventory ID for a basic group. Coverage records the account, verified owner, and requested window. For a second owner fetching the same basic group, use a separate SQLite file because message IDs in basic groups are account-local. To compare with an independent export, use `archive export` over the same dates and time zone and compare message IDs, timestamps, and hashes of the corresponding photo rendition or primary document.
+These IDs are synthetic. For offline channel and group commands, pass the returned `channel_id` to `--channel`. It is the positive inventory ID for a channel or supergroup and the negative inventory ID for a basic group. Coverage records the account, verified owner, and requested window. For a second owner fetching the same basic group, use a separate SQLite file because message IDs in basic groups are account-local. To compare with an independent export, use `archive export` over the same dates and time zone and compare message IDs, timestamps, and hashes of the corresponding photo rendition or primary document.
+
+### Archive a private dialog
+
+Use the returned `dialog_id` (`user:OWNER:PEER`) with `--dialog` for offline commands. Both owners can use the same SQLite file, even when the peer and message IDs match. For Saved Messages, supply the verified owner's ID as the peer ID.
+
+```bash
+mkdir -p var
+./tgsh-open archive fetch --db var/history.sqlite --account default --expect-owner 101 \
+  --peer-type user --peer-id 725 --from 2026-01-01 --to 2026-01-07 --timezone UTC
+./tgsh-open archive fetch --db var/history.sqlite --account second --expect-owner 102 \
+  --peer-type user --peer-id 725 --from 2026-01-01 --to 2026-01-07 --timezone UTC
+./tgsh-open archive show --db var/history.sqlite --dialog user:101:725
+./tgsh-open archive context --db var/history.sqlite --dialog user:101:725 --message 42
+./tgsh-open archive search --db var/history.sqlite --dialog user:102:725 --query 'sample'
+./tgsh-open archive coverage --db var/history.sqlite --dialog user:101:725 \
+  --from 2026-01-01 --to 2026-01-07 --timezone UTC
+./tgsh-open archive extract --db var/history.sqlite --dialog user:101:725 --message 42 > var/private-file.bin
+```
+
+Repeat the same fetch to reread the dates. Identical message observations are stored once, and coverage records each attempt. Offline results show the source and user provenance with `owner_id`, `participant_id`, `sender_id`, and `direction`. Coverage distinguishes a successful `empty` window from `absent` in the session's dialogs or `access_denied` during history reading. The latter two leave the dates unconfirmed.
+
+Private archiving covers ordinary cloud dialogs and the main Saved Messages history. Secret Chats, Saved Messages subdialog selection, private Desktop imports, and private `archive export`, `update`, and `backfill` are outside this scope. Photos and primary documents use the same 64 MiB limit as channel fetches. The first write migrates an older archive. Use the updated binary to read the migrated file.
 
 ### Read albums and recover selected files
 

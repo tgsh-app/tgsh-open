@@ -18,6 +18,7 @@ const maxSearchLimit = 500
 type SearchOptions struct {
 	Query    string
 	Channel  int64
+	DialogID DialogID
 	From     string
 	To       string
 	Timezone string
@@ -30,15 +31,17 @@ type SearchResult struct {
 }
 
 type SearchHit struct {
-	ChannelID     int64          `json:"channel_id"`
-	MessageID     int64          `json:"message_id"`
-	Date          int64          `json:"date"`
-	Media         string         `json:"media,omitempty"`
-	Attachment    *Attachment    `json:"attachment,omitempty"`
-	Extractable   bool           `json:"extractable"`
-	TextMatch     *TextMatch     `json:"text_match,omitempty"`
-	FilenameMatch *FilenameMatch `json:"filename_match,omitempty"`
-	PostURL       string         `json:"post_url,omitempty"`
+	ChannelID     int64           `json:"channel_id,omitempty"`
+	DialogID      DialogID        `json:"dialog_id,omitempty"`
+	MessageID     int64           `json:"message_id"`
+	Date          int64           `json:"date"`
+	Media         string          `json:"media,omitempty"`
+	Attachment    *Attachment     `json:"attachment,omitempty"`
+	Extractable   bool            `json:"extractable"`
+	TextMatch     *TextMatch      `json:"text_match,omitempty"`
+	FilenameMatch *FilenameMatch  `json:"filename_match,omitempty"`
+	PostURL       string          `json:"post_url,omitempty"`
+	Provenance    *UserProvenance `json:"provenance,omitempty"`
 }
 
 type TextMatch struct {
@@ -62,8 +65,10 @@ func Search(ctx context.Context, dbPath string, opts SearchOptions) (SearchResul
 	if opts.Limit < 1 || opts.Limit > maxSearchLimit {
 		return SearchResult{}, fmt.Errorf("--limit must be between 1 and %d", maxSearchLimit)
 	}
-	if opts.Channel != 0 && !ValidArchiveID(opts.Channel) {
-		return SearchResult{}, errors.New("--channel must be a signed decimal archive ID")
+	target := archiveTarget{channel: opts.Channel, dialog: opts.DialogID}
+	filtered := opts.Channel != 0 || opts.DialogID != ""
+	if filtered && !target.valid() {
+		return SearchResult{}, errors.New("archive search accepts one archive ID in --channel or --dialog")
 	}
 	if opts.Kind != "" && opts.Kind != "photo" && opts.Kind != "document" {
 		return SearchResult{}, errors.New("--kind must be photo or document")
@@ -79,8 +84,8 @@ func Search(ctx context.Context, dbPath string, opts SearchOptions) (SearchResul
 
 	var result SearchResult
 	err = transaction(ctx, dbPath, "ro", false, func(tx *sql.Tx) error {
-		if opts.Channel != 0 {
-			if err := requireChannel(ctx, tx, opts.Channel); err != nil {
+		if filtered {
+			if err := requireTarget(ctx, tx, target); err != nil {
 				return err
 			}
 		}
@@ -100,9 +105,11 @@ func Search(ctx context.Context, dbPath string, opts SearchOptions) (SearchResul
 func findMatches(ctx context.Context, tx *sql.Tx, opts SearchOptions, dates searchDates, pattern *regexp.Regexp) ([]SearchHit, error) {
 	var where []string
 	var args []any
-	if opts.Channel != 0 {
+	if opts.Channel != 0 || opts.DialogID != "" {
 		where = append(where, "channel_id = ?")
-		args = append(args, opts.Channel)
+		args = append(args, (archiveTarget{channel: opts.Channel, dialog: opts.DialogID}).key())
+	} else {
+		where = append(where, "typeof(channel_id) = 'integer'")
 	}
 	if opts.Kind != "" {
 		where = append(where, "media = ?")
@@ -124,9 +131,7 @@ func findMatches(ctx context.Context, tx *sql.Tx, opts SearchOptions, dates sear
 	}
 	query := `SELECT channel_id, message_id, source, date, text, media, file_status, original_name, file_path
 		FROM message_observations`
-	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
-	}
+	query += " WHERE " + strings.Join(where, " AND ")
 	rows, err := tx.QueryContext(ctx, query+" ORDER BY channel_id, message_id, "+observationOrder, args...)
 	if err != nil {
 		return nil, err
@@ -136,19 +141,24 @@ func findMatches(ctx context.Context, tx *sql.Tx, opts SearchOptions, dates sear
 	hits := []SearchHit{}
 	var hit SearchHit
 	for rows.Next() {
-		var channel, message, date int64
+		var key any
+		var message, date int64
 		var source, text, media, status, name, file string
-		if err := rows.Scan(&channel, &message, &source, &date, &text, &media, &status, &name, &file); err != nil {
+		if err := rows.Scan(&key, &message, &source, &date, &text, &media, &status, &name, &file); err != nil {
 			return nil, err
 		}
-		if hit.ChannelID != channel || hit.MessageID != message {
+		target, err := readTarget(key)
+		if err != nil {
+			return nil, err
+		}
+		if hit.ChannelID != target.channel || hit.DialogID != target.dialog || hit.MessageID != message {
 			if hit.TextMatch != nil || hit.FilenameMatch != nil {
 				hits = append(hits, hit)
 				if len(hits) == opts.Limit {
 					break
 				}
 			}
-			hit = SearchHit{ChannelID: channel, MessageID: message}
+			hit = SearchHit{ChannelID: target.channel, DialogID: target.dialog, MessageID: message}
 		}
 		if !dates.includes(date) {
 			continue
@@ -231,7 +241,8 @@ func describeHits(ctx context.Context, tx *sql.Tx, hits []SearchHit) error {
 	var username string
 	for i := range hits {
 		hit := &hits[i]
-		rows, err := stmt.QueryContext(ctx, hit.ChannelID, hit.MessageID)
+		target := archiveTarget{channel: hit.ChannelID, dialog: hit.DialogID}
+		rows, err := stmt.QueryContext(ctx, target.key(), hit.MessageID)
 		if err != nil {
 			return err
 		}
@@ -247,6 +258,10 @@ func describeHits(ctx context.Context, tx *sql.Tx, hits []SearchHit) error {
 		hit.Extractable = message.Attachment != nil && message.Attachment.Status == stored
 		if err := requireStoredAttachment(ctx, tx, message.Attachment); err != nil {
 			return err
+		}
+		if hit.DialogID != "" {
+			hit.Provenance = message.Observations[0].Provenance
+			continue
 		}
 		if currentChannel != hit.ChannelID {
 			username, err = channelUsername(ctx, tx, hit.ChannelID)

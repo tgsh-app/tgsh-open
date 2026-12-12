@@ -16,14 +16,15 @@ import (
 )
 
 type ImportResult struct {
-	ChannelID        int64  `json:"channel_id"`
-	Source           string `json:"source"`
-	Messages         int    `json:"messages"`
-	SkippedService   int    `json:"skipped_service_messages"`
-	StoredFiles      int    `json:"stored_files"`
-	OmittedFiles     int    `json:"omitted_files"`
-	MissingFiles     int    `json:"missing_files"`
-	UnsupportedFiles int    `json:"unsupported_files,omitempty"`
+	ChannelID        int64    `json:"channel_id,omitempty"`
+	DialogID         DialogID `json:"dialog_id,omitempty"`
+	Source           string   `json:"source"`
+	Messages         int      `json:"messages"`
+	SkippedService   int      `json:"skipped_service_messages"`
+	StoredFiles      int      `json:"stored_files"`
+	OmittedFiles     int      `json:"omitted_files"`
+	MissingFiles     int      `json:"missing_files"`
+	UnsupportedFiles int      `json:"unsupported_files,omitempty"`
 }
 
 func (r ImportResult) HasUnavailableFiles() bool {
@@ -40,8 +41,10 @@ type Message struct {
 }
 
 type View struct {
-	ChannelID      int64           `json:"channel_id"`
-	ChannelSources []ChannelSource `json:"channel_sources"`
+	ChannelID      int64           `json:"channel_id,omitempty"`
+	DialogID       DialogID        `json:"dialog_id,omitempty"`
+	ChannelSources []ChannelSource `json:"channel_sources,omitempty"`
+	DialogSources  []ChannelSource `json:"dialog_sources,omitempty"`
 	Messages       []Message       `json:"messages"`
 	Albums         []Album         `json:"albums,omitempty"`
 }
@@ -91,7 +94,9 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 	var parse func(json.RawMessage) (int64, Observation, error)
 	switch coverage.Source {
 	case gotd:
-		parse = parseGotd
+		parse = func(raw json.RawMessage) (int64, Observation, error) {
+			return parseGotd(raw, coverage.DialogID)
+		}
 	case desktop:
 		parse = parseDesktop
 	default:
@@ -109,19 +114,20 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 		return ImportResult{}, err
 	}
 	header := Window{From: e.channel.From, To: e.channel.To, Timezone: e.channel.Timezone}
-	if live && (coverage.ChannelID != e.id || coverage.Window != header) {
+	if live && (coverage.ChannelID != e.id || coverage.DialogID != e.dialog || coverage.Window != header) {
 		return ImportResult{}, errors.New("staged export does not match the verified fetch scope")
 	}
 	if coverage.Interval == nil {
 		setSavedWindow(&coverage, header, "export_header")
 	}
 	coverage.ChannelID = e.id
+	target := archiveTarget{channel: e.id, dialog: e.dialog}
 	var result ImportResult
 	err = importTransaction(ctx, path, func(tx *sql.Tx) error {
 		// This callback may run again if another import first publishes the
 		// archive at the requested path.
-		result = ImportResult{ChannelID: e.id, Source: coverage.Source}
-		if err := writeChannel(ctx, tx, e.id, e.channel); err != nil {
+		result = ImportResult{ChannelID: e.id, DialogID: e.dialog, Source: coverage.Source}
+		if err := writeChannel(ctx, tx, target.key(), e.channel); err != nil {
 			return err
 		}
 		seen := make(map[int64]struct{})
@@ -156,7 +162,7 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 			if live && a != nil && a.Status != stored && !unavailable {
 				return fmt.Errorf("messages row %d: staged attachment is unavailable", i+1)
 			}
-			if err := writeMessage(ctx, tx, e.id, id, observation, data); err != nil {
+			if err := writeMessage(ctx, tx, target.key(), id, observation, data); err != nil {
 				return fmt.Errorf("store messages row %d: %w", i+1, err)
 			}
 			result.Messages++
@@ -197,7 +203,7 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 	return result, nil
 }
 
-func writeChannel(ctx context.Context, tx *sql.Tx, id int64, c ChannelSource) error {
+func writeChannel(ctx context.Context, tx *sql.Tx, id any, c ChannelSource) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO channels(id) VALUES (?) ON CONFLICT DO NOTHING`, id); err != nil {
 		return err
 	}
@@ -212,7 +218,7 @@ func digest(data []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func writeMessage(ctx context.Context, tx *sql.Tx, channel, id int64, o Observation, data []byte) error {
+func writeMessage(ctx context.Context, tx *sql.Tx, channel any, id int64, o Observation, data []byte) error {
 	normalized, err := json.Marshal(o)
 	if err != nil {
 		return err
@@ -225,6 +231,19 @@ func writeMessage(ctx context.Context, tx *sql.Tx, channel, id int64, o Observat
 	if a.Status == unsupported {
 		media, a.Status = "", ""
 	}
+	direction := ""
+	if o.Provenance != nil {
+		direction = o.Provenance.Direction
+		var conflict bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM message_observations
+				WHERE channel_id = ? AND message_id = ? AND user_direction <> ?)`, channel, id, direction).Scan(&conflict); err != nil {
+			return err
+		}
+		if conflict {
+			return errors.New("private message sender conflicts with an earlier observation")
+		}
+	}
 	if a.Status == stored {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO blobs(sha256, data)
 			VALUES (?, coalesce(?, X'')) ON CONFLICT DO NOTHING`, a.SHA256, data); err != nil {
@@ -234,27 +253,42 @@ func writeMessage(ctx context.Context, tx *sql.Tx, channel, id int64, o Observat
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO message_observations(channel_id, message_id, source, digest, date, text, media,
 			file_status, file_path, original_name, mime_type, size, width, height, sha256,
-			grouped_id, media_id, rendition, unsupported_type)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			grouped_id, media_id, rendition, unsupported_type, user_direction)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 		channel, id, o.Source, digest(normalized), o.Date, o.Text, media,
 		a.Status, a.Path, a.OriginalName, a.MIMEType, a.Size, a.Width, a.Height, a.SHA256,
-		o.GroupedID, a.MediaID, a.Rendition, a.UnsupportedType)
+		o.GroupedID, a.MediaID, a.Rendition, a.UnsupportedType, direction)
 	return err
 }
 
 func Show(ctx context.Context, path string, channel int64) (View, error) {
-	if strings.TrimSpace(path) == "" || !ValidArchiveID(channel) {
-		return View{}, errors.New("archive show requires --db FILE and an archive ID in --channel")
+	return show(ctx, path, archiveTarget{channel: channel})
+}
+
+func ShowDialog(ctx context.Context, path string, dialog DialogID) (View, error) {
+	return show(ctx, path, archiveTarget{dialog: dialog})
+}
+
+func show(ctx context.Context, path string, target archiveTarget) (View, error) {
+	if strings.TrimSpace(path) == "" || !target.valid() {
+		return View{}, errors.New("archive show requires --db FILE and --channel or --dialog")
 	}
-	view := View{ChannelID: channel, ChannelSources: []ChannelSource{}, Messages: []Message{}}
+	view := View{ChannelID: target.channel, DialogID: target.dialog, Messages: []Message{}}
 	err := transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
-		var err error
-		view.ChannelSources, err = readChannelSources(ctx, tx, channel)
+		sources, err := readChannelSources(ctx, tx, target.key())
 		if err != nil {
 			return err
 		}
-		if len(view.ChannelSources) == 0 {
+		if len(sources) == 0 {
+			if target.dialog != "" {
+				return errors.New("private dialog has no saved history in the archive")
+			}
 			return errors.New("channel is not in the archive")
+		}
+		if target.dialog != "" {
+			view.DialogSources = sources
+		} else {
+			view.ChannelSources = sources
 		}
 		columns, err := observationColumns(ctx, tx, "text")
 		if err != nil {
@@ -262,7 +296,7 @@ func Show(ctx context.Context, path string, channel int64) (View, error) {
 		}
 		rows, err := tx.QueryContext(ctx, `
 			SELECT message_id, `+columns+`
-			FROM message_observations WHERE channel_id = ? ORDER BY message_id, `+observationOrder, channel)
+			FROM message_observations WHERE channel_id = ? ORDER BY message_id, `+observationOrder, target.key())
 		if err != nil {
 			return err
 		}
@@ -301,7 +335,7 @@ func observedAlbums(messages []Message) []Album {
 	return albums
 }
 
-func readChannelSources(ctx context.Context, tx *sql.Tx, channel int64) ([]ChannelSource, error) {
+func readChannelSources(ctx context.Context, tx *sql.Tx, channel any) ([]ChannelSource, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT source, name, date_from, date_to, timezone FROM channel_sources WHERE channel_id = ?
 		ORDER BY source DESC, name, date_from, date_to, timezone`, channel)
@@ -336,7 +370,11 @@ func observationColumns(ctx context.Context, tx *sql.Tx, textColumn string) (str
 	if version < mediaVersion {
 		media = "'', '', '', ''"
 	}
-	return "source, date, " + textColumn + ", " + attachmentColumns + ", " + media, nil
+	direction := "user_direction"
+	if version < dialogVersion {
+		direction = "''"
+	}
+	return "source, date, " + textColumn + ", " + attachmentColumns + ", " + media + ", channel_id, " + direction, nil
 }
 
 func readMessages(rows *sql.Rows) ([]Message, error) {
@@ -366,10 +404,22 @@ func readMessages(rows *sql.Rows) ([]Message, error) {
 func scanObservation(rows *sql.Rows, leading ...any) (Observation, error) {
 	var o Observation
 	var a Attachment
+	var key any
+	var direction string
 	if err := rows.Scan(append(leading, &o.Source, &o.Date, &o.Text, &o.Media, &a.Status,
 		&a.Path, &a.OriginalName, &a.MIMEType, &a.Size, &a.Width, &a.Height, &a.SHA256,
-		&o.GroupedID, &a.MediaID, &a.Rendition, &a.UnsupportedType)...); err != nil {
+		&o.GroupedID, &a.MediaID, &a.Rendition, &a.UnsupportedType, &key, &direction)...); err != nil {
 		return Observation{}, err
+	}
+	target, err := readTarget(key)
+	if err != nil {
+		return Observation{}, err
+	}
+	if target.dialog != "" {
+		o.Provenance, err = target.dialog.provenance(direction)
+		if err != nil {
+			return Observation{}, err
+		}
 	}
 	if a.UnsupportedType != "" {
 		o.Media, a.Status = unsupported, unsupported
@@ -384,7 +434,11 @@ func scanObservation(rows *sql.Rows, leading ...any) (Observation, error) {
 // Extract writes the preferred stored attachment to out without consulting
 // the source directory or constructing an output name from export metadata.
 func Extract(ctx context.Context, path string, channel, message int64, out io.Writer) error {
-	return extract(ctx, path, channel, message, nil, out)
+	return extract(ctx, path, archiveTarget{channel: channel}, message, nil, out)
+}
+
+func ExtractDialog(ctx context.Context, path string, dialog DialogID, message int64, out io.Writer) error {
+	return extract(ctx, path, archiveTarget{dialog: dialog}, message, nil, out)
 }
 
 // ExtractObservation writes the exact observation's stored attachment.
@@ -393,17 +447,17 @@ func ExtractObservation(ctx context.Context, path, value string, out io.Writer) 
 	if err != nil {
 		return err
 	}
-	return extract(ctx, path, key.channel, key.message, &key, out)
+	return extract(ctx, path, archiveTarget{channel: key.channel}, key.message, &key, out)
 }
 
-func extract(ctx context.Context, path string, channel, message int64, key *observationKey, out io.Writer) error {
-	if strings.TrimSpace(path) == "" || !ValidArchiveID(channel) || message <= 0 {
+func extract(ctx context.Context, path string, target archiveTarget, message int64, key *observationKey, out io.Writer) error {
+	if strings.TrimSpace(path) == "" || !target.valid() || message <= 0 {
 		if key != nil {
 			return errors.New("archive extract --observation requires --db FILE")
 		}
-		return errors.New("archive extract requires --db FILE, an archive ID in --channel and a positive --message ID")
+		return errors.New("archive extract requires --db FILE, --channel or --dialog, and a positive --message ID")
 	}
-	args := []any{channel, message}
+	args := []any{target.key(), message}
 	filter := ""
 	if key != nil {
 		filter = " AND source = ? AND digest = ?"
@@ -423,12 +477,15 @@ func extract(ctx context.Context, path string, channel, message int64, key *obse
 		if key != nil {
 			return errors.New("no stored attachment for archive observation")
 		}
+		if target.dialog != "" {
+			return errors.New("no stored attachment for private dialog and message")
+		}
 		return errors.New("no stored attachment for channel and message")
 	}
 	if err != nil {
 		return err
 	}
-	if key != nil && digest(data) != hash {
+	if (key != nil || target.dialog != "") && digest(data) != hash {
 		return errors.New("archive is corrupt: attachment SHA-256 mismatch")
 	}
 	_, err = bytes.NewReader(data).WriteTo(out)

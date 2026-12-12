@@ -19,17 +19,20 @@ const (
 	applicationID = 0x54474152 // TGAR
 	legacyVersion = 1
 	mediaVersion  = 3
-	schemaVersion = 4
+	dialogVersion = 5
+	schemaVersion = dialogVersion
 )
 
 // Archive IDs retain the original positive channel IDs and use -id for basic chats.
 const archiveIDColumn = ` (id INTEGER PRIMARY KEY CHECK (id != 0 AND id > -9223372036854775808)) STRICT;`
 
-const schema = `CREATE TABLE channels` + archiveIDColumn + archiveTables
+const numericArchiveFK = `channel_id INTEGER NOT NULL REFERENCES channels(id),`
+const dialogArchiveFK = `channel_id ANY NOT NULL REFERENCES channels(id),`
 
-const archiveTables = `
-CREATE TABLE channel_sources (
-    channel_id INTEGER NOT NULL REFERENCES channels(id),
+const archiveTables = `CREATE TABLE channel_sources (` + numericArchiveFK + sourceFields +
+	blobsSchema + `CREATE TABLE message_observations (` + numericArchiveFK + messageFields + messageConstraints
+
+const sourceFields = `
     source TEXT NOT NULL CHECK (source IN ('gotd', 'desktop')),
     name TEXT NOT NULL,
     date_from TEXT NOT NULL,
@@ -37,14 +40,16 @@ CREATE TABLE channel_sources (
     timezone TEXT NOT NULL,
     PRIMARY KEY (channel_id, source, name, date_from, date_to, timezone)
 ) STRICT;
+`
 
+const blobsSchema = `
 CREATE TABLE blobs (
     sha256 TEXT PRIMARY KEY NOT NULL,
     data BLOB NOT NULL
 ) STRICT;
+`
 
-CREATE TABLE message_observations (
-    channel_id INTEGER NOT NULL REFERENCES channels(id),
+const messageFields = `
     message_id INTEGER NOT NULL CHECK (message_id > 0),
     source TEXT NOT NULL CHECK (source IN ('gotd', 'desktop')),
     digest TEXT NOT NULL,
@@ -59,6 +64,9 @@ CREATE TABLE message_observations (
     width INTEGER,
     height INTEGER,
     sha256 TEXT REFERENCES blobs(sha256),
+`
+
+const messageConstraints = `
     CHECK ((media IN ('photo', 'document')) = (file_status <> '')),
     CHECK ((file_status = 'stored') = (sha256 IS NOT NULL)),
     PRIMARY KEY (channel_id, message_id, source DESC, digest)
@@ -73,13 +81,46 @@ ALTER TABLE message_observations ADD COLUMN rendition TEXT NOT NULL DEFAULT '';
 ALTER TABLE message_observations ADD COLUMN unsupported_type TEXT NOT NULL DEFAULT '';
 `
 
-// Rebuild only the parent table. Its children keep their existing IDs and references.
-const peerSchema = `
-CREATE TABLE channels_new` + archiveIDColumn + `
+const dialogKeyColumn = ` (id ANY PRIMARY KEY CHECK (
+    (typeof(id) = 'integer' AND id != 0 AND id > -9223372036854775808) OR
+    (typeof(id) = 'text' AND id GLOB 'user:*')
+)) STRICT;`
+
+const dialogMessageFields = `
+    grouped_id TEXT NOT NULL DEFAULT '',
+    media_id TEXT NOT NULL DEFAULT '',
+    rendition TEXT NOT NULL DEFAULT '',
+    unsupported_type TEXT NOT NULL DEFAULT '',
+    user_direction TEXT NOT NULL DEFAULT '',
+    CHECK ((typeof(channel_id) = 'integer' AND user_direction = '') OR
+           (typeof(channel_id) = 'text' AND source = 'gotd' AND user_direction IN ('incoming', 'outgoing'))),
+`
+
+const dialogSchema = `CREATE TABLE channels` + dialogKeyColumn +
+	`CREATE TABLE channel_sources (` + dialogArchiveFK + sourceFields + blobsSchema +
+	`CREATE TABLE message_observations (` + dialogArchiveFK + messageFields + dialogMessageFields + messageConstraints +
+	`CREATE TABLE coverage_observations (` + coverageID + dialogArchiveFK + coverageFields + dialogCoverageFields + coverageConstraints +
+	coverageIndex
+
+// Keep existing keys, observation digests, coverage IDs and blobs intact.
+// The new tables reference their final parent name while enforcement is off.
+const dialogMigration = `CREATE TABLE channels_new` + dialogKeyColumn +
+	`CREATE TABLE channel_sources_new (` + dialogArchiveFK + sourceFields +
+	`CREATE TABLE message_observations_new (` + dialogArchiveFK + messageFields + dialogMessageFields + messageConstraints +
+	`CREATE TABLE coverage_observations_new (` + coverageID + dialogArchiveFK + coverageFields + dialogCoverageFields + coverageConstraints + `
 INSERT INTO channels_new SELECT id FROM channels;
+INSERT INTO channel_sources_new SELECT * FROM channel_sources;
+INSERT INTO message_observations_new SELECT *, '' FROM message_observations;
+INSERT INTO coverage_observations_new SELECT * FROM coverage_observations;
+DROP TABLE coverage_observations;
+DROP TABLE message_observations;
+DROP TABLE channel_sources;
 DROP TABLE channels;
 ALTER TABLE channels_new RENAME TO channels;
-`
+ALTER TABLE channel_sources_new RENAME TO channel_sources;
+ALTER TABLE message_observations_new RENAME TO message_observations;
+ALTER TABLE coverage_observations_new RENAME TO coverage_observations;
+` + coverageIndex
 
 func openDB(path, mode string, immutable bool) (*sql.DB, error) {
 	info, err := os.Stat(path)
@@ -174,7 +215,7 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 	defer tx.Rollback()
 	if initialize {
 		identity := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, schemaVersion)
-		if _, err := tx.ExecContext(ctx, schema+coverageSchema+mediaSchema+identity); err != nil {
+		if _, err := tx.ExecContext(ctx, dialogSchema+identity); err != nil {
 			return err
 		}
 	} else {
@@ -192,9 +233,9 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 				return err
 			}
 		}
-		if checkForeignKeys && version < schemaVersion {
+		if checkForeignKeys && version < dialogVersion {
 			identity := fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)
-			if _, err := tx.ExecContext(ctx, peerSchema+identity); err != nil {
+			if _, err := tx.ExecContext(ctx, dialogMigration+identity); err != nil {
 				return err
 			}
 		}

@@ -14,17 +14,21 @@ type FetchAttempt struct {
 	observation CoverageObservation
 }
 
-// BeginFetch records a resolved peer and verified account before reading history.
+// BeginFetch records a peer and verified account before fetching history.
 func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*FetchAttempt, error) {
-	if strings.TrimSpace(path) == "" || scope.Account == "" || scope.OwnerID <= 0 || !ValidArchiveID(scope.ChannelID) {
+	target := archiveTarget{channel: scope.ChannelID, dialog: scope.DialogID}
+	if strings.TrimSpace(path) == "" || scope.Account == "" || scope.OwnerID <= 0 || !target.valid() {
 		return nil, errors.New("a fetch attempt requires a database, account, verified owner and archive ID")
+	}
+	if owner, _, ok := scope.DialogID.users(); ok && owner != scope.OwnerID {
+		return nil, errors.New("private dialog does not match the verified owner")
 	}
 	dates, err := scope.Window.parse()
 	if err != nil {
 		return nil, err
 	}
 	bounds := dates.Bounds()
-	o := CoverageObservation{ID: rand.Text(), ChannelID: scope.ChannelID, Source: gotd,
+	o := CoverageObservation{ID: rand.Text(), ChannelID: scope.ChannelID, DialogID: scope.DialogID, Source: gotd,
 		CoverageScope: scope.CoverageScope, Origin: "live", RangeOrigin: "request",
 		Window: scope.Window, Interval: &bounds, Outcome: "running", StartedAt: time.Now().Unix()}
 	err = importTransaction(ctx, path, func(tx *sql.Tx) error {
@@ -42,7 +46,7 @@ func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*Fetch
 				return errors.New("this archive already has another owner for this basic chat (use a separate database)")
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO channels(id) VALUES (?) ON CONFLICT DO NOTHING`, o.ChannelID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO channels(id) VALUES (?) ON CONFLICT DO NOTHING`, target.key()); err != nil {
 			return err
 		}
 		return writeCoverage(ctx, tx, o)
@@ -64,6 +68,19 @@ func (a *FetchAttempt) Abort(ctx context.Context, cancelled bool) error {
 	if cancelled {
 		outcome = "cancelled"
 	}
+	return a.finish(ctx, outcome)
+}
+
+// Unavailable records a private-dialog attempt that could not read history.
+func (a *FetchAttempt) Unavailable(ctx context.Context, absent bool) error {
+	outcome := "access_denied"
+	if absent {
+		outcome = "absent"
+	}
+	return a.finish(ctx, outcome)
+}
+
+func (a *FetchAttempt) finish(ctx context.Context, outcome string) error {
 	return importTransaction(ctx, a.path, func(tx *sql.Tx) error {
 		return finishFetch(ctx, tx, a.observation.ID, outcome)
 	})
