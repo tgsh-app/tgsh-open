@@ -41,24 +41,40 @@ func Select(path, label string) (Account, string, error) {
 }
 
 func selectAccount(path, label string, readConfig func(string) ([]byte, error)) (Account, string, error) {
-	if label == "" || label == "all" || strings.ContainsAny(label, "/\\") {
+	if !validAccountLabel(label) {
 		return Account{}, "", errInvalidLabel
 	}
+	cfg, path, err := loadConfig(path, readConfig)
+	if err != nil {
+		return Account{}, "", err
+	}
+	return cfg.selectAccount(path, label)
+}
+
+func validAccountLabel(label string) bool {
+	return label != "" && label != "all" && !strings.ContainsAny(label, "/\\")
+}
+
+func loadConfig(path string, readFile func(string) ([]byte, error)) (config, string, error) {
 	if path == "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
-			return Account{}, "", fmt.Errorf("determine gotd/cli config directory: %w", err)
+			return config{}, "", fmt.Errorf("determine gotd/cli config directory: %w", err)
 		}
 		path = filepath.Join(dir, "gotd", "gotd.cli.yaml")
 	}
-	data, err := readConfig(path)
+	data, err := readFile(path)
 	if err != nil {
-		return Account{}, "", fmt.Errorf("read gotd/cli config: %w", err)
+		return config{}, "", fmt.Errorf("read gotd/cli config: %w", err)
 	}
 	var cfg config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return Account{}, "", errInvalidConfig
+		return config{}, "", errInvalidConfig
 	}
+	return cfg, path, nil
+}
+
+func (cfg config) selectAccount(path, label string) (Account, string, error) {
 	selected := cfg.Default
 	if label != "default" {
 		var exists bool

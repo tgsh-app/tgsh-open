@@ -40,6 +40,8 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 		return runVersion(args[1:], out)
 	case "doctor":
 		return runDoctor(ctx, args[1:], out)
+	case "account":
+		return runAccount(ctx, args[1:], out)
 	case "db":
 		return runDB(ctx, args[1:], out)
 	case "folders":

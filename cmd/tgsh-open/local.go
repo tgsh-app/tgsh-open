@@ -76,3 +76,35 @@ func runDoctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	}
 	return 1, nil
 }
+
+func runAccount(ctx context.Context, args []string, out io.Writer) (int, error) {
+	if len(args) == 0 {
+		return finish(errors.New("choose a subcommand. Run tgsh-open account --help"))
+	}
+	switch args[0] {
+	case "help", "--help", "-h":
+		return writeHelp(out, "account")
+	case "list":
+	default:
+		return finish(errors.New("unknown account subcommand. Run tgsh-open account --help"))
+	}
+
+	flags := flag.NewFlagSet("account list", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	config := flags.String("config", "", "gotd/cli YAML configuration file")
+	err := flags.Parse(args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		return writeHelp(out, flags.Name())
+	}
+	report := gotdconfig.LocalAccountList{Status: "invalid_arguments", Accounts: []gotdconfig.LocalAccount{}}
+	if err == nil && flags.NArg() == 0 {
+		report = gotdconfig.ListLocal(ctx, *config)
+	}
+	if err := inventory.WriteJSON(out, report); err != nil {
+		return finish(err)
+	}
+	if report.Status == gotdconfig.LocalListOK {
+		return 0, nil
+	}
+	return 1, nil
+}
