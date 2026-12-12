@@ -71,7 +71,7 @@ Both commands only read local files. They look for `gotd/gotd.cli.yaml` in the u
 
 `doctor` returns a `status` and `next_step` for the chosen label. It exits `0` for `ready` and `1` when the check needs attention. In both commands, `ready` means the session file and application ID passed local checks.
 
-Use `account connect` for a single read-only identity check with Telegram. Always pass the label explicitly. Add `--online` to allow the request and optionally pass the expected Telegram user ID in positive decimal form. The example uses a fictional ID.
+Use `account connect` for a single read-only identity check with Telegram. Pass the gotd/cli label explicitly or use a [local session profile](#switch-local-session-profiles). Add `--online` to allow the request and optionally pass the expected Telegram user ID in positive decimal form. The example uses a fictional ID.
 
 ```bash
 ./tgsh-open account connect --account default --online --expect-owner 101
@@ -95,6 +95,30 @@ tg login
 
 Scan the login QR code in Telegram, then run the local checks above.
 
+## Switch local session profiles
+
+A tgsh-open session profile gives an existing file-backed gotd/cli user session a local name. It stores the gotd/cli account label, an absolute path to the configuration YAML and the expected Telegram user ID as a positive decimal string. The original YAML and session remain the source for credentials and proxy settings. `profile add` checks the local files. The expected owner is supplied by you and stays unverified until an online identity check.
+
+These examples assume two existing gotd/cli labels and use fictional owner IDs. Replace the IDs and paths with your own. Omit `--config` to bind the usual gotd/cli YAML.
+
+```bash
+./tgsh-open profile add first --account default --config ./example.yaml --expect-owner 101
+./tgsh-open profile add second --account other --config ./example.yaml --expect-owner 202
+./tgsh-open profile list
+./tgsh-open profile use first
+./tgsh-open doctor
+./tgsh-open doctor --session-profile second
+./tgsh-open profile use second
+./tgsh-open account connect --online
+./tgsh-open profile disconnect second
+```
+
+An explicit `--account LABEL` uses the original flags and bypasses the profile file, including when that file is damaged. Without `--account`, `--session-profile NAME` selects a profile for one command and takes precedence over `profile use`. Commands that open a session and `doctor` use the current profile when neither selector is given. A selected profile supplies its account and YAML together. Use `--config` with `--account` to choose a different YAML. A supplied `--expect-owner` must match the selected binding, and online commands check the actual Telegram owner before writes.
+
+Profiles are stored in `tgsh-open/profiles.yaml` under the OS user configuration directory. The file is replaced in the same directory on update. Unix uses a private directory and file, and Windows uses the ACLs inherited from the user configuration directory. A missing file starts with no profiles. A malformed file or unknown selected name stops selection with an error and no fallback. Restore a valid file to resume profile selection. If an interrupted update leaves an empty `profiles.lock` directory, remove that directory only after checking that no profile update is running.
+
+`profile disconnect` removes only the named local binding. Disconnecting the current profile clears the selection. The archive, inventory, original session and Telegram authorization are left intact. Offline archive and inventory commands work with their existing arguments. In particular, `--profile` still names a SQLite inventory profile. An offline `archive update-folder --plan` or `messages send --cancel` uses its explicit account arguments or an explicit `--session-profile`.
+
 ## What works today
 
 Export the main chat list and archived chats for any of your accounts as a JSON file. Open it offline, find a chat by name or ID, or compare the lists from two accounts. For example, you can see which channels appear in both lists. Each file tells you when it was collected and whether the list is complete.
@@ -109,6 +133,7 @@ Preview, confirm, and verify participation in one channel or group with [`member
 
 Run `./tgsh-open --help` for the full list, `./tgsh-open archive --help` for a command group, or `./tgsh-open archive search --help` for one command.
 
+- [Local session profiles](#switch-local-session-profiles)
 - [Inventory in SQLite](#import-and-read-chat-lists-in-sqlite) · [Folders](#collect-custom-telegram-folders) · [Inventory format](#format-and-license)
 - [Recent messages](#read-recent-messages) · [Send](#send-one-text-message) · [Edit](#edit-one-text-message)
 - [Join](#join-one-channel-or-group) · [Leave](#leave-one-channel-or-group)

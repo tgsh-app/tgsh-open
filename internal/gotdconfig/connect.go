@@ -3,10 +3,8 @@ package gotdconfig
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
@@ -40,7 +38,7 @@ func Connect(ctx context.Context, opts ConnectOptions) ConnectResult {
 }
 
 func connect(ctx context.Context, opts ConnectOptions, run identityRunner) ConnectResult {
-	if !safeListLabel(opts.Account) || strings.TrimSpace(opts.Account) == "" || !utf8.ValidString(opts.Account) {
+	if !ValidUserLabel(opts.Account) {
 		return ConnectResult{Status: string(LocalInvalidAccount)}
 	}
 	if ValidateExpectedOwner(opts.ExpectedOwner) != nil {

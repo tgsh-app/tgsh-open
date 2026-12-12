@@ -58,6 +58,7 @@ func runDoctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	flags.SetOutput(io.Discard)
 	label := flags.String("account", "", "explicit gotd/cli user-session label")
 	config := flags.String("config", "", "gotd/cli YAML configuration file")
+	sessionProfile := bindProfileFlags(flags, label, config, nil)
 
 	report := doctorReport{Status: "invalid_arguments", NextStep: "Run tgsh-open doctor --help for the supported options."}
 	err := flags.Parse(args)
@@ -65,6 +66,9 @@ func runDoctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 		return writeHelp(out, "doctor")
 	}
 	if err == nil && flags.NArg() == 0 {
+		if err := sessionProfile.resolve(true); err != nil {
+			return finish(err)
+		}
 		report.Status = gotdconfig.CheckLocal(ctx, *config, *label)
 		report.NextStep = doctorNextSteps[report.Status]
 	}

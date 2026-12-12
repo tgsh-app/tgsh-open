@@ -41,6 +41,7 @@ func runArchiveUpdateFolder(ctx context.Context, args []string, out, diagnostics
 		opts.ExpectedOwner = value
 		return nil
 	})
+	sessionProfile := bindProfileFlags(flags, &opts.Account, &opts.Config, &opts.ExpectedOwner)
 	archiveWindowFlags(flags, &window)
 	timeout := flags.Duration("timeout", 5*time.Minute, "time budget for the entire folder")
 	if err := flags.Parse(args); err != nil {
@@ -51,6 +52,9 @@ func runArchiveUpdateFolder(ctx context.Context, args []string, out, diagnostics
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(errors.New("archive update-folder accepts flags only and requires a positive --timeout"))
+	}
+	if err := sessionProfile.resolve(!opts.Plan); err != nil {
+		return finish(err)
 	}
 	opts.From, opts.To, opts.Timezone = window.From, window.To, window.Timezone
 	ctx, cancel := context.WithTimeout(ctx, *timeout)

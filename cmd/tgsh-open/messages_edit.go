@@ -47,6 +47,7 @@ func runMessagesEdit(ctx context.Context, args []string, input io.Reader, out io
 		opts.Confirmation = value
 		return nil
 	})
+	sessionProfile := bindProfileFlags(flags, &opts.Account, &opts.Config, &opts.ExpectedOwner)
 	timeout := flags.Duration("timeout", time.Minute, "network time budget")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -56,6 +57,9 @@ func runMessagesEdit(ctx context.Context, args []string, input io.Reader, out io
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(errors.New("messages edit accepts flags only and requires a positive --timeout"))
+	}
+	if err := sessionProfile.resolve(true); err != nil {
+		return finish(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()

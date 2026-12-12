@@ -18,9 +18,32 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
+	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 )
 
 const sampleDayStart = 1767225600
+
+func TestPublicFetchOwnerMismatchLeavesNoLocalWrites(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMP", temp)
+	opts := Options{
+		DB: filepath.Join(temp, "archive.sqlite"), Account: "example", ExpectedOwner: "101",
+		Channel: "sample", From: "2026-01-01", To: "2026-01-01", Timezone: "UTC",
+	}
+	_, err := fetch(t.Context(), opts, func(ctx context.Context, read func(context.Context, *tg.Client, int64) error) error {
+		if entries, err := os.ReadDir(temp); err != nil || len(entries) != 0 {
+			t.Fatalf("local writes before owner check: %v, %v", entries, err)
+		}
+		return read(ctx, nil, 202)
+	})
+	if !errors.Is(err, gotdconfig.ErrOwnerMismatch) {
+		t.Fatalf("fetch = %v, want owner mismatch", err)
+	}
+	if entries, err := os.ReadDir(temp); err != nil || len(entries) != 0 {
+		t.Fatalf("local writes after owner mismatch: %v, %v", entries, err)
+	}
+}
 
 func TestFetchPublication(t *testing.T) {
 	temp := t.TempDir()

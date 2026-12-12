@@ -32,6 +32,7 @@ func runFolders(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	path := flags.String("db", "", "local inventory SQLite file")
 	profile := flags.String("profile", "", "explicit local profile label")
 	var options collector.Options
+	var sessionProfile profileFlags
 	var timeout time.Duration
 	if args[0] == "collect" {
 		flags.StringVar(&options.Account, "account", "", "explicit gotd/cli user-session label")
@@ -45,6 +46,7 @@ func runFolders(ctx context.Context, args []string, out, diagnostics io.Writer) 
 			options.ExpectedOwner = value
 			return nil
 		})
+		sessionProfile = bindProfileFlags(flags, &options.Account, &options.Config, &options.ExpectedOwner)
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -64,6 +66,9 @@ func runFolders(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	}
 	if timeout <= 0 {
 		return finish(errors.New("folders collect requires a positive --timeout"))
+	}
+	if err := sessionProfile.resolve(true); err != nil {
+		return finish(err)
 	}
 	bound, err := inventorydb.FolderOwner(ctx, *path, *profile)
 	if err != nil {

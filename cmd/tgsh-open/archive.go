@@ -255,6 +255,7 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 		opts.ExpectedOwner = value
 		return nil
 	})
+	sessionProfile := bindProfileFlags(flags, &opts.Account, &opts.Config, &opts.ExpectedOwner)
 	timeout := flags.Duration("timeout", 5*time.Minute, "command time budget")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -271,6 +272,9 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 		if channelSet {
 			return finish(errors.New("--channel cannot be combined with --peer-type or --peer-id"))
 		}
+	}
+	if err := sessionProfile.resolve(true); err != nil {
+		return finish(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
