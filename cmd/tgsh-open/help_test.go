@@ -22,8 +22,9 @@ func TestHelpScopes(t *testing.T) {
 		{[]string{"messages", "--help"}, []string{"messages recent", "messages send", "messages edit"}, []string{"tgsh-open archive"}},
 		{[]string{"membership", "--help"}, []string{"membership join", "membership join-invite", "membership leave"}, []string{"tgsh-open archive"}},
 		{[]string{"doctor", "--help"}, []string{"--account LABEL", "--config FILE", "local reads", "tgsh-open account list"}, []string{"tgsh-open archive"}},
-		{[]string{"account", "--help"}, []string{"tgsh-open account list [--config FILE]"}, []string{"tgsh-open archive"}},
+		{[]string{"account", "--help"}, []string{"tgsh-open account list [--config FILE]", "tgsh-open account connect --account LABEL --online"}, []string{"tgsh-open archive"}},
 		{[]string{"account", "list", "--help"}, []string{"--config FILE", "local reads", "Telegram authorization", "tgsh-open doctor --account default"}, []string{"tgsh-open archive"}},
+		{[]string{"account", "connect", "--help"}, []string{"--online [--expect-owner ID]", "local prerequisites", "retry_after_seconds"}, []string{"tgsh-open archive"}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			var out, diagnostics bytes.Buffer

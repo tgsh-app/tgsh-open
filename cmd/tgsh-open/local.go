@@ -84,6 +84,8 @@ func runAccount(ctx context.Context, args []string, out io.Writer) (int, error) 
 	switch args[0] {
 	case "help", "--help", "-h":
 		return writeHelp(out, "account")
+	case "connect":
+		return runAccountConnect(ctx, args[1:], out)
 	case "list":
 	default:
 		return finish(errors.New("unknown account subcommand. Run tgsh-open account --help"))

@@ -25,6 +25,7 @@ and application ID. Telegram authorization is checked only when connecting.
 
   tgsh-open account list
   tgsh-open doctor --account default`},
+	{"account connect", accountConnectUsage, accountConnectDetails},
 	{"doctor", "  tgsh-open doctor --account LABEL [--config FILE]", `Check one gotd/cli file-backed user session using only local reads.
 With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
 The JSON report gives a status and next_step. Exit 0 means ready locally, 1 needs attention.
