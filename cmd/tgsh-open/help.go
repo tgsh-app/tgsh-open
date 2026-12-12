@@ -26,6 +26,19 @@ and application ID. Telegram authorization is checked only when connecting.
   tgsh-open account list
   tgsh-open doctor --account default`},
 	{"account connect", accountConnectUsage, accountConnectDetails},
+	{"profile add", "  tgsh-open profile add NAME --account LABEL --expect-owner ID [--config FILE]", `Add a local name for an existing file-backed gotd/cli user session.
+The profile records the account label, absolute gotd/cli YAML path and expected
+Telegram user ID. Local checks leave the owner unverified. Run account connect
+--session-profile NAME --online to verify the owner with Telegram.`},
+	{"profile list", "  tgsh-open profile list", "List local session bindings and the current profile as JSON."},
+	{"profile use", "  tgsh-open profile use NAME", `Select the current local session profile.
+On session commands, --session-profile NAME selects a binding for one command.
+An explicit --account uses the original options and skips local profiles.
+A selected binding supplies its own account, configuration and expected owner.
+Online commands check the owner before writing. A damaged profile file stops
+profile selection. Archive and inventory commands that work offline remain available.`},
+	{"profile disconnect", "  tgsh-open profile disconnect NAME", `Remove a local binding and clear the current selection if it names this profile.
+The archive, gotd/cli files and Telegram authorization are left intact.`},
 	{"doctor", "  tgsh-open doctor --account LABEL [--config FILE]", `Check one gotd/cli file-backed user session using only local reads.
 With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
 The JSON report gives a status and next_step. Exit 0 means ready locally, 1 needs attention.
@@ -150,6 +163,13 @@ func writeHelp(out io.Writer, topic string) (int, error) {
 	if topic == "" {
 		help.WriteString("\nCommand results are JSON except for archive extract, which writes raw bytes.\n")
 		help.WriteString("A successful collect or folders collect returns 0 for complete or 2 for partial.\n")
+	}
+	switch topic {
+	case "", "account connect", "doctor", "collect", "folders collect", "folders edit",
+		"messages recent", "messages send", "messages edit", "membership join", "membership join-invite",
+		"membership leave", "archive fetch", "archive update", "archive backfill", "archive update-folder":
+		help.WriteString("\nFor session selection, pass --account LABEL or --session-profile NAME, or use the current profile.\n")
+		help.WriteString("See tgsh-open profile use --help for selection rules.\n")
 	}
 	if topic == "" || topic == "archive" {
 		help.WriteString(archiveHelpNotes)

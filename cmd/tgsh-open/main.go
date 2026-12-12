@@ -42,6 +42,8 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 		return runDoctor(ctx, args[1:], out)
 	case "account":
 		return runAccount(ctx, args[1:], out)
+	case "profile":
+		return runProfile(ctx, args[1:], out)
 	case "db":
 		return runDB(ctx, args[1:], out)
 	case "folders":
@@ -56,6 +58,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var options collector.Options
+	var sessionProfile profileFlags
 	var title, id string
 	var timeout time.Duration
 	switch args[0] {
@@ -70,6 +73,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 			options.ExpectedOwner = value
 			return nil
 		})
+		sessionProfile = bindProfileFlags(flags, &options.Account, &options.Config, &options.ExpectedOwner)
 		flags.IntVar(&options.Limit, "limit", 0, "max dialogs per folder, 0 for unlimited")
 		flags.DurationVar(&timeout, "timeout", 5*time.Minute, "network time budget")
 	case "list", "compare":
@@ -90,6 +94,9 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 	case "collect":
 		if flags.NArg() != 0 || timeout <= 0 {
 			return 1, errors.New("collect accepts flags only and requires a positive --timeout")
+		}
+		if err := sessionProfile.resolve(true); err != nil {
+			return finish(err)
 		}
 		proxySet := false
 		flags.Visit(func(f *flag.Flag) { proxySet = proxySet || f.Name == "proxy" })

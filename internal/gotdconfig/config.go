@@ -57,11 +57,11 @@ func validAccountLabel(label string) bool {
 
 func loadConfig(path string, readFile func(string) ([]byte, error)) (config, string, error) {
 	if path == "" {
-		dir, err := os.UserConfigDir()
+		var err error
+		path, err = DefaultConfigPath()
 		if err != nil {
-			return config{}, "", fmt.Errorf("determine gotd/cli config directory: %w", err)
+			return config{}, "", err
 		}
-		path = filepath.Join(dir, "gotd", "gotd.cli.yaml")
 	}
 	data, err := readFile(path)
 	if err != nil {
@@ -72,6 +72,15 @@ func loadConfig(path string, readFile func(string) ([]byte, error)) (config, str
 		return config{}, "", errInvalidConfig
 	}
 	return cfg, path, nil
+}
+
+// DefaultConfigPath returns the gotd/cli YAML path for this user.
+func DefaultConfigPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("determine gotd/cli config directory: %w", err)
+	}
+	return filepath.Join(dir, "gotd", "gotd.cli.yaml"), nil
 }
 
 func (cfg config) selectAccount(path, label string) (Account, string, error) {

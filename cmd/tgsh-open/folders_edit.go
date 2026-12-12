@@ -68,6 +68,7 @@ func runFolderEdit(ctx context.Context, args []string, out io.Writer) (int, erro
 		opts.Confirmation = value
 		return nil
 	})
+	sessionProfile := bindProfileFlags(flags, &opts.Account, &opts.Config, &opts.ExpectedOwner)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return writeHelp(out, flags.Name())
@@ -76,6 +77,9 @@ func runFolderEdit(ctx context.Context, args []string, out io.Writer) (int, erro
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(errors.New("folders edit accepts flags only and requires a positive --timeout"))
+	}
+	if err := sessionProfile.resolve(true); err != nil {
+		return finish(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()

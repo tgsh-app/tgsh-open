@@ -106,13 +106,22 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 	if err != nil {
 		return archivedb.ImportResult{}, err
 	}
-	stage, err := newStagedFetch()
-	if err != nil {
-		return archivedb.ImportResult{}, err
-	}
-	defer func() { err = stage.cleanup(ctx, err) }()
+	var stage *stagedFetch
+	defer func() {
+		if stage != nil {
+			err = stage.cleanup(ctx, err)
+		}
+	}()
 	var completed bool
 	if err := run(ctx, func(ctx context.Context, api *tg.Client, ownerID int64) error {
+		if opts.ExpectedOwner != "" && strconv.FormatInt(ownerID, 10) != opts.ExpectedOwner {
+			return gotdconfig.ErrOwnerMismatch
+		}
+		var err error
+		stage, err = newStagedFetch()
+		if err != nil {
+			return err
+		}
 		var peer tg.InputPeerClass
 		scope := opts.coverage(0, ownerID)
 		name := username
@@ -123,11 +132,7 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 			}
 			peer, scope.ChannelID = channel, channel.ChannelID
 		} else {
-			if strconv.FormatInt(ownerID, 10) != opts.ExpectedOwner {
-				return gotdconfig.ErrOwnerMismatch
-			}
 			name = target.String()
-			var err error
 			if target.kind == "user" {
 				scope.DialogID, err = archivedb.NewDialogID(ownerID, target.id)
 				if err != nil {
@@ -144,7 +149,7 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 				return err
 			}
 		}
-		err := stage.read(ctx, api, peer, opts.DB, scope, name, dates, opts.now)
+		err = stage.read(ctx, api, peer, opts.DB, scope, name, dates, opts.now)
 		if target.id != 0 && target.kind != "user" {
 			err = groupAccessError(err)
 		}

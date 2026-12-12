@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type LocalStatus string
@@ -66,6 +67,11 @@ func safeListLabel(label string) bool {
 		!strings.ContainsRune(label, ':') && !strings.ContainsFunc(label, func(r rune) bool {
 		return !unicode.IsPrint(r)
 	})
+}
+
+// ValidUserLabel reports whether the label can identify a local user session.
+func ValidUserLabel(label string) bool {
+	return safeListLabel(label) && strings.TrimSpace(label) != "" && utf8.ValidString(label)
 }
 
 // CheckLocal validates one selected user session without creating a Telegram client.

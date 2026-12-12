@@ -59,6 +59,7 @@ func runMembershipLeave(ctx context.Context, args []string, out io.Writer) (int,
 	flags.StringVar(&opts.Config, "config", "", "gotd/cli YAML configuration file")
 	flags.StringVar(&opts.Proxy, "proxy", os.Getenv("TG_PROXY"), "SOCKS5 proxy URL")
 	flags.BoolVar(&opts.AcceptNoReturn, "accept-no-return", false, "consent to leaving with no verified return route")
+	sessionProfile := bindProfileFlags(flags, &opts.Account, &opts.Config, &opts.ExpectedOwner)
 	timeout := flags.Duration("timeout", time.Minute, "network time budget")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -68,6 +69,9 @@ func runMembershipLeave(ctx context.Context, args []string, out io.Writer) (int,
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(errors.New("membership leave accepts flags only and requires a positive --timeout"))
+	}
+	if err := sessionProfile.resolve(true); err != nil {
+		return finish(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()

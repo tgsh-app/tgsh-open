@@ -49,6 +49,7 @@ func runMessagesSend(ctx context.Context, args []string, input io.Reader, out io
 		return nil
 	})
 	flags.BoolVar(&opts.Cancel, "cancel", false, "cancel an unattempted plan offline")
+	sessionProfile := bindProfileFlags(flags, &opts.Account, &opts.Config, &opts.ExpectedOwner)
 	timeout := flags.Duration("timeout", time.Minute, "network time budget")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -58,6 +59,9 @@ func runMessagesSend(ctx context.Context, args []string, input io.Reader, out io
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(errors.New("messages send accepts flags only and requires a positive --timeout"))
+	}
+	if err := sessionProfile.resolve(!opts.Cancel); err != nil {
+		return finish(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()

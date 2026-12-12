@@ -55,6 +55,7 @@ func runAccountConnect(ctx context.Context, args []string, out io.Writer) (int, 
 		opts.ExpectedOwner = value
 		return nil
 	})
+	sessionProfile := bindProfileFlags(flags, &opts.Account, &opts.Config, &opts.ExpectedOwner)
 
 	result := gotdconfig.ConnectResult{Status: "invalid_arguments"}
 	err := flags.Parse(args)
@@ -62,6 +63,9 @@ func runAccountConnect(ctx context.Context, args []string, out io.Writer) (int, 
 		return writeHelp(out, flags.Name())
 	}
 	if err == nil && flags.NArg() == 0 {
+		if err := sessionProfile.resolve(true); err != nil {
+			return finish(err)
+		}
 		result = gotdconfig.Connect(ctx, opts)
 	}
 	nextStep := accountConnectNextSteps[result.Status]
