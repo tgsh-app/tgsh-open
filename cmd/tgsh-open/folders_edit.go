@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -19,9 +18,7 @@ const folderEditUsage = `  tgsh-open folders edit --action include|exclude|resto
                          [--confirm SHA256 | --from-plan DIR [--after-plan DIR]]
                          [--config FILE] [--proxy URL] [--timeout DURATION]`
 
-const folderEditHelp = folderEditUsage + `
-
-Preview an explicit rule change for one peer in an existing ordinary folder.
+const folderEditDetails = `Preview an explicit rule change for one peer in an existing ordinary folder.
 Review the account, owner, folder ID, typed peer, observed rule and membership,
 and expected rule. Repeat with --confirm and the SHA256 from the preview.
 Each plan uses a new private directory outside the checkout. Confirmation
@@ -40,8 +37,7 @@ and 2 for uncertain.`
 
 func runFolderEdit(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 1 && args[0] == "help" {
-		_, err := fmt.Fprintln(out, folderEditHelp)
-		return finish(err)
+		return writeHelp(out, "folders edit")
 	}
 	var opts collector.FolderEditOptions
 	flags := flag.NewFlagSet("folders edit", flag.ContinueOnError)
@@ -74,8 +70,7 @@ func runFolderEdit(ctx context.Context, args []string, out io.Writer) (int, erro
 	})
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := fmt.Fprintln(out, folderEditHelp)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
 		return finish(errors.New("invalid folder edit flags; see tgsh-open folders edit --help"))
 	}

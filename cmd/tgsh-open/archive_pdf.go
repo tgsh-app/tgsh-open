@@ -32,10 +32,9 @@ func runArchivePDF(ctx context.Context, command string, args []string, out io.Wr
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := io.WriteString(out, usage+archiveExportUsage)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if flags.NArg() != 0 {
 		return finish(fmt.Errorf("archive %s accepts flags only", command))

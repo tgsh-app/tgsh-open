@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"time"
@@ -19,9 +18,7 @@ const messagesSendUsage = `  tgsh-open messages send --account LABEL --expect-ow
                           --confirm SHA256 [--config FILE] [--proxy URL] [--timeout DURATION]
   tgsh-open messages send --account LABEL --expect-owner ID --peer-type user --peer-id ID --plan DIR --cancel`
 
-const messagesSendHelp = messagesSendUsage + `
-
-Preview reads up to 4096 UTF-8 characters from stdin, verifies the owner and dialog, and saves a
+const messagesSendDetails = `Preview reads up to 4096 UTF-8 characters from stdin, verifies the owner and dialog, and saves a
 private plan in a new directory on a local Unix filesystem. Review owner_user_id, peer, and text
 in the JSON, then pass its confirmation as --confirm. Use your own user ID for Saved Messages.
 --cancel closes a pending plan offline.
@@ -55,10 +52,9 @@ func runMessagesSend(ctx context.Context, args []string, input io.Reader, out io
 	timeout := flags.Duration("timeout", time.Minute, "network time budget")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := fmt.Fprintln(out, messagesSendHelp)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(errors.New("messages send accepts flags only and requires a positive --timeout"))

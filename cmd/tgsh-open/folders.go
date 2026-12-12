@@ -16,17 +16,16 @@ import (
 
 func runFolders(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("folders requires collect, show or edit"))
+		return finish(errors.New("choose a subcommand. Run tgsh-open folders --help"))
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
-		_, err := io.WriteString(out, usage)
-		return finish(err)
+		return writeHelp(out, "folders")
 	case "edit":
 		return runFolderEdit(ctx, args[1:], out)
 	case "collect", "show":
 	default:
-		return finish(fmt.Errorf("unknown folders command %q; run tgsh-open folders help", args[0]))
+		return finish(fmt.Errorf("unknown folders command %q. Run tgsh-open folders help", args[0]))
 	}
 	flags := flag.NewFlagSet("folders "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -49,10 +48,9 @@ func runFolders(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := io.WriteString(out, usage)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if flags.NArg() != 0 {
 		return finish(fmt.Errorf("folders %s accepts flags only", args[0]))

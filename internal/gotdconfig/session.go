@@ -125,10 +125,16 @@ func resolver(configured, override string) (dcs.Resolver, error) {
 	}), nil
 }
 
+var (
+	errSessionMissing = errors.New("selected gotd/cli file session is missing; use tg --account=<label> login")
+	errSessionInvalid = errors.New("selected gotd/cli file has an invalid or unsupported session format")
+	errSessionKey     = errors.New("selected session has no valid authorization key")
+)
+
 func loadSession(ctx context.Context, path string) (*session.StorageMemory, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("selected gotd/cli file session is missing; use tg --account=<label> login")
+		return nil, errSessionMissing
 	}
 	if err != nil {
 		return nil, fmt.Errorf("stat selected session: %w", err)
@@ -148,16 +154,16 @@ func loadSession(ctx context.Context, path string) (*session.StorageMemory, erro
 	loader := session.Loader{Storage: memory}
 	saved, err := loader.Load(ctx)
 	if err != nil {
-		return nil, errors.New("selected gotd/cli file has an invalid or unsupported session format")
+		return nil, errSessionInvalid
 	}
 	var key crypto.Key
 	if len(saved.AuthKey) != len(key) {
-		return nil, errors.New("selected session has no valid authorization key")
+		return nil, errSessionKey
 	}
 	copy(key[:], saved.AuthKey)
 	id := key.ID()
 	if key.Zero() || !bytes.Equal(id[:], saved.AuthKeyID) {
-		return nil, errors.New("selected session has no valid authorization key")
+		return nil, errSessionKey
 	}
 	return memory, nil
 }

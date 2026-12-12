@@ -13,28 +13,20 @@ import (
 	"github.com/tgsh-app/tgsh-open/internal/messagerecent"
 )
 
-const messagesUsage = `  tgsh-open messages recent --account LABEL --peer-type channel|chat|user --peer-id ID --limit N
-                            [--expect-owner ID] [--proxy URL] [--config FILE] [--timeout DURATION]
-` + messagesSendUsage + "\n" + messagesEditUsage
-
 func runMessages(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
-	help := func() (int, error) {
-		_, err := fmt.Fprintln(out, messagesUsage)
-		return finish(err)
-	}
 	if len(args) == 0 {
-		return finish(errors.New("messages requires the recent, send, or edit subcommand"))
+		return finish(errors.New("choose a subcommand. Run tgsh-open messages --help"))
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
-		return help()
+		return writeHelp(out, "messages")
 	case "recent":
 	case "send":
 		return runMessagesSend(ctx, args[1:], os.Stdin, out)
 	case "edit":
 		return runMessagesEdit(ctx, args[1:], os.Stdin, out)
 	default:
-		return finish(fmt.Errorf("unknown messages command %q", args[0]))
+		return finish(fmt.Errorf("unknown messages command %q. Run tgsh-open messages --help", args[0]))
 	}
 	flags := flag.NewFlagSet("messages recent", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -55,9 +47,9 @@ func runMessages(ctx context.Context, args []string, out, diagnostics io.Writer)
 	timeout := flags.Duration("timeout", time.Minute, "time budget for the command")
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return help()
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(errors.New("messages recent accepts flags only and requires a positive --timeout"))

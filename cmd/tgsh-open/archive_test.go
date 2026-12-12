@@ -14,20 +14,21 @@ import (
 )
 
 func TestArchiveLiveHelp(t *testing.T) {
-	for _, args := range [][]string{
-		{"--help"},
-		{"archive", "help"},
-		{"archive", "fetch", "--help"},
-		{"archive", "backfill", "--help"},
-		{"archive", "update", "--help"},
-		{"archive", "update-folder", "--help"},
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--help"}, "return 2 for an otherwise successful incomplete run"},
+		{[]string{"archive", "help"}, "return 2 for an otherwise successful incomplete run"},
+		{[]string{"archive", "fetch", "--help"}, "archive fetch --db FILE"},
+		{[]string{"archive", "backfill", "--help"}, "archive backfill --db FILE"},
+		{[]string{"archive", "update", "--help"}, "archive update --db FILE"},
+		{[]string{"archive", "update-folder", "--help"}, "archive update-folder --db FILE"},
 	} {
 		var out, diagnostics bytes.Buffer
-		code, err := run(t.Context(), args, &out, &diagnostics)
-		if code != 0 || err != nil || diagnostics.Len() != 0 ||
-			strings.Count(out.String(), "archive backfill --db FILE") != 1 ||
-			!strings.Contains(out.String(), "return 2 for an otherwise successful incomplete run") {
-			t.Fatalf("help %v: code %d, error %v, output %q, diagnostics %q", args, code, err, out.String(), diagnostics.String())
+		code, err := run(t.Context(), tc.args, &out, &diagnostics)
+		if code != 0 || err != nil || diagnostics.Len() != 0 || !strings.Contains(out.String(), tc.want) {
+			t.Fatalf("help %v: code %d, error %v, output %q, diagnostics %q", tc.args, code, err, out.String(), diagnostics.String())
 		}
 	}
 }

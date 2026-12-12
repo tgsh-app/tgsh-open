@@ -13,11 +13,10 @@ import (
 
 func runDB(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("db requires import, show, snapshots, compare or diff"))
+		return finish(errors.New("choose a subcommand. Run tgsh-open db --help"))
 	}
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
-		_, err := io.WriteString(out, usage)
-		return finish(err)
+		return writeHelp(out, "db")
 	}
 	switch args[0] {
 	case "snapshots", "compare", "diff":
@@ -39,14 +38,13 @@ func runDB(ctx context.Context, args []string, out io.Writer) (int, error) {
 		})
 	case "show":
 	default:
-		return finish(fmt.Errorf("unknown db command %q; run tgsh-open db help", args[0]))
+		return finish(fmt.Errorf("unknown db command %q. Run tgsh-open db help", args[0]))
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := io.WriteString(out, usage)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 
 	var result any

@@ -11,12 +11,6 @@ import (
 	"github.com/tgsh-app/tgsh-open/internal/inventorydb"
 )
 
-const dbComparisonUsage = `  tgsh-open db snapshots --db FILE --profile LABEL
-  tgsh-open db compare --db FILE --first LABEL --second LABEL
-                       [--first-at FINISHED_AT] [--second-at FINISHED_AT]
-  tgsh-open db diff --db FILE --profile LABEL --from FINISHED_AT --to FINISHED_AT
-`
-
 func runDBComparison(ctx context.Context, args []string, out io.Writer) (int, error) {
 	command := args[0]
 	flags := flag.NewFlagSet("db "+command, flag.ContinueOnError)
@@ -39,10 +33,9 @@ func runDBComparison(ctx context.Context, args []string, out io.Writer) (int, er
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := io.WriteString(out, usage)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if flags.NArg() != 0 {
 		return finish(fmt.Errorf("db %s accepts flags only", command))

@@ -10,13 +10,6 @@ import (
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 )
 
-const archiveExportUsage = `
-Archive export and exact observation lookup
-  tgsh-open archive export --db FILE --channel ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
-  tgsh-open archive context --db FILE --observation KEY [--before N] [--after N]
-  tgsh-open archive extract --db FILE --observation KEY
-`
-
 func runArchiveExport(ctx context.Context, args []string, out io.Writer) (int, error) {
 	flags := flag.NewFlagSet("archive export", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -26,10 +19,9 @@ func runArchiveExport(ctx context.Context, args []string, out io.Writer) (int, e
 	archiveWindowFlags(flags, &window)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := io.WriteString(out, archiveExportUsage)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if flags.NArg() != 0 {
 		return finish(errors.New("archive export accepts flags only"))

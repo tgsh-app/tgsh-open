@@ -44,10 +44,9 @@ func runArchiveUpdateFolder(ctx context.Context, args []string, out, diagnostics
 	timeout := flags.Duration("timeout", 5*time.Minute, "time budget for the entire folder")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := io.WriteString(out, usage)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(errors.New("archive update-folder accepts flags only and requires a positive --timeout"))
