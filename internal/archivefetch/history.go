@@ -20,7 +20,7 @@ func readHistory(ctx context.Context, api *tg.Client, channel *tg.InputPeerChann
 		if err != nil {
 			return 0, fmt.Errorf("messages.getHistory: %w", err)
 		}
-		rows, err := historyRows(page)
+		rows, err := messageRows(page, "messages.getHistory", pageSize)
 		if err != nil {
 			return 0, err
 		}
@@ -67,29 +67,29 @@ func readHistory(ctx context.Context, api *tg.Client, channel *tg.InputPeerChann
 	return 0, ctx.Err()
 }
 
-func historyRows(page tg.MessagesMessagesClass) ([]tg.MessageClass, error) {
+func messageRows(page tg.MessagesMessagesClass, method string, limit int) ([]tg.MessageClass, error) {
 	var rows []tg.MessageClass
 	switch page := page.(type) {
 	case *tg.MessagesMessages:
 		if page == nil {
-			return nil, errors.New("empty messages.getHistory response")
+			return nil, fmt.Errorf("empty %s response", method)
 		}
 		rows = page.Messages
 	case *tg.MessagesMessagesSlice:
 		if page == nil || page.Inexact {
-			return nil, errors.New("empty or inexact messages.getHistory response")
+			return nil, fmt.Errorf("empty or inexact %s response", method)
 		}
 		rows = page.Messages
 	case *tg.MessagesChannelMessages:
 		if page == nil || page.Inexact {
-			return nil, errors.New("empty or inexact messages.getHistory response")
+			return nil, fmt.Errorf("empty or inexact %s response", method)
 		}
 		rows = page.Messages
 	default:
-		return nil, errors.New("unexpected messages.getHistory response")
+		return nil, fmt.Errorf("unexpected %s response", method)
 	}
-	if len(rows) > pageSize {
-		return nil, errors.New("messages.getHistory exceeded the requested page size")
+	if len(rows) > limit {
+		return nil, fmt.Errorf("%s exceeded the requested page size", method)
 	}
 	return rows, nil
 }

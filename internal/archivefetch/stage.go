@@ -77,13 +77,18 @@ type exportHeader struct {
 }
 
 type exportMessage struct {
-	ID           int    `json:"id"`
-	Date         int    `json:"date"`
-	Text         string `json:"text"`
-	Media        string `json:"media,omitempty"`
-	File         string `json:"file,omitempty"`
-	OriginalName string `json:"original_name,omitempty"`
-	Size         *int64 `json:"size,omitempty"`
+	ID              int    `json:"id"`
+	Date            int    `json:"date"`
+	Text            string `json:"text"`
+	Media           string `json:"media,omitempty"`
+	File            string `json:"file,omitempty"`
+	OriginalName    string `json:"original_name,omitempty"`
+	Size            *int64 `json:"size,omitempty"`
+	GroupedID       string `json:"grouped_id,omitempty"`
+	MediaID         string `json:"media_id,omitempty"`
+	Rendition       string `json:"rendition,omitempty"`
+	FileStatus      string `json:"file_status,omitempty"`
+	UnsupportedType string `json:"unsupported_type,omitempty"`
 }
 
 func stageExport(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, window archivedb.Window, username string,

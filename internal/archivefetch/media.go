@@ -11,65 +11,112 @@ import (
 	"strconv"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 )
 
 var fileExtension = regexp.MustCompile(`^\.[A-Za-z0-9]{1,12}$`)
 
 func stageMessage(ctx context.Context, api *tg.Client, dir string, msg *tg.Message) (exportMessage, error) {
-	row := exportMessage{ID: msg.ID, Date: msg.Date, Text: msg.Message}
-	var location tg.InputFileLocationClass
-	var expected int64
-	switch media := msg.Media.(type) {
-	case nil, *tg.MessageMediaEmpty:
+	o, location := messageMedia(msg)
+	row := exportMessage{ID: msg.ID, Date: msg.Date, Text: msg.Message, Media: o.Media, GroupedID: o.GroupedID}
+	a := o.Attachment
+	if a == nil {
 		return row, nil
-	case *tg.MessageMediaWebPage:
-		row.Media = "webpage"
-		return row, nil
-	case *tg.MessageMediaPhoto:
-		if media == nil || media.LivePhoto || media.Video != nil || media.TTLSeconds != 0 {
-			return row, errors.New("unsupported photo media in channel history")
-		}
-		photo, ok := media.Photo.(*tg.Photo)
-		if !ok || photo == nil || photo.ID == 0 || photo.AccessHash == 0 {
-			return row, errors.New("photo media has no downloadable photo")
-		}
-		thumb, size := largestPhoto(photo.Sizes)
-		if thumb == "" || size <= 0 {
-			return row, errors.New("photo media has no downloadable size")
-		}
-		location = &tg.InputPhotoFileLocation{
-			ID: photo.ID, AccessHash: photo.AccessHash, FileReference: photo.FileReference, ThumbSize: thumb,
-		}
-		expected = size
-		row.Media, row.OriginalName = "photo", fmt.Sprintf("photo_%d.jpg", photo.ID)
-	case *tg.MessageMediaDocument:
-		if media == nil || media.TTLSeconds != 0 {
-			return row, errors.New("unsupported document media in channel history")
-		}
-		doc, ok := media.Document.(*tg.Document)
-		if !ok || doc == nil || doc.ID == 0 || doc.AccessHash == 0 || doc.Size < 0 {
-			return row, errors.New("document media has no valid downloadable document")
-		}
-		location, expected = doc.AsInputDocumentFileLocation(""), doc.Size
-		row.Media, row.OriginalName = "document", documentName(doc)
-	default:
-		return row, fmt.Errorf("unsupported media in channel history (%T)", media)
 	}
-
-	if expected > archivedb.MaxAttachmentBytes {
+	row.OriginalName, row.Size = a.OriginalName, a.Size
+	row.MediaID, row.Rendition, row.UnsupportedType = a.MediaID, a.Rendition, a.UnsupportedType
+	if location == nil {
+		if a.Status == "missing" {
+			row.FileStatus = a.Status
+		}
+		return row, nil
+	}
+	if *a.Size > archivedb.MaxAttachmentBytes {
 		return row, errors.New("attachment exceeds 64 MiB")
 	}
-	ext := filepath.Ext(row.OriginalName)
+	row.File = attachmentPath(msg.ID, a.OriginalName)
+	path := filepath.Join(dir, row.File)
+	if err := stageAttachment(ctx, api, path, location, *a.Size); err != nil {
+		if !tgerr.Is(err, "FILE_REFERENCE_EXPIRED") {
+			return row, err
+		}
+		if err := os.Remove(path); err != nil {
+			return row, err
+		}
+		row.File, row.FileStatus = "", "missing"
+	}
+	return row, nil
+}
+
+func messageMedia(msg *tg.Message) (archivedb.Observation, tg.InputFileLocationClass) {
+	o := archivedb.Observation{Date: int64(msg.Date), Text: msg.Message}
+	if msg.GroupedID != 0 {
+		o.GroupedID = strconv.FormatInt(msg.GroupedID, 10)
+	}
+	a := &archivedb.Attachment{Status: "missing"}
+	var location tg.InputFileLocationClass
+	switch media := msg.Media.(type) {
+	case nil, *tg.MessageMediaEmpty:
+		return o, nil
+	case *tg.MessageMediaWebPage:
+		o.Media = "webpage"
+		return o, nil
+	case *tg.MessageMediaPhoto:
+		if media == nil || media.LivePhoto || media.Video != nil || media.TTLSeconds != 0 {
+			break
+		}
+		a.Kind = "photo"
+		if empty, ok := media.Photo.(*tg.PhotoEmpty); ok && empty != nil && empty.ID != 0 {
+			a.MediaID = strconv.FormatInt(empty.ID, 10)
+		}
+		photo, ok := media.Photo.(*tg.Photo)
+		if !ok || photo == nil || photo.ID == 0 {
+			break
+		}
+		a.MediaID, a.OriginalName = strconv.FormatInt(photo.ID, 10), fmt.Sprintf("photo_%d.jpg", photo.ID)
+		thumb, size := largestPhoto(photo.Sizes)
+		if thumb == "" || size <= 0 {
+			break
+		}
+		a.Rendition, a.Size = thumb, &size
+		if photo.AccessHash != 0 {
+			location = &tg.InputPhotoFileLocation{
+				ID: photo.ID, AccessHash: photo.AccessHash, FileReference: photo.FileReference, ThumbSize: thumb,
+			}
+		}
+	case *tg.MessageMediaDocument:
+		if media == nil || media.TTLSeconds != 0 {
+			break
+		}
+		a.Kind = "document"
+		if empty, ok := media.Document.(*tg.DocumentEmpty); ok && empty != nil && empty.ID != 0 {
+			a.MediaID = strconv.FormatInt(empty.ID, 10)
+		}
+		doc, ok := media.Document.(*tg.Document)
+		if !ok || doc == nil || doc.ID == 0 || doc.Size < 0 {
+			break
+		}
+		a.MediaID, a.OriginalName, a.Size = strconv.FormatInt(doc.ID, 10), documentName(doc), &doc.Size
+		if doc.AccessHash != 0 {
+			location = doc.AsInputDocumentFileLocation("")
+		}
+	}
+	if a.Kind == "" {
+		a.Kind, a.Status, a.UnsupportedType = "unsupported", "unsupported", msg.Media.TypeName()
+	} else if location != nil {
+		a.Status = ""
+	}
+	o.Media, o.Attachment = a.Kind, a
+	return o, location
+}
+
+func attachmentPath(message int, name string) string {
+	ext := filepath.Ext(name)
 	if !fileExtension.MatchString(ext) {
 		ext = ".bin"
 	}
-	row.File = strconv.Itoa(msg.ID) + ext
-	if err := stageAttachment(ctx, api, filepath.Join(dir, row.File), location, expected); err != nil {
-		return row, err
-	}
-	row.Size = &expected
-	return row, nil
+	return strconv.Itoa(message) + ext
 }
 
 func documentName(doc *tg.Document) string {
@@ -90,12 +137,12 @@ func largestPhoto(sizes []tg.PhotoSizeClass) (string, int64) {
 		switch entry := entry.(type) {
 		case *tg.PhotoSize:
 			if entry == nil {
-				return "", 0
+				continue
 			}
 			kind, width, height, bytes = entry.Type, entry.W, entry.H, entry.Size
 		case *tg.PhotoSizeProgressive:
 			if entry == nil {
-				return "", 0
+				continue
 			}
 			kind, width, height = entry.Type, entry.W, entry.H
 			// The greatest prefix is the full progressive JPEG.
@@ -105,7 +152,7 @@ func largestPhoto(sizes []tg.PhotoSizeClass) (string, int64) {
 		default:
 			continue
 		}
-		if candidate := int64(width) * int64(height); width > 0 && height > 0 && candidate > area {
+		if candidate := int64(width) * int64(height); kind != "" && bytes > 0 && width > 0 && height > 0 && candidate > area {
 			thumb, area, size = kind, candidate, int64(bytes)
 		}
 	}
@@ -118,8 +165,12 @@ func stageAttachment(ctx context.Context, api *tg.Client, path string, location 
 		return err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
+	return downloadAttachment(ctx, api, file, location, expected)
+}
+
+func downloadAttachment(ctx context.Context, api *tg.Client, out io.Writer, location tg.InputFileLocationClass, expected int64) error {
 	// The advertised size was already checked against the archive limit.
-	w := &limitWriter{w: file, remaining: expected, tooLarge: "downloaded attachment exceeds its advertised size"}
+	w := &limitWriter{w: out, remaining: expected, tooLarge: "downloaded attachment exceeds its advertised size"}
 	if err := download(ctx, api, location, w); err != nil {
 		return err
 	}

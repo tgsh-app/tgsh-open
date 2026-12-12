@@ -39,7 +39,7 @@ func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*Fetch
 	return &FetchAttempt{path: path, observation: o}, nil
 }
 
-// Publish requires stored attachments and commits the attempt with the staged rows.
+// Publish commits the attempt with the staged rows and their attachment states.
 func (a *FetchAttempt) Publish(ctx context.Context, exportPath string) (ImportResult, error) {
 	return importExport(ctx, a.path, exportPath, a.observation, true)
 }
