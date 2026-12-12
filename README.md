@@ -54,6 +54,10 @@ The search finds the chat named «Клуб». In the comparison, `common` contai
 
 ## Connect your own account
 
+- **Already have a file-backed gotd/cli user session?** Run `account list` and `doctor` first. Use `account connect --online` when you want to verify the owner, and optionally save the verified binding with `profile add`.
+- **Need a session?** Use [QR login with your own application credentials](#sign-in-with-a-new-qr-session), or start with an [offline setup check for an installed tg](#set-up-with-an-installed-tg) if you already have its YAML. Both sign-in flows require a terminal and an explicit flag that allows network access.
+- **Running a script or agent?** Use [offline checks with an existing session](#check-a-session-from-a-script) or [try the bundled sample data](#try-it-with-sample-data) without a Telegram account.
+
 ### Sign in with a new QR session
 
 Get your own [Telegram application credentials](https://core.telegram.org/api/obtaining_api_id). You also need the official Telegram app already signed in to the account you want to use.
@@ -71,13 +75,14 @@ Keep stderr attached to an interactive terminal with ANSI and Unicode support an
 
 Personal sign-in saves your application pair in the new YAML. Keep the YAML and session file together, outside repositories and shared storage. The optional password is used only for sign-in and is never saved to YAML. Remove any temporary credentials file you prepared as input. Native QR sign-in works without installing `tg`.
 
-A configured private candidate can use its embedded application pair only when you pass `--publisher` and redirect `{}` or JSON containing only `password`. With two-step verification disabled, run `printf '{}\n' | ./tgsh-open account login --online --config "$cfg" --publisher`. If the JSON supplies either app field, a complete valid personal pair is required and takes precedence over `--publisher`. Stock builds report that the publisher pair is unavailable when selected. The publisher session YAML stores the application ID for the session filename and leaves `app_hash` empty. The private executable itself contains the pair, which a recipient can recover. [Private candidate build](docs/release/README.md#build-a-private-publisher-candidate)
+Public builds require your own application pair. The `--publisher` option can select embedded credentials in a build configured with them. A complete valid personal pair always takes precedence. [Private candidate build](docs/release/README.md#build-a-private-publisher-candidate)
 
 Login connects directly when `TG_PROXY` is unset or empty. To use a SOCKS proxy, set `TG_PROXY` to a `socks5://` or `socks5h://` URL with a host and numeric port. An invalid setting stops login before it connects or creates the destination. With a valid setting, all connection attempts use that proxy. The saved YAML omits the supplied proxy details. Keep `TG_PROXY` set for subsequent online commands that need the proxy, such as `account connect --online` and `collect`.
 
 To check the saved session and optionally give it a local profile name, substitute the returned ID below for the fictional `101`.
 
 ```bash
+./tgsh-open doctor --account default --config "$cfg"
 ./tgsh-open account connect --account default --config "$cfg" --online --expect-owner 101
 ./tgsh-open profile add personal --account default --config "$cfg" --expect-owner 101
 ```
@@ -101,7 +106,7 @@ Both commands only read local files. They look for `gotd/gotd.cli.yaml` in the u
 {"status":"ok","accounts":[{"label":"default","status":"ready"},{"label":"example","status":"session_missing"}]}
 ```
 
-`doctor` returns a `status` and `next_step` for the chosen label. It exits `0` for `ready` and `1` when the check needs attention. In both commands, `ready` means the session file and application ID passed local checks.
+`doctor` returns `status` and `next_step` for the chosen label. It exits `0` for `ready` and `1` when the check needs attention. It checks the session file, application ID and syntax of the selected proxy. Proxy reachability and Telegram authorization require an online check.
 
 Use `account connect` for a single read-only identity check with Telegram. Pass the gotd/cli label explicitly or use a [local session profile](#switch-local-session-profiles). Add `--online` to allow the request and optionally pass the expected Telegram user ID in positive decimal form. The example uses a fictional ID.
 
@@ -109,7 +114,7 @@ Use `account connect` for a single read-only identity check with Telegram. Pass 
 ./tgsh-open account connect --account default --online --expect-owner 101
 ```
 
-Without `--online`, successful local checks return `online_required`. The online check has a one-minute network budget and uses the existing user session file in memory. It leaves the configuration and session file intact and performs no sign-in, account writes, or chat reads. Use `--config FILE` for a different configuration. SOCKS5 settings come from `--proxy URL`, then `TG_PROXY`, then the selected account. An explicit `--proxy=` uses the account setting.
+Without `--online`, successful local checks return `online_required`. The online check has a one-minute network budget and uses the existing user session file in memory. It leaves the configuration and session file intact and performs no sign-in, account writes, or chat reads. Use `--config FILE` for a different configuration.
 
 The JSON result contains `status` and `next_step`. Only `verified` exits `0` and includes `owner_user_id` as a decimal string. Use that ID with `--expect-owner` when you [save your own chat list](#save-your-own-chat-list). A mismatch returns `owner_mismatch` and omits the actual ID. All other results exit `1`.
 
@@ -117,6 +122,26 @@ The JSON result contains `status` and `next_step`. Only `verified` exits `0` and
 - `config_missing`, `config_empty`, `config_unreadable`, and `config_invalid` distinguish configuration problems. Missing or unusable local sessions return `session_missing`, `session_unreadable`, `session_invalid`, or `session_unsupported`. Bot-only and macOS Keychain sessions are unsupported.
 - `app_id_invalid` and `proxy_invalid` identify local application ID and SOCKS5 configuration errors.
 - `session_revoked` indicates that Telegram rejected the session authorization. `flood_wait` includes `retry_after_seconds` and returns immediately. `timeout`, `interrupted`, and `connection_failed` cover other connection failures.
+
+### Check a session from a script
+
+`doctor` and `account connect` work without a terminal or stdin. Pass an explicit account and YAML or select a specific [session profile](#switch-local-session-profiles) so the command uses the intended session. These examples only read local files.
+
+```bash
+./tgsh-open doctor --account default --config ./example.yaml </dev/null
+./tgsh-open account connect --session-profile personal </dev/null
+```
+
+Branch on the exit code and JSON `status`. Treat `next_step` as human-readable guidance. In particular, `online_required` exits `1` and means the offline preflight succeeded. Profile selection errors return `invalid_arguments` with guidance in the same JSON report. These reports omit proxy URLs, application secrets, session paths and raw errors. The verified owner ID is present only after a successful online identity check.
+
+For both commands, proxy priority is an explicit `--proxy URL`, nonempty `TG_PROXY`, then `proxy` in the selected YAML account. An explicit `--proxy=` skips `TG_PROXY` and uses the YAML value. When no proxy is selected, an online check connects directly. A malformed selected setting returns `proxy_invalid` after the session and app ID checks pass, without falling back. Use the same options and environment for preflight and the separate online check. For a proxy that needs credentials, keep its URL in private configuration or inject it through the environment.
+
+```bash
+TG_PROXY=socks5h://proxy.example.invalid:1080 ./tgsh-open doctor --account default --config ./example.yaml
+./tgsh-open doctor --account default --config ./example.yaml --proxy=
+```
+
+If `doctor` reports `ready` and an explicitly requested online check reports `timeout` or `connection_failed`, check whether the selected proxy or direct connection can reach Telegram. An unavailable or rejecting proxy causes a transport failure with the selected proxy still in effect.
 
 ### Set up with an installed tg
 

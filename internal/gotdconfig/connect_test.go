@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,7 +104,9 @@ accounts:
 				{name: "flood wait", status: "flood_wait", err: tgerr.New(420, "FLOOD_WAIT_42")},
 				{name: "revoked", status: "session_revoked", err: tgerr.New(401, "SESSION_REVOKED")},
 				{name: "unregistered key", status: "session_revoked", err: tgerr.New(401, "AUTH_KEY_UNREGISTERED")},
-				{name: "unknown error", status: "connection_failed", err: errors.New("synthetic transport detail")},
+				{name: "proxy dial failure", status: "connection_failed", err: &net.OpError{
+					Op: "dial", Net: "tcp", Err: errors.New("socks5://synthetic-user:synthetic-password@example.invalid:1080"),
+				}},
 				{name: "timeout", status: "timeout", err: context.DeadlineExceeded},
 				{name: "canceled", status: "interrupted", err: context.Canceled},
 			} {

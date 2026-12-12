@@ -114,7 +114,8 @@ func resolver(configured, override string) (dcs.Resolver, error) {
 		return telegram.TDesktopResolver(), nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+	// Query and fragment delimiters are invalid even with empty values.
+	if err != nil || u.Opaque != "" || u.Path != "" || strings.ContainsAny(raw, "?#") {
 		return nil, errors.New("invalid gotd proxy URL")
 	}
 	u.Scheme = strings.ToLower(u.Scheme)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestAccountConnectPreflight(t *testing.T) {
+	profileTestDir(t)
 	t.Setenv("TG_ACCOUNT", "default")
 	t.Setenv("TG_PROXY", "socks5://synthetic-user:synthetic-password@example.invalid:1080")
 	for _, tc := range []struct {
@@ -52,7 +53,8 @@ func TestAccountConnectPreflight(t *testing.T) {
 
 func TestAccountConnectOnlineOptInAndProxyPrecedence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "synthetic-config.yaml")
-	if err := os.WriteFile(path, []byte("keychain: false\napp_id: 41\napp_hash: synthetic-hash\n"), 0600); err != nil {
+	const config = "keychain: false\napp_id: 41\napp_hash: synthetic-hash\n"
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
 	_, sessionPath, err := gotdconfig.Select(path, "default")
@@ -66,10 +68,30 @@ func TestAccountConnectOnlineOptInAndProxyPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Setenv("TG_PROXY", "synthetic-invalid-proxy")
-	checkConnectStatus(t, t.Context(), path, "proxy_invalid", "--account=default")
-	checkConnectStatus(t, t.Context(), path, "online_required", "--account=default", "--proxy=")
-	checkConnectStatus(t, t.Context(), path, "online_required", "--account=default", "--proxy=", "--online=false")
+	const valid = "socks5://synthetic-user:synthetic-password@example.invalid:1080"
+	const invalid = "socks5://synthetic-user:synthetic%zzpassword@example.invalid:1080"
+	for _, tc := range []struct {
+		name, yaml, env, status string
+		flags                   []string
+	}{
+		{name: "direct default", status: "online_required"},
+		{name: "valid YAML", yaml: valid, status: "online_required"},
+		{name: "invalid YAML", yaml: invalid, status: "proxy_invalid"},
+		{name: "env overrides YAML", yaml: invalid, env: valid, status: "online_required"},
+		{name: "invalid env blocks YAML", yaml: valid, env: invalid, status: "proxy_invalid"},
+		{name: "explicit overrides env and YAML", yaml: invalid, env: invalid, status: "online_required", flags: []string{"--proxy=" + valid}},
+		{name: "invalid explicit blocks env and YAML", yaml: valid, env: valid, status: "proxy_invalid", flags: []string{"--proxy=" + invalid}},
+		{name: "explicit empty selects YAML", yaml: valid, env: invalid, status: "online_required", flags: []string{"--proxy=", "--online=false"}},
+		{name: "explicit empty still checks YAML", yaml: invalid, env: valid, status: "proxy_invalid", flags: []string{"--proxy="}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TG_PROXY", tc.env)
+			if err := os.WriteFile(path, []byte(config+"proxy: "+tc.yaml+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			checkConnectStatus(t, t.Context(), path, tc.status, append([]string{"--account=default"}, tc.flags...)...)
+		})
+	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

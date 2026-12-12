@@ -57,6 +57,7 @@ func TestReleaseVersionOverridesBuildInfo(t *testing.T) {
 }
 
 func TestDoctorLocalStatus(t *testing.T) {
+	profileTestDir(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "synthetic-config.yaml")
 	const config = `keychain: false
@@ -85,9 +86,9 @@ accounts:
 		}
 		var out, diagnostics bytes.Buffer
 		code, err := run(t.Context(), append([]string{"doctor"}, args...), &out, &diagnostics)
-		var report doctorReport
+		var report map[string]string
 		if code != wantCode || err != nil || diagnostics.Len() != 0 ||
-			json.Unmarshal(out.Bytes(), &report) != nil || report.Status != want || report.NextStep == "" {
+			json.Unmarshal(out.Bytes(), &report) != nil || len(report) != 2 || report["status"] != string(want) || report["next_step"] == "" {
 			t.Fatalf("wanted %q, got (%d, %v), output %q, diagnostics %q", want, code, err, &out, &diagnostics)
 		}
 		if strings.Contains(out.String(), "synthetic-") || strings.Contains(out.String(), dir) {
@@ -97,6 +98,7 @@ accounts:
 	t.Setenv("TG_PROXY", "socks5://synthetic-user:synthetic-proxy-secret@example.invalid:1080")
 	args := []string{"--account", "default", "--config", path}
 	check("invalid_arguments", "--synthetic-secret")
+	check("invalid_arguments", append(args, "--online")...)
 	check(gotdconfig.LocalInvalidAccount, "--config", path)
 	check(gotdconfig.LocalConfigMissing, args...)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -141,6 +143,10 @@ accounts:
 		t.Fatal(err)
 	}
 	check(gotdconfig.LocalReady, args...)
+	check(gotdconfig.LocalProxyInvalid, append(args, "--proxy=")...)
+	t.Setenv("TG_PROXY", "http://synthetic-user:synthetic-proxy-secret@example.invalid:1080")
+	check(gotdconfig.LocalProxyInvalid, args...)
+	check(gotdconfig.LocalReady, append(args, "--proxy=socks5h://example.invalid:1080")...)
 	writeConfig(strings.Replace(config, "app_hash: synthetic-app-hash\n", "", 1))
 	t.Setenv("APP_ID", "synthetic-invalid-app-id")
 	check(gotdconfig.LocalAppIDInvalid, args...)
@@ -151,6 +157,49 @@ accounts:
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("unexpected files after doctor: %v, %v", entries, err)
+	}
+}
+
+func TestDoctorAndConnectRedactProfileSelectionFailures(t *testing.T) {
+	dir := profileTestDir(t)
+	assertFailure := func(command []string, args ...string) {
+		t.Helper()
+		var out, diagnostics bytes.Buffer
+		code, err := run(t.Context(), append(command, args...), &out, &diagnostics)
+		var report map[string]string
+		if code != 1 || err != nil || diagnostics.Len() != 0 ||
+			json.Unmarshal(out.Bytes(), &report) != nil || len(report) != 2 ||
+			report["status"] != "invalid_arguments" || !strings.Contains(report["next_step"], "profile list") ||
+			strings.Contains(report["next_step"], "synthetic-") || strings.Contains(report["next_step"], filepath.Dir(dir)) {
+			t.Fatalf("profile failure = (%d, %v), output %q, diagnostics %q", code, err, &out, &diagnostics)
+		}
+	}
+	config := filepath.Join(t.TempDir(), "synthetic-session.yaml")
+	if _, err := updateProfileStore(dir, func(store *profileStore) error {
+		store.Profiles["first"] = profileBinding{Account: "default", Config: config, ExpectedOwner: "101"}
+		store.Current = "first"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertFailure([]string{"account", "connect"}, "--expect-owner=202")
+	commands := [][]string{{"doctor"}, {"account", "connect"}}
+	for _, command := range commands {
+		assertFailure(command, "--session-profile=synthetic-secret")
+		assertFailure(command, "--session-profile=first", "--account=default")
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, profileFilename), []byte("synthetic-malformed-profile"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range commands {
+		var out, diagnostics bytes.Buffer
+		assertFailure(command)
+		args := append(command, "--account=default", "--config", config)
+		code, err := run(t.Context(), args, &out, &diagnostics)
+		if code != 1 || err != nil || diagnostics.Len() != 0 || !strings.Contains(out.String(), `"config_missing"`) {
+			t.Fatalf("explicit account = (%d, %v), output %q, diagnostics %q", code, err, &out, &diagnostics)
+		}
 	}
 }
 

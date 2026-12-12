@@ -12,7 +12,7 @@ func TestHelpScopes(t *testing.T) {
 		args       []string
 		want, omit []string
 	}{
-		{[]string{"--help"}, []string{"tgsh-open --version", "tgsh-open doctor", "tgsh-open account list", "archive export --db FILE", "archive context --db FILE --observation", "archive extract --db FILE --observation"}, nil},
+		{[]string{"--help"}, []string{"Getting started", "Working offline?", "No session yet?", "For scripts", "tgsh-open --version", "tgsh-open doctor", "tgsh-open account list", "archive export --db FILE", "archive context --db FILE --observation", "archive extract --db FILE --observation"}, nil},
 		{[]string{"archive", "--help"}, []string{"archive export --db FILE", "archive index-pdf", "archive search-pdf"}, []string{"tgsh-open db", "tgsh-open collect"}},
 		{[]string{"archive", "search", "--help"}, []string{"--db FILE --query TEXT", "--timezone IANA", "--kind photo|document", "'Offline example'", "archived channels and groups", "pass --dialog with the owner-scoped ID"}, []string{"archive search-pdf", "archive fetch --db", "tgsh-open collect", "entire archive"}},
 		{[]string{"archive", "search-pdf", "--help"}, []string{"archived channels and groups", "pass --dialog with the owner-scoped ID"}, []string{"entire archive"}},
@@ -21,10 +21,12 @@ func TestHelpScopes(t *testing.T) {
 		{[]string{"folders", "--help"}, []string{"folders collect", "folders show", "folders edit"}, []string{"tgsh-open archive"}},
 		{[]string{"messages", "--help"}, []string{"messages recent", "messages send", "messages edit"}, []string{"tgsh-open archive"}},
 		{[]string{"membership", "--help"}, []string{"membership join", "membership join-invite", "membership leave"}, []string{"tgsh-open archive"}},
-		{[]string{"doctor", "--help"}, []string{"--account LABEL", "--config FILE", "local reads", "tgsh-open account list"}, []string{"tgsh-open archive"}},
-		{[]string{"account", "--help"}, []string{"tgsh-open account list [--config FILE]", "tgsh-open account connect --account LABEL --online"}, []string{"tgsh-open archive"}},
+		{[]string{"doctor", "--help"}, []string{"--account LABEL", "--config FILE", "local reads", "tgsh-open account list", "TG_PROXY", "proxy_invalid", "account connect --online"}, []string{"tgsh-open archive"}},
+		{[]string{"account", "--help"}, []string{"Getting started", "tgsh-open account list [--config FILE]", "tgsh-open account connect --account LABEL --online", "account setup-tg --help"}, []string{"tgsh-open archive"}},
 		{[]string{"account", "list", "--help"}, []string{"--config FILE", "local reads", "Telegram authorization", "tgsh-open doctor --account default"}, []string{"tgsh-open archive"}},
-		{[]string{"account", "connect", "--help"}, []string{"--online [--expect-owner ID]", "local prerequisites", "retry_after_seconds"}, []string{"tgsh-open archive"}},
+		{[]string{"account", "connect", "--help"}, []string{"--online [--expect-owner ID]", "local prerequisites", "online_required", "Both modes are noninteractive", "retry_after_seconds"}, []string{"tgsh-open archive"}},
+		{[]string{"account", "login", "--help"}, []string{"stderr on a terminal", "Public builds require your own", "For unattended use"}, []string{"tgsh-open archive"}},
+		{[]string{"account", "setup-tg", "--help"}, []string{"local dry run and works without a terminal", "--tg ABSOLUTE_PATH and --login"}, []string{"tgsh-open archive"}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			var out, diagnostics bytes.Buffer

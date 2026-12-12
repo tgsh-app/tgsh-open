@@ -41,24 +41,28 @@ type doctorReport struct {
 }
 
 var doctorNextSteps = map[gotdconfig.LocalStatus]string{
-	gotdconfig.LocalReady:              "Files and application ID are usable locally. To connect, run tgsh-open collect with the same --account and --config options.",
-	gotdconfig.LocalInvalidAccount:     "Pass one explicit gotd/cli user-session label to --account, for example --account default.",
-	gotdconfig.LocalConfigMissing:      "Run tg init to create a gotd/cli configuration or pass your existing configuration with --config FILE.",
+	gotdconfig.LocalReady:              "Local checks passed. To verify the Telegram user, run tgsh-open account connect --online with the same session and proxy options.",
+	gotdconfig.LocalInvalidAccount:     "Use tgsh-open account list to find a label, then pass --account LABEL or select a local session profile.",
+	gotdconfig.LocalConfigMissing:      "Pass an existing gotd/cli YAML with --config FILE. For a new session, see tgsh-open account login --help or account setup-tg --help.",
 	gotdconfig.LocalConfigUnreadable:   "Check permissions or pass a readable gotd/cli YAML file with --config FILE.",
 	gotdconfig.LocalConfigInvalid:      "Correct the gotd/cli YAML or pass a valid configuration with --config FILE.",
-	gotdconfig.LocalAccountUnknown:     "Choose default or a user-session label from the configuration's accounts section.",
-	gotdconfig.LocalSessionUnsupported: "Sign in with tg --account=LABEL login to create a file-backed user session. On macOS, set keychain: false before signing in.",
-	gotdconfig.LocalSessionMissing:     "Run tg --account=LABEL login for the selected configuration. The user session file belongs beside the YAML.",
+	gotdconfig.LocalAccountUnknown:     "Run tgsh-open account list with the same --config to discover user-session labels.",
+	gotdconfig.LocalSessionUnsupported: "Choose a file-backed user session. For a new session, use account login or account setup-tg. External tg needs keychain: false for file storage on macOS.",
+	gotdconfig.LocalSessionMissing:     "Keep the user session file beside its YAML. For an unused label, run account setup-tg without --login first, or see account login --help for a separate session.",
 	gotdconfig.LocalSessionUnreadable:  "Check that the selected gotd/cli session is a readable regular file beside the YAML.",
-	gotdconfig.LocalSessionInvalid:     "Sign in with gotd/cli to create a supported user session file for the selected label.",
-	gotdconfig.LocalAppIDInvalid:       "Set a positive 32-bit app_id in the gotd/cli YAML or provide APP_ID.",
+	gotdconfig.LocalSessionInvalid:     "Check that the file belongs to this label and uses the gotd/cli user session format, or create a separate session with account login.",
+	gotdconfig.LocalAppIDInvalid:       "Check the configured application ID and APP_ID. Use the correct positive 32-bit ID for this session. Changing app_id in YAML changes the expected session filename.",
+	gotdconfig.LocalProxyInvalid:       "Check the selected --proxy, TG_PROXY or YAML proxy. Use a socks5:// or socks5h:// URL with a host and numeric port.",
 }
+
+const profileSelectionNextStep = "Run tgsh-open profile list to check local bindings and use the expected owner from the selected profile. To select a session directly, pass --account LABEL with its --config FILE."
 
 func runDoctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	label := flags.String("account", "", "explicit gotd/cli user-session label")
 	config := flags.String("config", "", "gotd/cli YAML configuration file")
+	proxy := flags.String("proxy", os.Getenv("TG_PROXY"), "SOCKS5 proxy URL")
 	sessionProfile := bindProfileFlags(flags, label, config, nil)
 
 	report := doctorReport{Status: "invalid_arguments", NextStep: "Run tgsh-open doctor --help for the supported options."}
@@ -68,10 +72,11 @@ func runDoctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	}
 	if err == nil && flags.NArg() == 0 {
 		if err := sessionProfile.resolve(true); err != nil {
-			return finish(err)
+			report.NextStep = profileSelectionNextStep
+		} else {
+			report.Status = gotdconfig.CheckLocalWithProxy(ctx, *config, *label, *proxy)
+			report.NextStep = doctorNextSteps[report.Status]
 		}
-		report.Status = gotdconfig.CheckLocal(ctx, *config, *label)
-		report.NextStep = doctorNextSteps[report.Status]
 	}
 	if err := inventory.WriteJSON(out, report); err != nil {
 		return finish(err)

@@ -56,7 +56,16 @@ func TestResolverPrecedenceAndInvalidProxy(t *testing.T) {
 	if _, err := resolver("socks5://127.0.0.1:1080", "http://127.0.0.1:1081"); err == nil {
 		t.Fatal("invalid override silently fell back to configuration")
 	}
-	if _, err := resolver("socks5://127.0.0.1", ""); err == nil {
-		t.Fatal("accepted proxy without a port")
+	for _, invalid := range []string{
+		"socks5://127.0.0.1",
+		"socks5://127.0.0.1:0",
+		"socks5://127.0.0.1:65536",
+		"socks5://127.0.0.1:1080?",
+		"socks5://127.0.0.1:1080#",
+		"socks5://synthetic-user:synthetic%zzpassword@example.invalid:1080",
+	} {
+		if _, err := resolver("", invalid); err == nil || bytes.Contains([]byte(err.Error()), []byte("synthetic")) {
+			t.Errorf("proxy validation for %q returned %v", invalid, err)
+		}
 	}
 }
