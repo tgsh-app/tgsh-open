@@ -29,9 +29,20 @@ type config struct {
 	Accounts map[string]Account `yaml:"accounts"`
 }
 
+var (
+	errInvalidLabel       = errors.New("--account must name one explicit user-session label")
+	errInvalidConfig      = errors.New("invalid gotd/cli YAML configuration")
+	errUnknownAccount     = errors.New("unknown gotd/cli account")
+	errUnsupportedStorage = errors.New("this collector supports file-backed gotd/cli sessions; macOS Keychain is enabled")
+)
+
 func Select(path, label string) (Account, string, error) {
+	return selectAccount(path, label, os.ReadFile)
+}
+
+func selectAccount(path, label string, readConfig func(string) ([]byte, error)) (Account, string, error) {
 	if label == "" || label == "all" || strings.ContainsAny(label, "/\\") {
-		return Account{}, "", errors.New("--account must name one explicit user-session label")
+		return Account{}, "", errInvalidLabel
 	}
 	if path == "" {
 		dir, err := os.UserConfigDir()
@@ -40,24 +51,24 @@ func Select(path, label string) (Account, string, error) {
 		}
 		path = filepath.Join(dir, "gotd", "gotd.cli.yaml")
 	}
-	data, err := os.ReadFile(path)
+	data, err := readConfig(path)
 	if err != nil {
 		return Account{}, "", fmt.Errorf("read gotd/cli config: %w", err)
 	}
 	var cfg config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return Account{}, "", errors.New("invalid gotd/cli YAML configuration")
+		return Account{}, "", errInvalidConfig
 	}
 	selected := cfg.Default
 	if label != "default" {
 		var exists bool
 		selected, exists = cfg.Accounts[label]
 		if !exists {
-			return Account{}, "", fmt.Errorf("unknown gotd/cli account %q", label)
+			return Account{}, "", fmt.Errorf("%w %q", errUnknownAccount, label)
 		}
 	}
 	if runtime.GOOS == "darwin" && (cfg.Keychain == nil || *cfg.Keychain) {
-		return Account{}, "", errors.New("this collector supports file-backed gotd/cli sessions; macOS Keychain is enabled")
+		return Account{}, "", errUnsupportedStorage
 	}
 	seed := md5.Sum([]byte(fmt.Sprintf("%s:%d:user:%s", label, selected.AppID, selected.BotToken)))
 	name := fmt.Sprintf("gotd.session.%s.user.%x.json", label, seed)

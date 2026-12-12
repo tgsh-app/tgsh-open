@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"time"
@@ -18,9 +17,7 @@ const messagesEditUsage = `  tgsh-open messages edit --account LABEL --expect-ow
   tgsh-open messages edit --account LABEL --expect-owner ID --peer-type user --peer-id ID --message-id ID
                           --plan DIR --confirm SHA256 [--config FILE] [--proxy URL] [--timeout DURATION]`
 
-const messagesEditHelp = messagesEditUsage + `
-
-Preview reads expected_old_text and replacement_text from one JSON object on stdin.
+const messagesEditDetails = `Preview reads expected_old_text and replacement_text from one JSON object on stdin.
 It checks the selected owner, dialog, message ID, author and exact old text before
 saving a private plan. Review plan.json and pass the preview SHA256 to confirm.
 Use your own user ID for Saved Messages. Texts are excluded from command output.
@@ -53,10 +50,9 @@ func runMessagesEdit(ctx context.Context, args []string, input io.Reader, out io
 	timeout := flags.Duration("timeout", time.Minute, "network time budget")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := fmt.Fprintln(out, messagesEditHelp)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(errors.New("messages edit accepts flags only and requires a positive --timeout"))

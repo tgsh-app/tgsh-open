@@ -1,0 +1,63 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestHelpScopes(t *testing.T) {
+	t.Setenv("TG_PROXY", "socks5://synthetic-user:synthetic-secret@example.invalid:1080")
+	for _, tc := range []struct {
+		args       []string
+		want, omit []string
+	}{
+		{[]string{"--help"}, []string{"tgsh-open --version", "tgsh-open doctor", "archive export --db FILE", "archive context --db FILE --observation", "archive extract --db FILE --observation"}, nil},
+		{[]string{"archive", "--help"}, []string{"archive export --db FILE", "archive index-pdf", "archive search-pdf"}, []string{"tgsh-open db", "tgsh-open collect"}},
+		{[]string{"archive", "search", "--help"}, []string{"--db FILE --query TEXT", "--timezone IANA", "--kind photo|document", "'Offline example'", "archived channels and groups", "pass --dialog with the owner-scoped ID"}, []string{"archive search-pdf", "archive fetch --db", "tgsh-open collect", "entire archive"}},
+		{[]string{"archive", "search-pdf", "--help"}, []string{"archived channels and groups", "pass --dialog with the owner-scoped ID"}, []string{"entire archive"}},
+		{[]string{"help", "archive", "search"}, []string{"--db FILE --query TEXT", "'Offline example'"}, []string{"archive search-pdf", "tgsh-open collect"}},
+		{[]string{"db", "--help"}, []string{"db import", "db snapshots", "db diff"}, []string{"tgsh-open archive"}},
+		{[]string{"folders", "--help"}, []string{"folders collect", "folders show", "folders edit"}, []string{"tgsh-open archive"}},
+		{[]string{"messages", "--help"}, []string{"messages recent", "messages send", "messages edit"}, []string{"tgsh-open archive"}},
+		{[]string{"membership", "--help"}, []string{"membership join", "membership join-invite", "membership leave"}, []string{"tgsh-open archive"}},
+		{[]string{"doctor", "--help"}, []string{"--account LABEL", "--config FILE", "local reads"}, []string{"tgsh-open archive"}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			var out, diagnostics bytes.Buffer
+			code, err := run(t.Context(), tc.args, &out, &diagnostics)
+			if code != 0 || err != nil || diagnostics.Len() != 0 {
+				t.Fatalf("help = (%d, %v), diagnostics %q", code, err, &diagnostics)
+			}
+			for _, text := range tc.want {
+				if !strings.Contains(out.String(), text) {
+					t.Errorf("missing help for %q", text)
+				}
+			}
+			for _, text := range append(tc.omit, "synthetic-secret") {
+				if strings.Contains(out.String(), text) {
+					t.Errorf("unexpected help text %q", text)
+				}
+			}
+		})
+	}
+}
+
+func TestArchiveSearchErrorsPointToHelp(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "requires --db FILE and a nonempty --query"},
+		{[]string{"--unknown"}, "flag provided but not defined"},
+		{[]string{"--db", "history.sqlite", "--query", "example", "--kind", "other"}, "--kind must be photo or document"},
+	} {
+		var out, diagnostics bytes.Buffer
+		args := append([]string{"archive", "search"}, tc.args...)
+		code, err := run(t.Context(), args, &out, &diagnostics)
+		if code != 1 || err == nil || !strings.Contains(err.Error(), tc.want) ||
+			!strings.Contains(err.Error(), "tgsh-open archive search --help") || out.Len() != 0 || diagnostics.Len() != 0 {
+			t.Fatalf("search %q = (%d, %v), output %q, diagnostics %q", args, code, err, &out, &diagnostics)
+		}
+	}
+}

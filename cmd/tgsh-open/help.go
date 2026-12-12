@@ -1,0 +1,148 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+const archiveSearchScopeHelp = `By default, search covers archived channels and groups. To search private history,
+pass --dialog with the owner-scoped ID (user:OWNER:PEER) returned by archive fetch.`
+
+var commandHelp = []struct {
+	name, usage, details string
+}{
+	{"help", "  tgsh-open help [COMMAND [SUBCOMMAND]]", "Show the complete command list or the help for one group or command."},
+	{"--version", "  tgsh-open --version", "Print the module version from Go build metadata as JSON, or dev when no module version is available."},
+	{"doctor", "  tgsh-open doctor --account LABEL [--config FILE]", `Check one gotd/cli file-backed user session using only local reads.
+With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
+The JSON report gives a status and next_step. Exit 0 means ready locally, 1 needs attention.
+Telegram authorization and connectivity require a separate online command.
+
+  tgsh-open doctor --account default`},
+	{"collect", `  tgsh-open collect --account LABEL [--config FILE] [--expect-owner ID]
+                    [--proxy URL] [--limit N] [--timeout DURATION]`,
+		"Use tgsh-open doctor --account LABEL to check the session files first. Collect connects to Telegram."},
+	{"list", "  tgsh-open list FILE", "Read one inventory snapshot JSON file offline."},
+	{"search", "  tgsh-open search (--title SUBSTRING | --id ID) FILE", "Search one inventory snapshot JSON file offline."},
+	{"compare", "  tgsh-open compare FIRST_FILE SECOND_FILE", "Compare two inventory snapshot JSON files offline."},
+	{"db import", "  tgsh-open db import --db FILE --profile LABEL [--bind-owner ID] SNAPSHOT.json",
+		"For an unbound profile, pass the snapshot's owner_user_id as --bind-owner."},
+	{"db show", "  tgsh-open db show --db FILE --profile LABEL", "Use db import to add a snapshot before showing a profile."},
+	{"db snapshots", "  tgsh-open db snapshots --db FILE --profile LABEL", "List saved observations and their finished_at values."},
+	{"db compare", `  tgsh-open db compare --db FILE --first LABEL --second LABEL
+                       [--first-at FINISHED_AT] [--second-at FINISHED_AT]`,
+		"Use db snapshots to find the finished_at values for specific observations."},
+	{"db diff", "  tgsh-open db diff --db FILE --profile LABEL --from FINISHED_AT --to FINISHED_AT",
+		"Use db snapshots to choose two complete observations from the same profile."},
+	{"folders collect", `  tgsh-open folders collect --db FILE --profile LABEL --account LABEL
+                            [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]`,
+		"Pass a local profile label. The first successful collection binds an unused profile to the session owner."},
+	{"folders show", "  tgsh-open folders show --db FILE --profile LABEL", "Run folders collect to save a folder snapshot first."},
+	{"folders edit", folderEditUsage, folderEditDetails},
+	{"messages recent", `  tgsh-open messages recent --account LABEL --peer-type channel|chat|user --peer-id ID --limit N
+                            [--expect-owner ID] [--proxy URL] [--config FILE] [--timeout DURATION]`,
+		"Use collect with the same account to find a peer_type and peer_id. Choose a limit from 1 to 100."},
+	{"messages send", messagesSendUsage, messagesSendDetails},
+	{"messages edit", messagesEditUsage, messagesEditDetails},
+	{"membership join", `  tgsh-open membership join --account LABEL --expect-owner ID --username USERNAME --plan DIR
+                            [--confirm SHA256] [--config FILE] [--proxy URL] [--timeout DURATION]`, membershipJoinDetails},
+	{"membership join-invite", `  tgsh-open membership join-invite --account LABEL --expect-owner ID --plan DIR
+                                   (--invite-file FILE | --confirm SHA256)
+                                   [--config FILE] [--proxy URL] [--timeout DURATION]`, membershipInviteDetails},
+	{"membership leave", membershipLeaveUsage, membershipLeaveDetails},
+	{"archive fetch", `  tgsh-open archive fetch --db FILE --account LABEL --channel USERNAME
+                          --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                          [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
+  tgsh-open archive fetch --db FILE --account LABEL --expect-owner ID
+                          --peer-type channel|chat|user --peer-id ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                          [--config FILE] [--proxy URL] [--timeout DURATION]`,
+		"Use collect to find a typed peer ID, or pass a public channel username. Typed fetch exits 3 for an unavailable dialog."},
+	{"archive backfill", `  tgsh-open archive backfill --db FILE --account LABEL --expect-owner ID
+                             --channel USERNAME --channel-id ID --message ID [--message ID ...]
+                             [--config FILE] [--proxy URL] [--timeout DURATION]`,
+		"Use archive show to find message IDs for missing or omitted attachments in the archived public channel."},
+	{"archive update", `  tgsh-open archive update --db FILE --account LABEL --channel USERNAME
+                           --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]`,
+		"Use archive coverage to inspect the date range. An incomplete update reports remaining dates and exits 2."},
+	{"archive update-folder", `  tgsh-open archive update-folder --db FILE --inventory-db FILE --profile LABEL --folder ID
+                                  --account LABEL --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                                  [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]`,
+		"Use folders show to find a saved folder ID. An incomplete update reports remaining dates and exits 2."},
+	{"archive import", `  tgsh-open archive import --db FILE --source gotd|desktop [--account LABEL]
+                           [--from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA] [--confirm-complete] EXPORT.json`,
+		"Keep attachments alongside the local export at the relative paths in its JSON, then use archive search."},
+	{"archive coverage", `  tgsh-open archive coverage --db FILE (--channel ID | --dialog user:OWNER:PEER) --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                             [--account LABEL] [--owner ID]`,
+		"Use the archive ID from import or fetch and specify inclusive local dates."},
+	{"archive export", "  tgsh-open archive export --db FILE --channel ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA",
+		"Export observations offline for inclusive local dates. Pass an observation's key to archive context or extract with --observation."},
+	{"archive show", "  tgsh-open archive show --db FILE (--channel ID | --dialog user:OWNER:PEER)",
+		"Use the archive ID returned by import or fetch to list messages and attachment metadata."},
+	{"archive search", `  tgsh-open archive search --db FILE --query TEXT [--channel ID | --dialog user:OWNER:PEER]
+                           [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--timezone IANA]
+                           [--kind photo|document] [--limit N]`, `Search a local SQLite archive for a case-insensitive substring in message text or attachment names.
+Use archive import or fetch to populate the database. Date bounds are inclusive in the selected time zone (default UTC).
+Use --channel with a positive channel ID or a negative basic group ID.
+` + archiveSearchScopeHelp + `
+
+  tgsh-open archive search --db history.sqlite --query 'Offline example' --channel 725
+
+Use the matching message and archive IDs with archive context or archive extract.`},
+	{"archive index-pdf", "  tgsh-open archive index-pdf --db FILE",
+		"Index stored PDF attachments in the local archive, then use archive search-pdf."},
+	{"archive search-pdf", "  tgsh-open archive search-pdf --db FILE --query TEXT [--channel ID | --dialog user:OWNER:PEER] [--limit N]",
+		"Run archive index-pdf --db FILE first to index stored PDF attachments.\n" + archiveSearchScopeHelp},
+	{"archive context", `  tgsh-open archive context --db FILE (--channel ID | --dialog user:OWNER:PEER) --message ID [--before N] [--after N]
+  tgsh-open archive context --db FILE --observation KEY [--before N] [--after N]`,
+		"Find a message with archive search, or copy a key from archive export to read that exact observation."},
+	{"archive extract", `  tgsh-open archive extract --db FILE (--channel ID | --dialog user:OWNER:PEER) --message ID
+  tgsh-open archive extract --db FILE --observation KEY`,
+		"Choose a stored attachment with archive show or archive export. Redirect stdout to a file to save the raw bytes."},
+}
+
+const archiveHelpNotes = `Archive fetch reports missing_files and includes unsupported_files when nonzero.
+Typed archive fetch returns 3 when the requested dialog is unavailable to the session.
+Offline archive commands use positive channel IDs and negative basic chat IDs.
+Offline private history uses the owner-scoped dialog ID returned by fetch.
+Archive update and update-folder keep days with missing or unsupported files
+in remaining and return 2 for an otherwise successful incomplete run.
+`
+
+func writeHelp(out io.Writer, topic string) (int, error) {
+	var help strings.Builder
+	var group bool
+	for _, command := range commandHelp {
+		if topic == "" || command.name == topic || strings.HasPrefix(command.name, topic+" ") {
+			fmt.Fprintln(&help, command.usage)
+			if command.name == topic {
+				fmt.Fprintf(&help, "\n%s\n", command.details)
+			} else if topic != "" {
+				group = true
+			}
+		}
+	}
+	if help.Len() == 0 {
+		return finish(errors.New("unknown help topic. Run tgsh-open help for a list of commands"))
+	}
+	if topic == "" {
+		help.WriteString("\nCommand results are JSON except for archive extract, which writes raw bytes.\n")
+		help.WriteString("A successful collect or folders collect returns 0 for complete or 2 for partial.\n")
+	}
+	if topic == "" || topic == "archive" {
+		help.WriteString(archiveHelpNotes)
+	}
+	if topic == "" {
+		help.WriteString("\nUse --help after a command or group for more detail.\n")
+	} else if group {
+		fmt.Fprintf(&help, "\nUse tgsh-open %s COMMAND --help for details.\n", topic)
+	}
+	_, err := fmt.Fprintf(out, "Usage:\n%s", help.String())
+	return finish(err)
+}
+
+func withHelp(command string, err error) error {
+	return fmt.Errorf("%w. Run tgsh-open %s --help", err, command)
+}

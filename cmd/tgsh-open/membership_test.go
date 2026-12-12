@@ -8,12 +8,20 @@ import (
 )
 
 func TestMembershipHelp(t *testing.T) {
-	for _, args := range [][]string{{"help"}, {"membership", "help"}, {"membership", "join", "--help"}, {"membership", "join-invite", "--help"}} {
+	for _, tc := range []struct {
+		args         []string
+		join, invite bool
+	}{
+		{[]string{"help"}, true, true},
+		{[]string{"membership", "help"}, true, true},
+		{[]string{"membership", "join", "--help"}, true, false},
+		{[]string{"membership", "join-invite", "--help"}, false, true},
+	} {
 		var out, diagnostics bytes.Buffer
-		code, err := run(context.Background(), args, &out, &diagnostics)
-		if code != 0 || err != nil || !strings.Contains(out.String(), "membership join --account") ||
-			!strings.Contains(out.String(), "membership join-invite --account") || diagnostics.Len() != 0 {
-			t.Fatalf("help %v = %d, %v, %q, %q", args, code, err, &out, &diagnostics)
+		code, err := run(t.Context(), tc.args, &out, &diagnostics)
+		if code != 0 || err != nil || strings.Contains(out.String(), "membership join --account") != tc.join ||
+			strings.Contains(out.String(), "membership join-invite --account") != tc.invite || diagnostics.Len() != 0 {
+			t.Fatalf("help %v = %d, %v, %q, %q", tc.args, code, err, &out, &diagnostics)
 		}
 	}
 }

@@ -8,6 +8,67 @@
 - Read, send, and edit messages from the account you choose.
 - Work with multiple accounts. See which chats each account can access and manage its chats, groups, and channels.
 
+[Offline quickstart](#try-it-with-sample-data) · [Connect your account](#connect-your-own-account) · [Command reference](#command-reference)
+
+## Try it with sample data
+
+Build from source with Go 1.26 or later. Cloning and downloading uncached Go dependencies require network access. The examples below use local files and need no Telegram account.
+
+```bash
+git clone https://github.com/tgsh-app/tgsh-open.git
+cd tgsh-open
+CGO_ENABLED=0 go build -trimpath -o tgsh-open ./cmd/tgsh-open
+./tgsh-open --version
+```
+
+`--version` prints the module version recorded in Go build metadata, which may be a version or pseudo-version derived from Git. If the build has no module version, it prints `{"version":"dev"}`.
+
+Import the bundled synthetic export, find its message, and extract the attachment. Run from the repository root in a POSIX shell with `mktemp` and `cmp`. The temporary directory must support hard links.
+
+```bash
+(
+  set -eu
+  demo=$(mktemp -d)
+  sample=docs/examples/archive-export
+  ./tgsh-open archive import --db "$demo/history.sqlite" --source desktop "$sample/result.json"
+  ./tgsh-open archive search --db "$demo/history.sqlite" --query 'Offline example'
+  ./tgsh-open archive extract --db "$demo/history.sqlite" --channel 725 --message 2 > "$demo/sample.txt"
+  cmp "$sample/sample.txt" "$demo/sample.txt"
+  printf '%s\n' "$demo/sample.txt"
+)
+```
+
+Search returns message `2` in channel `725`. When the extracted bytes match the bundled attachment, `cmp` succeeds and the script prints the file location.
+
+The repository also includes chat lists from two fictional accounts.
+
+```bash
+examples=docs/contracts/inventory-v1/examples
+./tgsh-open search --title 'Клуб' "$examples/a-complete.json"
+./tgsh-open compare "$examples/a-complete.json" "$examples/b-complete.json"
+```
+
+The search finds the chat named «Клуб». In the comparison, `common` contains one shared channel. `only_first` and `only_second` contain two chats each. To open the full saved list, run `./tgsh-open list PATH_TO_FILE`.
+
+## Connect your own account
+
+Use a file-backed user session from [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1). If you already have one, start with `doctor`. For a first sign-in, install gotd/cli, obtain your own Telegram application credentials, and initialize `tg`. On macOS, set `keychain: false` in the `tg` configuration before signing in. [Get a Telegram API ID](https://core.telegram.org/api/obtaining_api_id) · [Set up gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start)
+
+```bash
+tg init --app-id YOUR_API_ID --app-hash YOUR_API_HASH
+tg login
+```
+
+Scan the login QR code in Telegram. Then check the main session locally.
+
+```bash
+./tgsh-open doctor --account default
+```
+
+Use your session label in place of `default` for a named account. If necessary, pass `--config FILE` for the YAML beside the session file. By default, tgsh-open looks for `gotd/gotd.cli.yaml` in the user configuration directory.
+
+`doctor` reads local files and prints JSON with a `status` and a `next_step`. Exit code `0` with `ready` means the session file and application ID passed local checks. Exit code `1` identifies what needs attention, such as `config_missing` or `session_unsupported`. Telegram authorization is checked when you connect. With a locally ready session, follow [Save your own chat list](#save-your-own-chat-list).
+
 ## What works today
 
 Export the main chat list and archived chats for any of your accounts as a JSON file. Open it offline, find a chat by name or ID, or compare the lists from two accounts. For example, you can see which channels appear in both lists. Each file tells you when it was collected and whether the list is complete.
@@ -18,25 +79,14 @@ Fetch a public channel by username or import an existing export into a local SQL
 
 Preview, confirm, and verify participation in one channel or group with [`membership join`](#join-one-channel-or-group).
 
-## Try it with sample data
+## Command reference
 
-Build the program from source with Go 1.26 or later.
+Run `./tgsh-open --help` for the full list, `./tgsh-open archive --help` for a command group, or `./tgsh-open archive search --help` for one command.
 
-```bash
-git clone https://github.com/tgsh-app/tgsh-open.git
-cd tgsh-open
-CGO_ENABLED=0 go build -trimpath -o tgsh-open ./cmd/tgsh-open
-```
-
-The repository includes chat lists from two fictional accounts. You can try search and comparison without signing in to Telegram.
-
-```bash
-examples=docs/contracts/inventory-v1/examples
-./tgsh-open search --title 'Клуб' "$examples/a-complete.json"
-./tgsh-open compare "$examples/a-complete.json" "$examples/b-complete.json"
-```
-
-The search finds the chat named «Клуб». In the comparison, `common` contains one shared channel. `only_first` and `only_second` contain two chats each. To open the full saved list, run `./tgsh-open list PATH_TO_FILE`.
+- [Inventory in SQLite](#import-and-read-chat-lists-in-sqlite) · [Folders](#collect-custom-telegram-folders) · [Inventory format](#format-and-license)
+- [Recent messages](#read-recent-messages) · [Send](#send-one-text-message) · [Edit](#edit-one-text-message)
+- [Join](#join-one-channel-or-group) · [Leave](#leave-one-channel-or-group)
+- [Archive](#archive-public-channel-history-offline) · [Search and extract](#find-a-post-and-save-its-attachment) · [Export](#read-archived-messages-from-a-local-knowledge-base)
 
 ## Import and read chat lists in SQLite
 
@@ -498,11 +548,7 @@ Version 1 returns one JSON document for one channel and date range, with metadat
 
 ## Save your own chat list
 
-Connecting to Telegram requires a file-based session from [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1). Its command, `tg`, handles the initial sign-in. After that, `tgsh-open` can read the saved session.
-
-If you already use `tg`, use your existing session. For a first-time setup, create Telegram application credentials, run `tg init --app-id YOUR_API_ID --app-hash YOUR_API_HASH`, then run `tg login` and scan the QR code in Telegram. On macOS, set `keychain: false` in the `tg` configuration before signing in to store the session as a file. [Get a Telegram API ID](https://core.telegram.org/api/obtaining_api_id) · [Set up gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start)
-
-Save the chat list from the main `tg` session, called `default` in this example.
+After [checking your own session](#connect-your-own-account), save the chat list. This command connects to Telegram using the main `tg` session, called `default` in this example.
 
 ```bash
 (

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"time"
@@ -63,8 +62,7 @@ func runMembershipLeave(ctx context.Context, args []string, out io.Writer) (int,
 	timeout := flags.Duration("timeout", time.Minute, "network time budget")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := fmt.Fprintln(out, membershipLeaveUsage+"\n\n"+membershipLeaveDetails)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
 		return finish(errors.New("invalid leave flags, see tgsh-open membership leave --help"))
 	}

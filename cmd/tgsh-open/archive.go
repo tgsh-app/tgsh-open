@@ -17,7 +17,7 @@ import (
 
 func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("archive requires fetch, backfill, update, update-folder, import, coverage, export, show, search, index-pdf, search-pdf, context or extract"))
+		return finish(errors.New("choose a subcommand. Run tgsh-open archive --help"))
 	}
 	switch args[0] {
 	case "fetch", "update", "backfill":
@@ -29,8 +29,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	case "index-pdf", "search-pdf":
 		return runArchivePDF(ctx, args[0], args[1:], out)
 	case "help", "--help", "-h":
-		_, err := io.WriteString(out, usage+archiveExportUsage)
-		return finish(err)
+		return writeHelp(out, "archive")
 	}
 	flags := flag.NewFlagSet("archive "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -83,7 +82,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		flags.StringVar(&search.Kind, "kind", "", "attachment kind (photo or document)")
 		flags.IntVar(&search.Limit, "limit", archivedb.DefaultSearchLimit, "maximum number of posts")
 	default:
-		return finish(fmt.Errorf("unknown archive command %q; run tgsh-open archive help", args[0]))
+		return finish(fmt.Errorf("unknown archive command %q. Run tgsh-open archive help", args[0]))
 	}
 	if args[0] != "import" {
 		flags.Func("dialog", "private archive ID (user:OWNER:PEER)", func(value string) error {
@@ -94,10 +93,9 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := io.WriteString(out, usage+archiveExportUsage)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if args[0] == "import" {
 		if flags.NArg() != 1 {
@@ -110,20 +108,20 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		return finish(inventory.WriteJSON(out, result))
 	}
 	if flags.NArg() != 0 {
-		return finish(fmt.Errorf("archive %s accepts flags only", args[0]))
+		return finish(withHelp(flags.Name(), fmt.Errorf("archive %s accepts flags only", args[0])))
 	}
 	if dialog != "" {
 		var channelSet bool
 		flags.Visit(func(f *flag.Flag) { channelSet = channelSet || f.Name == "channel" })
 		if channelSet || observation != nil {
-			return finish(errors.New("--dialog cannot be combined with --channel or --observation"))
+			return finish(withHelp(flags.Name(), errors.New("--dialog cannot be combined with --channel or --observation")))
 		}
 	}
 	if args[0] == "search" {
 		search.DialogID = dialog
 		result, err := archivedb.Search(ctx, *path, search)
 		if err != nil {
-			return finish(err)
+			return finish(withHelp(flags.Name(), err))
 		}
 		return finish(inventory.WriteJSON(out, result))
 	}
@@ -254,10 +252,9 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	timeout := flags.Duration("timeout", 5*time.Minute, "command time budget")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			_, err := io.WriteString(out, usage)
-			return finish(err)
+			return writeHelp(out, flags.Name())
 		}
-		return finish(err)
+		return finish(withHelp(flags.Name(), err))
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(fmt.Errorf("archive %s accepts flags only and requires a positive --timeout", command))
