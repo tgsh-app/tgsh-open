@@ -87,6 +87,20 @@ func localConfigStatus(err error) LocalStatus {
 }
 
 func checkLocalAccount(ctx context.Context, account Account, sessionPath string, err error) LocalStatus {
+	if status := localSelectionStatus(err); status != LocalReady {
+		return status
+	}
+	_, err = loadSession(ctx, sessionPath)
+	if status := localSessionStatus(account, err); status != LocalReady {
+		return status
+	}
+	if _, _, err := account.Credentials(); err != nil {
+		return LocalAppIDInvalid
+	}
+	return LocalReady
+}
+
+func localSelectionStatus(err error) LocalStatus {
 	switch {
 	case errors.Is(err, errInvalidLabel):
 		return LocalInvalidAccount
@@ -97,8 +111,10 @@ func checkLocalAccount(ctx context.Context, account Account, sessionPath string,
 	case err != nil:
 		return localConfigStatus(err)
 	}
+	return LocalReady
+}
 
-	_, err = loadSession(ctx, sessionPath)
+func localSessionStatus(account Account, err error) LocalStatus {
 	switch {
 	case errors.Is(err, errSessionMissing), errors.Is(err, os.ErrNotExist):
 		// A bot token can coexist with a user session. If the user file is
@@ -111,9 +127,6 @@ func checkLocalAccount(ctx context.Context, account Account, sessionPath string,
 		return LocalSessionInvalid
 	case err != nil:
 		return LocalSessionUnreadable
-	}
-	if _, _, err := account.Credentials(); err != nil {
-		return LocalAppIDInvalid
 	}
 	return LocalReady
 }

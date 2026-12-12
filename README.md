@@ -69,7 +69,22 @@ Both commands only read local files. They look for `gotd/gotd.cli.yaml` in the u
 {"status":"ok","accounts":[{"label":"default","status":"ready"},{"label":"example","status":"session_missing"}]}
 ```
 
-`doctor` returns a `status` and `next_step` for the chosen label. It exits `0` for `ready` and `1` when the check needs attention. In both commands, `ready` means the session file and application ID passed local checks. Telegram authorization is checked when you connect. [Save your own chat list](#save-your-own-chat-list)
+`doctor` returns a `status` and `next_step` for the chosen label. It exits `0` for `ready` and `1` when the check needs attention. In both commands, `ready` means the session file and application ID passed local checks.
+
+Use `account connect` for a single read-only identity check with Telegram. Always pass the label explicitly. Add `--online` to allow the request and optionally pass the expected Telegram user ID in positive decimal form. The example uses a fictional ID.
+
+```bash
+./tgsh-open account connect --account default --online --expect-owner 101
+```
+
+Without `--online`, successful local checks return `online_required`. The online check has a one-minute network budget and uses the existing user session file in memory. It leaves the configuration and session file intact and performs no sign-in, account writes, or chat reads. Use `--config FILE` for a different configuration. SOCKS5 settings come from `--proxy URL`, then `TG_PROXY`, then the selected account. An explicit `--proxy=` uses the account setting.
+
+The JSON result contains `status` and `next_step`. Only `verified` exits `0` and includes `owner_user_id` as a decimal string. Use that ID with `--expect-owner` when you [save your own chat list](#save-your-own-chat-list). A mismatch returns `owner_mismatch` and omits the actual ID. All other results exit `1`.
+
+- `invalid_arguments`, `invalid_account`, and `account_unknown` indicate input or label errors.
+- `config_missing`, `config_empty`, `config_unreadable`, and `config_invalid` distinguish configuration problems. Missing or unusable local sessions return `session_missing`, `session_unreadable`, `session_invalid`, or `session_unsupported`. Bot-only and macOS Keychain sessions are unsupported.
+- `app_id_invalid` and `proxy_invalid` identify local application ID and SOCKS5 configuration errors.
+- `session_revoked` indicates that Telegram rejected the session authorization. `flood_wait` includes `retry_after_seconds` and returns immediately. `timeout`, `interrupted`, and `connection_failed` cover other connection failures.
 
 For a first sign-in, install gotd/cli and obtain your Telegram application credentials. On macOS, set `keychain: false` in the `tg` configuration before signing in. [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1) · [Get a Telegram API ID](https://core.telegram.org/api/obtaining_api_id) · [Set up gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start)
 

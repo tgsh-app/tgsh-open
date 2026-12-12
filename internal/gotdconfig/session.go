@@ -29,8 +29,10 @@ func NewClient(ctx context.Context, config, account, proxy string, middlewares .
 
 // NewClientWithoutTimedResends puts MTProto's retry timer beyond the command budget.
 func NewClientWithoutTimedResends(ctx context.Context, config, account, proxy string, middlewares ...telegram.Middleware) (*telegram.Client, error) {
-	return newClient(ctx, config, account, proxy, time.Duration(1<<63-1), middlewares...)
+	return newClient(ctx, config, account, proxy, noTimedResend, middlewares...)
 }
+
+const noTimedResend = time.Duration(1<<63 - 1)
 
 func newClient(ctx context.Context, config, account, proxy string, retryInterval time.Duration, middlewares ...telegram.Middleware) (*telegram.Client, error) {
 	acc, path, err := Select(config, account)
@@ -49,18 +51,23 @@ func newClient(ctx context.Context, config, account, proxy string, retryInterval
 	if err != nil {
 		return nil, err
 	}
+	settings := fileClientOptions(storage, resolver, acc.Test)
+	settings.Middlewares = middlewares
+	settings.RetryInterval = retryInterval
+	return telegram.NewClient(id, hash, settings), nil
+}
+
+func fileClientOptions(storage *session.StorageMemory, resolver dcs.Resolver, test bool) telegram.Options {
 	settings := telegram.Options{
 		Device:         telegram.DeviceTDesktopWindows(),
 		SessionStorage: storage,
 		Resolver:       resolver,
 		NoUpdates:      true,
-		Middlewares:    middlewares,
-		RetryInterval:  retryInterval,
 	}
-	if acc.Test {
+	if test {
 		settings.DCList = dcs.Test()
 	}
-	return telegram.NewClient(id, hash, settings), nil
+	return settings
 }
 
 func ValidateExpectedOwner(expected string) error {
@@ -72,16 +79,20 @@ func ValidateExpectedOwner(expected string) error {
 
 var ErrOwnerMismatch = errors.New("selected session owner does not match --expect-owner")
 
-// ConfirmOwner checks that the session belongs to a user and matches any requested owner.
-func ConfirmOwner(ctx context.Context, client interface {
+var errInvalidSessionUser = errors.New("selected session did not resolve to a valid user account")
+
+type selfReader = interface {
 	Self(context.Context) (*tg.User, error)
-}, expected string) (string, error) {
+}
+
+// ConfirmOwner checks that the session belongs to a user and matches any requested owner.
+func ConfirmOwner(ctx context.Context, client selfReader, expected string) (string, error) {
 	self, err := client.Self(ctx)
 	if err != nil {
 		return "", fmt.Errorf("read self with the selected session: %w", err)
 	}
 	if self == nil || self.ID <= 0 || self.Bot {
-		return "", errors.New("selected session did not resolve to a valid user account")
+		return "", errInvalidSessionUser
 	}
 	owner := strconv.FormatInt(self.ID, 10)
 	if expected != "" && owner != expected {
