@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/tgsh-app/tgsh-open/internal/archivecalendar"
 )
 
 const legacySchema = `CREATE TABLE channels (id INTEGER PRIMARY KEY CHECK (id > 0)) STRICT;` + archiveTables
@@ -205,7 +208,7 @@ func TestCoverageUnionSeparatesAccountsAndOwners(t *testing.T) {
 		t.Helper()
 		scope := opts
 		scope.CoverageScope, scope.Window = CoverageScope{Account: account, OwnerID: owner}, window
-		a, err := BeginFetch(ctx, path, scope)
+		a, err := BeginFetchAt(ctx, path, scope, time.Date(2026, 4, 17, 0, 0, 0, 0, time.UTC))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -283,5 +286,70 @@ func TestCoverageCalendarDays(t *testing.T) {
 		Window: Window{From: "2011-12-29", To: "2011-12-31", Timezone: "Pacific/Apia"}})
 	if err != nil || len(report.Days) != 3 || report.Days[1].Status != "skipped" || report.Days[1].Start != report.Days[1].End {
 		t.Fatalf("skipped civil date: %+v, %v", report, err)
+	}
+}
+
+func TestLegacyLiveCoverageStopsAtAttemptStart(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.sqlite")
+	window := Window{From: "2026-03-07", To: "2026-03-09", Timezone: "America/New_York"}
+	scope := CoverageScope{Account: "sample", OwnerID: 101}
+	started := time.Date(2026, 3, 9, 3, 0, 0, 0, time.UTC).Unix()
+	finished := time.Date(2026, 3, 9, 5, 0, 0, 0, time.UTC).Unix()
+	if err := importTransaction(ctx, path, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO channels(id) VALUES (741)"); err != nil {
+			return err
+		}
+		future := window
+		future.From = future.To
+		for i, w := range []Window{window, future} {
+			dates, err := w.parse()
+			if err != nil {
+				return err
+			}
+			bounds := dates.Bounds() // Old archives recorded the entire request as covered.
+			if err := writeCoverage(ctx, tx, CoverageObservation{
+				ID: fmt.Sprint(i), ChannelID: 741, Source: gotd, CoverageScope: scope,
+				Origin: "live", RangeOrigin: "request", Window: w, Interval: &bounds,
+				Outcome: "empty", StartedAt: started, FinishedAt: finished,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := CoverageOptions{ChannelID: 741, Window: window}
+	report, err := Coverage(ctx, path, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Days) != 3 || report.Days[0].Status != "confirmed" ||
+		report.Days[1].Status != "need_check" || report.Days[2].Status != "need_check" ||
+		report.Days[1].End-report.Days[1].Start != 23*3600 {
+		t.Fatalf("local days = %+v", report.Days)
+	}
+	proven := archivecalendar.Interval{Start: report.Days[0].Start, End: started}
+	gap := archivecalendar.Interval{Start: started, End: report.Days[2].End}
+	if len(report.Scopes) != 1 || !slices.Equal(report.Scopes[0].ConfirmedIntervals, []archivecalendar.Interval{proven}) ||
+		!slices.Equal(report.Scopes[0].Gaps, []archivecalendar.Interval{gap}) {
+		t.Fatalf("coverage scopes = %+v", report.Scopes)
+	}
+	if len(report.Observations) != 2 || report.Observations[0].Window != window ||
+		report.Observations[0].Interval == nil || *report.Observations[0].Interval != proven ||
+		report.Observations[1].From != window.To || report.Observations[1].Interval != nil {
+		t.Fatalf("coverage observations = %+v", report.Observations)
+	}
+	exported, err := Export(ctx, path, opts.ChannelID, window)
+	if err != nil || !reflect.DeepEqual(exported.Coverage, report) {
+		t.Fatalf("exported coverage = %+v, %v", exported.Coverage, err)
+	}
+
+	opts.Window = Window{From: "2026-03-08", To: "2026-03-09", Timezone: "UTC"}
+	utc, err := Coverage(ctx, path, opts)
+	if err != nil || len(utc.Days) != 2 || utc.Days[0].Status != "confirmed" || utc.Days[1].Status != "need_check" {
+		t.Fatalf("same evidence in UTC = %+v, %v", utc.Days, err)
 	}
 }

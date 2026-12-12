@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
@@ -15,6 +16,8 @@ type UpdateResult struct {
 	Planned   []archivedb.Window `json:"planned"`
 	Completed []archivedb.Window `json:"completed"`
 	Remaining []archivedb.Window `json:"remaining"`
+
+	hasUnavailableFiles bool
 }
 
 // Update returns a report once coverage has been read and a plan is available,
@@ -40,7 +43,7 @@ func update(ctx context.Context, opts Options, run runSession, diagnostics io.Wr
 			return err
 		}
 		result, err = updateResolved(sessionCtx, ctx, api, channel, opts.DB, opts.coverage(channel.ChannelID, ownerID),
-			username, diagnostics)
+			username, opts.now, diagnostics)
 		return err
 	})
 	// A session can return nil on cancellation or report a separate connection error.
@@ -60,20 +63,27 @@ func update(ctx context.Context, opts Options, run runSession, diagnostics io.Wr
 }
 
 func updateResolved(ctx, commandCtx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
-	db string, scope archivedb.CoverageOptions, username string, diagnostics io.Writer) (*UpdateResult, error) {
+	db string, scope archivedb.CoverageOptions, username string, now func() time.Time, diagnostics io.Writer) (*UpdateResult, error) {
 	coverage, err := archivedb.Coverage(ctx, db, scope)
 	if err != nil {
 		return nil, err
 	}
 	result := &UpdateResult{CoverageOptions: scope, Planned: []archivedb.Window{}, Completed: []archivedb.Window{}}
+	asOf := now().Unix()
+	var future []archivedb.Window
 	for _, day := range coverage.Days {
-		if day.Status == "need_check" {
-			result.Planned = append(result.Planned, archivedb.Window{
-				From: day.Date, To: day.Date, Timezone: scope.Timezone,
-			})
+		if day.Status != "need_check" {
+			continue
 		}
+		window := archivedb.Window{From: day.Date, To: day.Date, Timezone: scope.Timezone}
+		if day.Start > asOf {
+			future = append(future, window)
+			continue
+		}
+		result.Planned = append(result.Planned, window)
 	}
 	result.Remaining = result.Planned
+	defer func() { result.Remaining = append(result.Remaining, future...) }()
 	if _, err := fmt.Fprintf(diagnostics, "archive update plan: %d window(s) in %s\n", len(result.Planned), scope.Timezone); err != nil {
 		return result, err
 	}
@@ -85,12 +95,14 @@ func updateResolved(ctx, commandCtx context.Context, api *tg.Client, channel *tg
 	result.Remaining = []archivedb.Window{}
 	for i, window := range result.Planned {
 		scope.Window = window
-		published, err := updateWindow(ctx, commandCtx, api, channel, db, scope, username)
+		published, closed, err := updateWindow(ctx, commandCtx, api, channel, db, scope, username, now)
 		if err != nil {
 			result.Remaining = append(result.Remaining, result.Planned[i:]...)
 			return result, fmt.Errorf("archive update window %s: %w", window.From, err)
 		}
-		if published.HasUnavailableFiles() {
+		unavailable := published.HasUnavailableFiles()
+		result.hasUnavailableFiles = result.hasUnavailableFiles || unavailable
+		if !closed || unavailable {
 			result.Remaining = append(result.Remaining, window)
 			continue
 		}
@@ -100,21 +112,23 @@ func updateResolved(ctx, commandCtx context.Context, api *tg.Client, channel *tg
 }
 
 func updateWindow(ctx, commandCtx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
-	db string, scope archivedb.CoverageOptions, username string) (_ archivedb.ImportResult, err error) {
+	db string, scope archivedb.CoverageOptions, username string, now func() time.Time) (_ archivedb.ImportResult, _ bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return archivedb.ImportResult{}, err
+		return archivedb.ImportResult{}, false, err
 	}
 	dates, err := parseDates(scope.From, scope.To, scope.Timezone)
 	if err != nil {
-		return archivedb.ImportResult{}, err
+		return archivedb.ImportResult{}, false, err
 	}
 	stage, err := newStagedFetch()
 	if err != nil {
-		return archivedb.ImportResult{}, err
+		return archivedb.ImportResult{}, false, err
 	}
 	defer func() { err = stage.cleanup(commandCtx, err) }()
-	if err := stage.read(ctx, api, channel, db, scope, username, dates); err != nil {
-		return archivedb.ImportResult{}, err
+	if err := stage.read(ctx, api, channel, db, scope, username, dates, now); err != nil {
+		return archivedb.ImportResult{}, false, err
 	}
-	return stage.publish(ctx)
+	published, err := stage.publish(ctx)
+	startedAt := stage.attempt.StartedAt()
+	return published, startedAt != 0 && int64(dates.end) <= startedAt, err
 }

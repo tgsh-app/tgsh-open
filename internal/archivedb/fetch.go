@@ -14,8 +14,13 @@ type FetchAttempt struct {
 	observation CoverageObservation
 }
 
-// BeginFetch records a peer and verified account before fetching history.
+// BeginFetch records a peer, verified account and request before fetching history.
 func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*FetchAttempt, error) {
+	return BeginFetchAt(ctx, path, scope, time.Now())
+}
+
+// BeginFetchAt records a fetch started at the given time.
+func BeginFetchAt(ctx context.Context, path string, scope CoverageOptions, startedAt time.Time) (*FetchAttempt, error) {
 	target := archiveTarget{channel: scope.ChannelID, dialog: scope.DialogID}
 	if strings.TrimSpace(path) == "" || scope.Account == "" || scope.OwnerID <= 0 || !target.valid() {
 		return nil, errors.New("a fetch attempt requires a database, account, verified owner and archive ID")
@@ -27,10 +32,12 @@ func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*Fetch
 	if err != nil {
 		return nil, err
 	}
+	// Keep the request for staged row validation and attempt history. Coverage
+	// only counts the part of this interval before StartedAt.
 	bounds := dates.Bounds()
 	o := CoverageObservation{ID: rand.Text(), ChannelID: scope.ChannelID, DialogID: scope.DialogID, Source: gotd,
 		CoverageScope: scope.CoverageScope, Origin: "live", RangeOrigin: "request",
-		Window: scope.Window, Interval: &bounds, Outcome: "running", StartedAt: time.Now().Unix()}
+		Window: scope.Window, Interval: &bounds, Outcome: "running", StartedAt: startedAt.Unix()}
 	err = importTransaction(ctx, path, func(tx *sql.Tx) error {
 		if o.ChannelID < 0 {
 			// Basic chat message IDs are local to the account that fetched them.
@@ -56,6 +63,9 @@ func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*Fetch
 	}
 	return &FetchAttempt{path: path, observation: o}, nil
 }
+
+// StartedAt is the fetch's start time in Unix seconds.
+func (a *FetchAttempt) StartedAt() int64 { return a.observation.StartedAt }
 
 // Publish commits the attempt with the staged rows and their attachment states.
 func (a *FetchAttempt) Publish(ctx context.Context, exportPath string) (ImportResult, error) {
