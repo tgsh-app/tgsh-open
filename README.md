@@ -54,22 +54,31 @@ The search finds the chat named «Клуб». In the comparison, `common` contai
 
 ## Connect your own account
 
-Use a file-backed user session from [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1). If you already have one, start with `doctor`. For a first sign-in, install gotd/cli, obtain your own Telegram application credentials, and initialize `tg`. On macOS, set `keychain: false` in the `tg` configuration before signing in. [Get a Telegram API ID](https://core.telegram.org/api/obtaining_api_id) · [Set up gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start)
+If you already have a file-backed user session from gotd/cli v0.12.1, list its labels, then pass the label you want to `doctor`.
+
+```bash
+./tgsh-open account list
+./tgsh-open doctor --account default
+```
+
+Both commands only read local files. They look for `gotd/gotd.cli.yaml` in the user configuration directory. For a different YAML file, pass `--config FILE` to both commands. Keep the session files beside the YAML.
+
+`account list` returns `default` for the top-level YAML profile, followed by safe named labels in lexical order. The list exits `0` with `status: "ok"` even when individual sessions need attention. Invalid arguments and configuration errors exit `1` with an empty `accounts` array.
+
+```json
+{"status":"ok","accounts":[{"label":"default","status":"ready"},{"label":"example","status":"session_missing"}]}
+```
+
+`doctor` returns a `status` and `next_step` for the chosen label. It exits `0` for `ready` and `1` when the check needs attention. In both commands, `ready` means the session file and application ID passed local checks. Telegram authorization is checked when you connect. [Save your own chat list](#save-your-own-chat-list)
+
+For a first sign-in, install gotd/cli and obtain your Telegram application credentials. On macOS, set `keychain: false` in the `tg` configuration before signing in. [gotd/cli v0.12.1](https://github.com/gotd/cli/releases/tag/v0.12.1) · [Get a Telegram API ID](https://core.telegram.org/api/obtaining_api_id) · [Set up gotd/cli](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start)
 
 ```bash
 tg init --app-id YOUR_API_ID --app-hash YOUR_API_HASH
 tg login
 ```
 
-Scan the login QR code in Telegram. Then check the main session locally.
-
-```bash
-./tgsh-open doctor --account default
-```
-
-Use your session label in place of `default` for a named account. If necessary, pass `--config FILE` for the YAML beside the session file. By default, tgsh-open looks for `gotd/gotd.cli.yaml` in the user configuration directory.
-
-`doctor` reads local files and prints JSON with a `status` and a `next_step`. Exit code `0` with `ready` means the session file and application ID passed local checks. Exit code `1` identifies what needs attention, such as `config_missing` or `session_unsupported`. Telegram authorization is checked when you connect. With a locally ready session, follow [Save your own chat list](#save-your-own-chat-list).
+Scan the login QR code in Telegram, then run the local checks above.
 
 ## What works today
 
