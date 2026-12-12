@@ -208,10 +208,14 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	flags.StringVar(&opts.Config, "config", "", "gotd/cli YAML configuration file")
 	flags.StringVar(&opts.Proxy, "proxy", os.Getenv("TG_PROXY"), "SOCKS5 proxy URL")
 	flags.StringVar(&opts.Channel, "channel", "", "public broadcast channel username")
-	if command == "fetch" {
-		flags.Func("peer-type", "inventory peer type (channel, chat or user)", func(value string) error {
-			if value != "channel" && value != "chat" && value != "user" {
-				return errors.New("--peer-type must be channel, chat or user")
+	if command == "fetch" || command == "update" {
+		peerTypes := "channel or chat"
+		if command == "fetch" {
+			peerTypes = "channel, chat or user"
+		}
+		flags.Func("peer-type", "inventory peer type ("+peerTypes+")", func(value string) error {
+			if value != "channel" && value != "chat" && !(command == "fetch" && value == "user") {
+				return fmt.Errorf("--peer-type must be %s", peerTypes)
 			}
 			opts.PeerType = value
 			return nil
@@ -242,7 +246,7 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 		flags.StringVar(&opts.To, "to", "", "last local date (YYYY-MM-DD)")
 		flags.StringVar(&opts.Timezone, "timezone", "", "IANA time zone for date bounds")
 	}
-	flags.Func("expect-owner", "positive decimal user ID (required for typed fetch and backfill)", func(value string) error {
+	flags.Func("expect-owner", "positive decimal user ID (required for typed fetch, typed update and backfill)", func(value string) error {
 		if !inventory.ValidID(value) {
 			return errors.New("--expect-owner must be a positive decimal inventory ID")
 		}
@@ -259,7 +263,7 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return finish(fmt.Errorf("archive %s accepts flags only and requires a positive --timeout", command))
 	}
-	if command == "fetch" && (opts.PeerType != "" || opts.PeerID != "") {
+	if opts.PeerType != "" || opts.PeerID != "" {
 		var channelSet bool
 		flags.Visit(func(f *flag.Flag) { channelSet = channelSet || f.Name == "channel" })
 		if channelSet {
@@ -278,13 +282,17 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	}
 	if command == "update" {
 		result, err := archivefetch.Update(ctx, opts, diagnostics)
+		var writeErr error
 		if result != nil {
-			err = errors.Join(err, inventory.WriteJSON(out, result))
-			if err == nil && len(result.Remaining) > 0 {
+			writeErr = inventory.WriteJSON(out, result)
+			if err == nil && writeErr == nil && len(result.Remaining) > 0 {
 				return 2, nil
 			}
 		}
-		return finish(err)
+		if writeErr == nil && opts.PeerType != "" && errors.Is(err, archivefetch.ErrAccessDenied) {
+			return 3, err
+		}
+		return finish(errors.Join(err, writeErr))
 	}
 	result, err := archivefetch.Fetch(ctx, opts, diagnostics)
 	if errors.Is(err, archivefetch.ErrAccessDenied) && opts.PeerType != "" {

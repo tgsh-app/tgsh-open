@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
-	"github.com/tgsh-app/tgsh-open"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 )
 
@@ -41,12 +39,11 @@ type FolderCoverageDay struct {
 }
 
 func (r *FolderUpdateResult) readCoverage(ctx context.Context, opts FolderOptions,
-	scope archivedb.CoverageScope) (map[int64][]archivedb.CoverageDay, error) {
+	scope archivedb.CoverageScope) (map[int64]archivedb.FolderPeerCoverage, error) {
 	var ids []int64
 	for _, source := range r.Results {
-		if source.Status != "unsupported" && inventory.ValidID(source.PeerID) {
-			id, _ := strconv.ParseInt(source.PeerID, 10, 64)
-			ids = append(ids, id)
+		if peer := folderPeer(source.Key); source.Status != "unsupported" && peer.id != 0 {
+			ids = append(ids, peer.archiveID())
 		}
 	}
 	days, err := archivedb.FolderCoverageDays(ctx, opts.DB, scope, r.Window, ids)
@@ -59,16 +56,25 @@ func (r *FolderUpdateResult) readCoverage(ctx context.Context, opts FolderOption
 		if source.Status == "unsupported" {
 			continue
 		}
-		if !inventory.ValidID(source.PeerID) {
+		peer := folderPeer(source.Key)
+		if peer.id == 0 {
 			if opts.Plan {
-				err := fmt.Errorf("saved channel ID %q must be a positive decimal ID", source.PeerID)
+				err := fmt.Errorf("saved peer ID %q must be a positive decimal ID", source.PeerID)
 				source.Status, source.Reason, source.Error = "error", "invalid_saved_identity", err.Error()
 				invalid = append(invalid, err)
 			}
 			continue
 		}
-		id, _ := strconv.ParseInt(source.PeerID, 10, 64)
-		source.Coverage = folderSourceCoverage(days[id], r.Summary.AsOf)
+		coverage := days[peer.archiveID()]
+		if coverage.BasicChatConflict {
+			if opts.Plan {
+				err := fmt.Errorf("%s: %w", peer, archivedb.ErrBasicChatOwnerConflict)
+				source.Status, source.Reason, source.Error = "error", "basic_chat_owner_conflict", err.Error()
+				invalid = append(invalid, err)
+			}
+			continue
+		}
+		source.Coverage = folderSourceCoverage(coverage.Days, r.Summary.AsOf)
 		if opts.Plan {
 			source.Status, source.Reason = "planned", ""
 		}
@@ -104,7 +110,7 @@ func (c *FolderSourceCoverage) apply(update *UpdateResult) {
 			day.Status = "confirmed"
 			completed = completed[1:]
 		}
-		files := update.unavailableFiles[day.Date]
+		files := update.UnavailableFiles[day.Date]
 		day.MissingFiles, day.UnsupportedFiles = files.MissingFiles, files.UnsupportedFiles
 	}
 	c.checkComplete()

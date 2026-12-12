@@ -65,12 +65,15 @@ Telegram authorization and connectivity require a separate online command.
 		"Use archive show to find message IDs for missing or omitted attachments in the archived public channel."},
 	{"archive update", `  tgsh-open archive update --db FILE --account LABEL --channel USERNAME
                            --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
-                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]`,
-		"Use archive coverage to inspect the date range. An incomplete update reports remaining dates and exits 2."},
+                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
+  tgsh-open archive update --db FILE --account LABEL --expect-owner ID
+                           --peer-type channel|chat --peer-id ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                           [--config FILE] [--proxy URL] [--timeout DURATION]`,
+		"Update open days in an existing archive. Use a typed ID for a channel or group already in the account's dialogs.\nUse a separate archive for each owner of a basic group. Private user dialogs are unsupported.\nAn incomplete update exits 2. Typed update exits 3 if the dialog is unavailable. FloodWait stops the run."},
 	{"archive update-folder", `  tgsh-open archive update-folder --db FILE --inventory-db FILE --profile LABEL --folder ID
                                   --account LABEL --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                                   [--plan] [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]`,
-		"Use folders show to find a saved folder ID. --plan reads saved coverage offline, even before an archive exists.\nUse summary.status to check full coverage. A successful plan exits 0. Updates exit 1 on error,\n2 for a partial snapshot or remaining eligible days, and 0 otherwise, including unsupported sources."},
+		"Use folders show to find a saved folder ID. --plan reads saved coverage offline, even before an archive exists.\nUpdates use saved IDs for accessible channels, supergroups and basic groups, with an ID check for saved\npublic broadcast usernames. Private user dialogs are unsupported. FloodWait stops the run.\nUse summary.status to check full coverage. A successful plan exits 0. Updates exit 1 on error,\n2 for a partial snapshot or remaining eligible days, and 0 otherwise, including unsupported sources."},
 	{"archive import", `  tgsh-open archive import --db FILE --source gotd|desktop [--account LABEL]
                            [--from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA] [--confirm-complete] EXPORT.json`,
 		"Keep attachments alongside the local export at the relative paths in its JSON, then use archive search."},

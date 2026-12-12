@@ -23,7 +23,9 @@ func TestArchiveLiveHelp(t *testing.T) {
 		{[]string{"archive", "fetch", "--help"}, "archive fetch --db FILE"},
 		{[]string{"archive", "backfill", "--help"}, "archive backfill --db FILE"},
 		{[]string{"archive", "update", "--help"}, "archive update --db FILE"},
+		{[]string{"archive", "update", "--help"}, "--peer-type channel|chat --peer-id ID"},
 		{[]string{"archive", "update-folder", "--help"}, "archive update-folder --db FILE"},
+		{[]string{"archive", "update-folder", "--help"}, "Private user dialogs are unsupported"},
 	} {
 		var out, diagnostics bytes.Buffer
 		code, err := run(t.Context(), tc.args, &out, &diagnostics)
@@ -70,6 +72,28 @@ func TestArchiveFetchTypedFlags(t *testing.T) {
 		code, err := run(t.Context(), args, &out, &diagnostics)
 		if code != 1 || err == nil || !strings.Contains(err.Error(), tc.want) || out.Len() != 0 {
 			t.Fatalf("archive fetch %v: code %d, error %v, output %q", tc.args, code, err, out.String())
+		}
+	}
+}
+
+func TestArchiveUpdateTypedFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--peer-type", "user", "--peer-id", "725"}, "--peer-type must be channel or chat"},
+		{[]string{"--peer-type", "chat", "--peer-id", "-725"}, "positive decimal inventory ID"},
+		{[]string{"--peer-type", "chat"}, "positive decimal --peer-id"},
+		{[]string{"--peer-id", "725"}, "--peer-type channel|chat"},
+		{[]string{"--peer-type", "channel", "--peer-id", "725"}, "requires --db, --account and --expect-owner"},
+		{[]string{"--channel", "", "--peer-type", "channel", "--peer-id", "725"}, "--channel cannot be combined"},
+		{[]string{"--channel", "@sample", "--peer-id", "725"}, "--channel cannot be combined"},
+	} {
+		var out, diagnostics bytes.Buffer
+		args := append([]string{"archive", "update", "--db", "archive.sqlite", "--account", "sample"}, tc.args...)
+		code, err := run(t.Context(), args, &out, &diagnostics)
+		if code != 1 || err == nil || !strings.Contains(err.Error(), tc.want) || out.Len() != 0 {
+			t.Fatalf("archive update %v: code %d, error %v, output %q", tc.args, code, err, out.String())
 		}
 	}
 }

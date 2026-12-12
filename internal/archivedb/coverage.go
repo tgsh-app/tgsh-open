@@ -42,6 +42,15 @@ type ScopeCoverage struct {
 }
 
 func Coverage(ctx context.Context, path string, opts CoverageOptions) (CoverageReport, error) {
+	return coverage(ctx, path, opts, false)
+}
+
+// UpdateCoverage checks basic chat ownership even when all dates are covered.
+func UpdateCoverage(ctx context.Context, path string, opts CoverageOptions) (CoverageReport, error) {
+	return coverage(ctx, path, opts, true)
+}
+
+func coverage(ctx context.Context, path string, opts CoverageOptions, forUpdate bool) (CoverageReport, error) {
 	target := archiveTarget{channel: opts.ChannelID, dialog: opts.DialogID}
 	if strings.TrimSpace(path) == "" || !target.valid() {
 		return CoverageReport{}, errors.New("archive coverage requires --db FILE and --channel or --dialog")
@@ -58,8 +67,16 @@ func Coverage(ctx context.Context, path string, opts CoverageOptions) (CoverageR
 	}
 	var observations []CoverageObservation
 	err = transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
-		var err error
-		observations, err = readTargetCoverage(ctx, tx, target, dates.Bounds())
+		version, err := readSchemaVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if forUpdate {
+			if err := checkBasicChatOwner(ctx, tx, opts.ChannelID, opts.OwnerID, version); err != nil {
+				return err
+			}
+		}
+		observations, err = readTargetCoverage(ctx, tx, target, dates.Bounds(), version)
 		return err
 	})
 	if err != nil {
@@ -69,14 +86,15 @@ func Coverage(ctx context.Context, path string, opts CoverageOptions) (CoverageR
 }
 
 func readCoverageForRange(ctx context.Context, tx *sql.Tx, channel int64, bounds archivecalendar.Interval) ([]CoverageObservation, error) {
-	return readTargetCoverage(ctx, tx, archiveTarget{channel: channel}, bounds)
-}
-
-func readTargetCoverage(ctx context.Context, tx *sql.Tx, target archiveTarget, bounds archivecalendar.Interval) ([]CoverageObservation, error) {
 	version, err := readSchemaVersion(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
+	return readTargetCoverage(ctx, tx, archiveTarget{channel: channel}, bounds, version)
+}
+
+func readTargetCoverage(ctx context.Context, tx *sql.Tx, target archiveTarget, bounds archivecalendar.Interval,
+	version int64) ([]CoverageObservation, error) {
 	if version == legacyVersion {
 		if target.dialog != "" {
 			return nil, nil
