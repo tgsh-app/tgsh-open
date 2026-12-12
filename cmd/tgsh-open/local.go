@@ -11,6 +11,9 @@ import (
 	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 )
 
+// releaseVersion is set by the linker for a release build.
+var releaseVersion string
+
 func runVersion(args []string, out io.Writer) (int, error) {
 	if len(args) != 0 {
 		return finish(errors.New("run tgsh-open --version without additional arguments"))
@@ -22,6 +25,9 @@ func runVersion(args []string, out io.Writer) (int, error) {
 }
 
 func buildVersion(info *debug.BuildInfo) string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
 	if info != nil && info.Main.Version != "" && info.Main.Version != "(devel)" {
 		return info.Main.Version
 	}
