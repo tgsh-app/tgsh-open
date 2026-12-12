@@ -15,6 +15,10 @@ import (
 
 const floodMargin = time.Second
 
+type floodWaitStopped struct{ error }
+
+func (e floodWaitStopped) Unwrap() error { return e.error }
+
 func floodWait(diagnostics io.Writer, margin time.Duration) telegram.MiddlewareFunc {
 	return func(next tg.Invoker) telegram.InvokeFunc {
 		return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
@@ -25,12 +29,12 @@ func floodWait(diagnostics io.Writer, margin time.Duration) telegram.MiddlewareF
 					return err
 				}
 				if wait < 0 || wait > math.MaxInt64-margin {
-					return fmt.Errorf("Telegram returned an invalid flood wait duration: %w", err)
+					return floodWaitStopped{fmt.Errorf("Telegram returned an invalid flood wait duration: %w", err)}
 				}
 				fmt.Fprintf(diagnostics, "Telegram requested a flood wait of %s\n", wait)
 				delay := wait + margin
 				if deadline, ok := ctx.Deadline(); ok && delay >= time.Until(deadline) {
-					return fmt.Errorf("Telegram flood wait of %s exceeds the remaining command timeout including retry margin", wait)
+					return floodWaitStopped{fmt.Errorf("Telegram flood wait of %s exceeds the remaining command timeout including retry margin", wait)}
 				}
 				timer := time.NewTimer(delay)
 				select {

@@ -174,6 +174,21 @@ Each day commits atomically. On error or cancellation, the command exits with st
 
 Rerun the same `archive update` command to resume. Once all days are confirmed, all three window arrays are empty. The repeat still verifies the owner and resolves the username, then exits without reading history, downloading files, or changing the archive. To deliberately read an explicit range again, including confirmed days, use `archive fetch` with that range.
 
+### Update archives for a saved folder
+
+```bash
+./tgsh-open folders show --db var/inventory.sqlite --profile personal
+./tgsh-open archive update-folder --inventory-db var/inventory.sqlite --profile personal --folder 4 \
+  --db var/history.sqlite --account default --from 2026-04-14 --to 2026-04-15 \
+  --timezone Asia/Novosibirsk
+```
+
+Use the folder ID from `folders show`. The command reads the latest saved snapshot for that profile and verifies the session against its saved owner. The archive database is separate and can be created on the first verified run. The same optional flags as `archive update` apply. The timeout covers the whole folder.
+
+The JSON report includes the account, saved owner, observation time, snapshot and folder status, saved members, and a result for each member. Public broadcasts with a saved username are processed sequentially after verification of their typed peer ID. Other sources are marked `unsupported` with a reason and unverified availability. For each channel that reaches planning, the report lists planned, completed, and remaining days. A channel error allows later channels to proceed. Cancellation or a flood wait that exceeds the budget stops the run and leaves later eligible channels `skipped`. Repeat the command to resume from each channel's committed coverage.
+
+Composition is compared with the prior recorded run for the same archive, account, owner, profile, and folder. The first run establishes the baseline. The report lists `newly_observed` members and marks missing members in a partial snapshot as `not_observed`. Only a complete snapshot can report `removed` members, whose archive data and coverage remain available. Exit status is `1` on error, `2` for a partial snapshot without errors, and `0` for a complete snapshot without errors.
+
 ### Find a post and save its attachment
 
 ```bash
