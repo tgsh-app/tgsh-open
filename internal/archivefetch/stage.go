@@ -29,19 +29,24 @@ func newStagedFetch() (*stagedFetch, error) {
 	return &stagedFetch{dir: dir}, nil
 }
 
-func (s *stagedFetch) begin(ctx context.Context, db string, scope archivedb.CoverageOptions) error {
+func (s *stagedFetch) begin(ctx context.Context, db string, scope archivedb.CoverageOptions, startedAt time.Time) error {
 	var err error
 	s.dialog = scope.DialogID
-	s.attempt, err = archivedb.BeginFetch(ctx, db, scope)
+	s.attempt, err = archivedb.BeginFetchAt(ctx, db, scope, startedAt)
 	return err
 }
 
 func (s *stagedFetch) read(ctx context.Context, api *tg.Client, peer tg.InputPeerClass,
-	db string, scope archivedb.CoverageOptions, name string, dates dateRange) error {
+	db string, scope archivedb.CoverageOptions, name string, dates dateRange, now func() time.Time) error {
 	if s.attempt == nil {
-		if err := s.begin(ctx, db, scope); err != nil {
+		if err := s.begin(ctx, db, scope, now()); err != nil {
 			return err
 		}
+	}
+	// Include posts stamped in the starting second. Coverage uses the more
+	// conservative exclusive boundary at the start of that second.
+	if startedAt := s.attempt.StartedAt(); startedAt < int64(dates.end) {
+		dates.end = int(startedAt + 1)
 	}
 	var err error
 	s.skipped, err = stageExport(ctx, api, peer, scope, name, dates, filepath.Join(s.dir, "export.json"))

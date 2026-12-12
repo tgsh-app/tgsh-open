@@ -125,6 +125,42 @@ func TestFolderUpdateRepeatsAndTracksComposition(t *testing.T) {
 	checkFolderCalls(t, calls)
 }
 
+func TestFolderUpdateLeavesOpenAndFutureDaysRemaining(t *testing.T) {
+	const today, tomorrow = "2026-01-03", "2026-01-04"
+	opts := newFolderTestOptions(t)
+	opts.From, opts.To = today, tomorrow
+	now := time.Date(2026, 1, 3, 12, 0, 0, 0, time.UTC)
+	opts.clock = func() time.Time { return now }
+	channel := folderTestChannel(725, "sample")
+	saveFolderTestSnapshot(t, opts, 1, true, channel)
+	var historyEnds []int
+	session := folderTestSession(t, folderPeers(channel), func(req *tg.MessagesGetHistoryRequest) ([]tg.MessageClass, error) {
+		historyEnds = append(historyEnds, req.OffsetDate)
+		return nil, nil
+	})
+	result, err := updateFolder(t.Context(), opts, session, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFolderStatuses(t, result, "incomplete")
+	checkUpdateWindows(t, result.Results[0].Update, []string{today}, nil, []string{today, tomorrow})
+	if result.Complete() || result.Results[0].Reason != "open_days" {
+		t.Fatalf("folder report = %+v", result)
+	}
+	firstEnd := int(now.Unix()) + 1
+	now = time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)
+	opts.To = today
+	result, err = updateFolder(t.Context(), opts, session, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFolderStatuses(t, result, "updated")
+	checkUpdateWindows(t, result.Results[0].Update, []string{today}, []string{today}, nil)
+	if !result.Complete() || !slices.Equal(historyEnds, []int{firstEnd, int(now.Unix())}) {
+		t.Fatalf("folder report = %+v, history ends = %v", result, historyEnds)
+	}
+}
+
 func TestFolderUpdateKeepsDayWithUnsupportedMediaRemaining(t *testing.T) {
 	opts := newFolderTestOptions(t)
 	a, b := folderTestChannel(725, "sample_a"), folderTestChannel(726, "sample_b")

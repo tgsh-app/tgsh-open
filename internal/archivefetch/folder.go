@@ -241,12 +241,15 @@ func updateFolderSource(ctx, commandCtx context.Context, api *tg.Client, opts Op
 		return err
 	}
 	source.Update, err = updateResolved(ctx, commandCtx, api, channel, opts.DB, opts.coverage(channel.ChannelID, ownerID),
-		username, diagnostics)
+		username, opts.now, diagnostics)
 	if err != nil {
 		return err
 	}
 	if len(source.Update.Remaining) > 0 {
-		source.Status, source.Reason = "incomplete", "unavailable_attachments"
+		source.Status, source.Reason = "incomplete", "open_days"
+		if source.Update.hasUnavailableFiles {
+			source.Reason = "unavailable_attachments"
+		}
 		return nil
 	}
 	source.Status, source.Reason = "up_to_date", ""

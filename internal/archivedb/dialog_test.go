@@ -26,9 +26,9 @@ func TestV4ArchiveMigrationWithOverlappingPrivateIDs(t *testing.T) {
 			(-725, 'gotd', 'chat:725', '2026-01-01', '2026-01-01', 'UTC');
 		INSERT INTO coverage_observations VALUES
 			('channel-attempt', 725, 'gotd', 'sample', 101, 'live', 'request',
-			 '2026-01-01', '2026-01-01', 'UTC', 1767225600, 1767312000, 'complete', 1, 2),
+			 '2026-01-01', '2026-01-01', 'UTC', 1767225600, 1767312000, 'complete', 1767312000, 1767312060),
 			('chat-attempt', -725, 'gotd', 'sample', 101, 'live', 'request',
-			 '2026-01-01', '2026-01-01', 'UTC', 1767225600, 1767312000, 'complete', 1, 2);`); err != nil {
+			 '2026-01-01', '2026-01-01', 'UTC', 1767225600, 1767312000, 'complete', 1767312000, 1767312060);`); err != nil {
 		t.Fatal(err)
 	}
 	blobHash := digest([]byte{1, 2, 3})
