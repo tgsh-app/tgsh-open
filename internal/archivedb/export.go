@@ -1,4 +1,4 @@
-// Package archivedb imports public channel exports into a local SQLite archive.
+// Package archivedb stores and reads message history in a local SQLite archive.
 package archivedb
 
 import (
@@ -38,6 +38,7 @@ type ChannelSource struct {
 
 type export struct {
 	id      int64
+	dialog  DialogID
 	channel ChannelSource
 	rows    []json.RawMessage
 }
@@ -58,12 +59,13 @@ type Attachment struct {
 }
 
 type Observation struct {
-	Source     string      `json:"source"`
-	Date       int64       `json:"date"`
-	Text       string      `json:"text"`
-	Media      string      `json:"media,omitempty"`
-	Attachment *Attachment `json:"attachment,omitempty"`
-	GroupedID  string      `json:"grouped_id,omitempty"`
+	Source     string          `json:"source"`
+	Date       int64           `json:"date"`
+	Text       string          `json:"text"`
+	Media      string          `json:"media,omitempty"`
+	Attachment *Attachment     `json:"attachment,omitempty"`
+	GroupedID  string          `json:"grouped_id,omitempty"`
+	Provenance *UserProvenance `json:"provenance,omitempty"`
 }
 
 func readExport(root *os.Root, name, source string, live bool) (export, error) {
@@ -74,6 +76,7 @@ func readExport(root *os.Root, name, source string, live bool) (export, error) {
 	var raw struct {
 		Channel   string            `json:"channel"`
 		ChannelID int64             `json:"channel_id"`
+		DialogID  DialogID          `json:"dialog_id"`
 		From      string            `json:"from"`
 		To        string            `json:"to"`
 		Timezone  string            `json:"timezone"`
@@ -86,7 +89,8 @@ func readExport(root *os.Root, name, source string, live bool) (export, error) {
 		return export{}, errors.New("invalid export JSON")
 	}
 	e := export{
-		id: raw.ChannelID,
+		id:     raw.ChannelID,
+		dialog: raw.DialogID,
 		channel: ChannelSource{
 			Source: source, Name: raw.Channel, From: raw.From, To: raw.To, Timezone: raw.Timezone,
 		},
@@ -99,13 +103,17 @@ func readExport(root *os.Root, name, source string, live bool) (export, error) {
 		e.id = raw.ID
 		e.channel = ChannelSource{Source: source, Name: raw.Name}
 	}
-	if !ValidArchiveID(e.id) || (!live && e.id < 0) || strings.TrimSpace(e.channel.Name) == "" || raw.Messages == nil {
+	if !live && e.dialog != "" {
+		return export{}, errors.New("private dialogs require a verified live fetch")
+	}
+	if !(archiveTarget{channel: e.id, dialog: e.dialog}).valid() || (!live && e.id < 0) ||
+		strings.TrimSpace(e.channel.Name) == "" || raw.Messages == nil {
 		return export{}, errors.New("export requires a positive channel ID, a channel name and a messages array")
 	}
 	return e, nil
 }
 
-func parseGotd(raw json.RawMessage) (int64, Observation, error) {
+func parseGotd(raw json.RawMessage, dialog DialogID) (int64, Observation, error) {
 	var row struct {
 		ID              int64       `json:"id"`
 		Date            *int64      `json:"date"`
@@ -119,6 +127,7 @@ func parseGotd(raw json.RawMessage) (int64, Observation, error) {
 		Rendition       string      `json:"rendition"`
 		FileStatus      string      `json:"file_status"`
 		UnsupportedType string      `json:"unsupported_type"`
+		Direction       string      `json:"direction"`
 	}
 	if json.Unmarshal(raw, &row) != nil || row.ID <= 0 || row.Date == nil || row.Text == nil {
 		return 0, Observation{}, errors.New("invalid gotd message ID, date, text or media fields")
@@ -142,6 +151,13 @@ func parseGotd(raw json.RawMessage) (int64, Observation, error) {
 		return 0, Observation{}, errors.New("invalid gotd file_status")
 	}
 	o := Observation{Source: gotd, Date: *row.Date, Text: *row.Text, Media: row.Media, GroupedID: row.GroupedID.String()}
+	if dialog != "" {
+		p, err := dialog.provenance(row.Direction)
+		if err != nil {
+			return 0, Observation{}, err
+		}
+		o.Provenance = p
+	}
 	switch row.Media {
 	case "photo", "document":
 		o.Attachment = &Attachment{Kind: row.Media, Path: row.File, Size: row.Size, OriginalName: row.OriginalName,

@@ -101,27 +101,38 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 	var completed bool
 	if err := run(ctx, func(ctx context.Context, api *tg.Client, ownerID int64) error {
 		var peer tg.InputPeerClass
-		var archiveID int64
+		scope := opts.coverage(0, ownerID)
 		name := username
 		if target.id == 0 {
 			channel, err := resolveChannel(ctx, api, username)
 			if err != nil {
 				return err
 			}
-			peer, archiveID = channel, channel.ChannelID
+			peer, scope.ChannelID = channel, channel.ChannelID
 		} else {
 			if strconv.FormatInt(ownerID, 10) != opts.ExpectedOwner {
 				return gotdconfig.ErrOwnerMismatch
 			}
+			name = target.String()
 			var err error
+			if target.kind == "user" {
+				scope.DialogID, err = archivedb.NewDialogID(ownerID, target.id)
+				if err != nil {
+					return err
+				}
+				if err := stage.begin(ctx, opts.DB, scope); err != nil {
+					return err
+				}
+			} else {
+				scope.ChannelID = target.archiveID()
+			}
 			peer, err = resolveDialog(ctx, api, target, ownerID)
 			if err != nil {
 				return err
 			}
-			archiveID, name = target.archiveID(), target.String()
 		}
-		err := stage.read(ctx, api, peer, opts.DB, opts.coverage(archiveID, ownerID), name, dates)
-		if err != nil && target.id != 0 && tgerr.Is(err, "CHANNEL_PRIVATE", "CHAT_FORBIDDEN", "USER_BANNED_IN_CHANNEL") {
+		err := stage.read(ctx, api, peer, opts.DB, scope, name, dates)
+		if err != nil && target.id != 0 && target.kind != "user" && tgerr.Is(err, "CHANNEL_PRIVATE", "CHAT_FORBIDDEN", "USER_BANNED_IN_CHANNEL") {
 			err = fmt.Errorf("%w: %w", ErrAccessDenied, err)
 		}
 		completed = err == nil

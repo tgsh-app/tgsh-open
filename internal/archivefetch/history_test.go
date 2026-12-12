@@ -39,7 +39,7 @@ func TestHistoryShortPagesAndDateTies(t *testing.T) {
 		return nil
 	}))
 	var ids []int
-	skipped, err := readHistory(t.Context(), api, peer, dateRange{100, 200}, func(msg *tg.Message) error {
+	skipped, err := readHistory(t.Context(), api, peer, 0, "", dateRange{100, 200}, func(msg *tg.Message, _ string) error {
 		ids = append(ids, msg.ID)
 		return nil
 	})
@@ -84,7 +84,7 @@ func TestHistoryCompletionAndFailures(t *testing.T) {
 				}
 			}))
 			visits := 0
-			_, err := readHistory(t.Context(), api, &tg.InputPeerChannel{ChannelID: channelID}, dateRange{100, 200}, func(*tg.Message) error {
+			_, err := readHistory(t.Context(), api, &tg.InputPeerChannel{ChannelID: channelID}, 0, "", dateRange{100, 200}, func(*tg.Message, string) error {
 				visits++
 				return nil
 			})

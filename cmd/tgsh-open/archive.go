@@ -34,6 +34,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	flags.SetOutput(io.Discard)
 	path := flags.String("db", "", "local archive SQLite file")
 	var source, channel, message string
+	var dialog archivedb.DialogID
 	var observation *string
 	var search archivedb.SearchOptions
 	var imported archivedb.ImportOptions
@@ -82,6 +83,13 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	default:
 		return finish(fmt.Errorf("unknown archive command %q; run tgsh-open archive help", args[0]))
 	}
+	if args[0] != "import" {
+		flags.Func("dialog", "private archive ID (user:OWNER:PEER)", func(value string) error {
+			id, err := archivedb.ParseDialogID(value)
+			dialog = id
+			return err
+		})
+	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			_, err := io.WriteString(out, usage+archiveExportUsage)
@@ -102,7 +110,15 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	if flags.NArg() != 0 {
 		return finish(fmt.Errorf("archive %s accepts flags only", args[0]))
 	}
+	if dialog != "" {
+		var channelSet bool
+		flags.Visit(func(f *flag.Flag) { channelSet = channelSet || f.Name == "channel" })
+		if channelSet || observation != nil {
+			return finish(errors.New("--dialog cannot be combined with --channel or --observation"))
+		}
+	}
 	if args[0] == "search" {
+		search.DialogID = dialog
 		result, err := archivedb.Search(ctx, *path, search)
 		if err != nil {
 			return finish(err)
@@ -124,12 +140,17 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		}
 		return finish(inventory.WriteJSON(out, result))
 	}
-	channelID, err := archiveReadID(channel)
-	if err != nil {
-		return finish(err)
+	var channelID int64
+	if dialog == "" {
+		var err error
+		channelID, err = archiveReadID(channel)
+		if err != nil {
+			return finish(err)
+		}
 	}
 	if args[0] == "coverage" {
 		coverage.ChannelID = channelID
+		coverage.DialogID = dialog
 		result, err := archivedb.Coverage(ctx, *path, coverage)
 		if err != nil {
 			return finish(err)
@@ -142,15 +163,29 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 			return finish(err)
 		}
 		if args[0] == "extract" {
+			if dialog != "" {
+				return finish(archivedb.ExtractDialog(ctx, *path, dialog, messageID, out))
+			}
 			return finish(archivedb.Extract(ctx, *path, channelID, messageID, out))
 		}
-		result, err := archivedb.Context(ctx, *path, channelID, messageID, before, after)
+		var result archivedb.ContextResult
+		if dialog != "" {
+			result, err = archivedb.ContextDialog(ctx, *path, dialog, messageID, before, after)
+		} else {
+			result, err = archivedb.Context(ctx, *path, channelID, messageID, before, after)
+		}
 		if err != nil {
 			return finish(err)
 		}
 		return finish(inventory.WriteJSON(out, result))
 	}
-	view, err := archivedb.Show(ctx, *path, channelID)
+	var view archivedb.View
+	var err error
+	if dialog != "" {
+		view, err = archivedb.ShowDialog(ctx, *path, dialog)
+	} else {
+		view, err = archivedb.Show(ctx, *path, channelID)
+	}
 	if err != nil {
 		return finish(err)
 	}
@@ -174,9 +209,9 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	flags.StringVar(&opts.Proxy, "proxy", os.Getenv("TG_PROXY"), "SOCKS5 proxy URL")
 	flags.StringVar(&opts.Channel, "channel", "", "public broadcast channel username")
 	if command == "fetch" {
-		flags.Func("peer-type", "inventory peer type (channel or chat)", func(value string) error {
-			if value != "channel" && value != "chat" {
-				return errors.New("--peer-type must be channel or chat")
+		flags.Func("peer-type", "inventory peer type (channel, chat or user)", func(value string) error {
+			if value != "channel" && value != "chat" && value != "user" {
+				return errors.New("--peer-type must be channel, chat or user")
 			}
 			opts.PeerType = value
 			return nil

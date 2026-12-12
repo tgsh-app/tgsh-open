@@ -8,10 +8,14 @@ import (
 	"github.com/tgsh-app/tgsh-open/internal/archivecalendar"
 )
 
-const coverageSchema = `
-CREATE TABLE coverage_observations (
+const coverageSchema = `CREATE TABLE coverage_observations (` + coverageID + numericArchiveFK +
+	coverageFields + legacyCoverageFields + coverageConstraints + coverageIndex
+
+const coverageID = `
     id TEXT PRIMARY KEY NOT NULL,
-    channel_id INTEGER NOT NULL REFERENCES channels(id),
+`
+
+const coverageFields = `
     source TEXT NOT NULL CHECK (source IN ('gotd', 'desktop')),
     account TEXT NOT NULL,
     owner_id INTEGER NOT NULL CHECK (owner_id >= 0),
@@ -22,9 +26,23 @@ CREATE TABLE coverage_observations (
     timezone TEXT NOT NULL,
     start_utc INTEGER,
     end_utc INTEGER,
-    outcome TEXT NOT NULL CHECK (outcome IN ('saved', 'running', 'cancelled', 'failed', 'complete', 'empty')),
+    outcome TEXT NOT NULL,
     started_at INTEGER NOT NULL DEFAULT 0,
     finished_at INTEGER NOT NULL DEFAULT 0,
+`
+
+const legacyCoverageFields = `
+    CHECK (outcome IN ('saved', 'running', 'cancelled', 'failed', 'complete', 'empty')),
+`
+
+const dialogCoverageFields = `
+    CHECK (outcome IN ('saved', 'running', 'cancelled', 'failed', 'complete', 'empty') OR
+           (typeof(channel_id) = 'text' AND outcome IN ('absent', 'access_denied'))),
+    CHECK (typeof(channel_id) = 'integer' OR
+           (origin = 'live' AND channel_id GLOB ('user:' || owner_id || ':*'))),
+`
+
+const coverageConstraints = `
     CHECK ((start_utc IS NULL AND end_utc IS NULL AND range_origin = 'unknown') OR
            (start_utc IS NOT NULL AND end_utc IS NOT NULL AND start_utc < end_utc AND range_origin <> 'unknown')),
     CHECK ((origin = 'live') = (owner_id > 0) AND (origin <> 'live' OR
@@ -33,6 +51,9 @@ CREATE TABLE coverage_observations (
            (account <> '' AND range_origin IN ('request', 'declared'))),
     CHECK (outcome NOT IN ('running', 'failed', 'cancelled') OR origin = 'live')
 ) STRICT;
+`
+
+const coverageIndex = `
 CREATE INDEX coverage_channel ON coverage_observations(channel_id);
 `
 
@@ -52,9 +73,10 @@ type CoverageScope struct {
 }
 
 type CoverageObservation struct {
-	ID        string `json:"id,omitempty"`
-	ChannelID int64  `json:"channel_id"`
-	Source    string `json:"source"`
+	ID        string   `json:"id,omitempty"`
+	ChannelID int64    `json:"channel_id,omitempty"`
+	DialogID  DialogID `json:"dialog_id,omitempty"`
+	Source    string   `json:"source"`
 	CoverageScope
 	Origin      string `json:"origin"`
 	RangeOrigin string `json:"range_origin"`
@@ -94,7 +116,7 @@ func writeCoverage(ctx context.Context, tx *sql.Tx, o CoverageObservation) error
 		    (id, channel_id, source, account, owner_id, origin, range_origin, date_from, date_to, timezone,
 		     start_utc, end_utc, outcome, started_at, finished_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-		o.ID, o.ChannelID, o.Source, o.Account, o.OwnerID, o.Origin, o.RangeOrigin, o.From, o.To, o.Timezone,
+		o.ID, (archiveTarget{channel: o.ChannelID, dialog: o.DialogID}).key(), o.Source, o.Account, o.OwnerID, o.Origin, o.RangeOrigin, o.From, o.To, o.Timezone,
 		start, end, o.Outcome, o.StartedAt, o.FinishedAt)
 	return err
 }

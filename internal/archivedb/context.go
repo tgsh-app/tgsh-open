@@ -13,7 +13,8 @@ const DefaultContextCount = 3
 const maxContextCount = 50
 
 type ContextResult struct {
-	ChannelID int64     `json:"channel_id"`
+	ChannelID int64     `json:"channel_id,omitempty"`
+	DialogID  DialogID  `json:"dialog_id,omitempty"`
 	PostURL   string    `json:"post_url,omitempty"`
 	Target    Message   `json:"target"`
 	Before    []Message `json:"before"`
@@ -21,7 +22,11 @@ type ContextResult struct {
 }
 
 func Context(ctx context.Context, dbPath string, channel, message int64, before, after int) (ContextResult, error) {
-	return messageContext(ctx, dbPath, channel, message, before, after, nil)
+	return messageContext(ctx, dbPath, archiveTarget{channel: channel}, message, before, after, nil)
+}
+
+func ContextDialog(ctx context.Context, dbPath string, dialog DialogID, message int64, before, after int) (ContextResult, error) {
+	return messageContext(ctx, dbPath, archiveTarget{dialog: dialog}, message, before, after, nil)
 }
 
 // ContextObservation selects the exact archived observation as the target.
@@ -30,24 +35,25 @@ func ContextObservation(ctx context.Context, dbPath, value string, before, after
 	if err != nil {
 		return ContextResult{}, err
 	}
-	return messageContext(ctx, dbPath, key.channel, key.message, before, after, &key)
+	return messageContext(ctx, dbPath, archiveTarget{channel: key.channel}, key.message, before, after, &key)
 }
 
-func messageContext(ctx context.Context, dbPath string, channel, message int64, before, after int, key *observationKey) (ContextResult, error) {
-	if strings.TrimSpace(dbPath) == "" || !ValidArchiveID(channel) || message <= 0 {
+func messageContext(ctx context.Context, dbPath string, target archiveTarget, message int64, before, after int, key *observationKey) (ContextResult, error) {
+	if strings.TrimSpace(dbPath) == "" || !target.valid() || message <= 0 {
 		if key != nil {
 			return ContextResult{}, errors.New("archive context --observation requires --db FILE")
 		}
-		return ContextResult{}, errors.New("archive context requires --db FILE, an archive ID in --channel and a positive --message ID")
+		return ContextResult{}, errors.New("archive context requires --db FILE, --channel or --dialog, and a positive --message ID")
 	}
 	if before < 0 || before > maxContextCount || after < 0 || after > maxContextCount {
 		return ContextResult{}, fmt.Errorf("--before and --after must be between 0 and %d", maxContextCount)
 	}
-	result := ContextResult{ChannelID: channel}
+	result := ContextResult{ChannelID: target.channel, DialogID: target.dialog}
 	err := transaction(ctx, dbPath, "ro", false, func(tx *sql.Tx) error {
-		if err := requireChannel(ctx, tx, channel); err != nil {
+		if err := requireTarget(ctx, tx, target); err != nil {
 			return err
 		}
+		channel := target.key()
 		args := []any{channel, message, before, channel, message, after, channel, message}
 		filter := ""
 		if key != nil {
@@ -90,6 +96,9 @@ func messageContext(ctx context.Context, dbPath string, channel, message int64, 
 			if key != nil {
 				return errors.New("observation is not in the archive")
 			}
+			if target.dialog != "" {
+				return errors.New("message is not in the archive for this private dialog")
+			}
 			return errors.New("message is not in the archive for this channel")
 		}
 		for _, candidate := range messages {
@@ -97,7 +106,10 @@ func messageContext(ctx context.Context, dbPath string, channel, message int64, 
 				return err
 			}
 		}
-		username, err := channelUsername(ctx, tx, channel)
+		if target.dialog != "" {
+			return nil
+		}
+		username, err := channelUsername(ctx, tx, target.channel)
 		if err != nil {
 			return err
 		}
@@ -108,6 +120,18 @@ func messageContext(ctx context.Context, dbPath string, channel, message int64, 
 		return ContextResult{}, err
 	}
 	return result, nil
+}
+
+func requireTarget(ctx context.Context, tx *sql.Tx, target archiveTarget) error {
+	if target.dialog == "" {
+		return requireChannel(ctx, tx, target.channel)
+	}
+	var exists int
+	err := tx.QueryRowContext(ctx, "SELECT 1 FROM channel_sources WHERE channel_id = ? LIMIT 1", target.key()).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("private dialog has no saved history in the archive")
+	}
+	return err
 }
 
 func requireChannel(ctx context.Context, tx *sql.Tx, id int64) error {

@@ -17,6 +17,7 @@ import (
 type stagedFetch struct {
 	dir     string
 	attempt *archivedb.FetchAttempt
+	dialog  archivedb.DialogID
 	skipped int
 }
 
@@ -28,13 +29,21 @@ func newStagedFetch() (*stagedFetch, error) {
 	return &stagedFetch{dir: dir}, nil
 }
 
+func (s *stagedFetch) begin(ctx context.Context, db string, scope archivedb.CoverageOptions) error {
+	var err error
+	s.dialog = scope.DialogID
+	s.attempt, err = archivedb.BeginFetch(ctx, db, scope)
+	return err
+}
+
 func (s *stagedFetch) read(ctx context.Context, api *tg.Client, peer tg.InputPeerClass,
 	db string, scope archivedb.CoverageOptions, name string, dates dateRange) error {
-	var err error
-	s.attempt, err = archivedb.BeginFetch(ctx, db, scope)
-	if err != nil {
-		return err
+	if s.attempt == nil {
+		if err := s.begin(ctx, db, scope); err != nil {
+			return err
+		}
 	}
+	var err error
 	s.skipped, err = stageExport(ctx, api, peer, scope, name, dates, filepath.Join(s.dir, "export.json"))
 	if err != nil {
 		return err
@@ -62,18 +71,25 @@ func (s *stagedFetch) cleanup(ctx context.Context, err error) error {
 	cancelled := ctx.Err() != nil
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if finishErr := s.attempt.Abort(cleanup, cancelled); finishErr != nil {
+	var finishErr error
+	if !cancelled && s.dialog != "" && errors.Is(err, ErrAccessDenied) {
+		finishErr = s.attempt.Unavailable(cleanup, errors.Is(err, errDialogAbsent))
+	} else {
+		finishErr = s.attempt.Abort(cleanup, cancelled)
+	}
+	if finishErr != nil {
 		return errors.Join(err, fmt.Errorf("record unsuccessful archive fetch: %w", finishErr))
 	}
 	return err
 }
 
 type exportHeader struct {
-	Channel   string `json:"channel"`
-	ChannelID int64  `json:"channel_id"`
-	From      string `json:"from"`
-	To        string `json:"to"`
-	Timezone  string `json:"timezone"`
+	Channel   string             `json:"channel"`
+	ChannelID int64              `json:"channel_id,omitempty"`
+	DialogID  archivedb.DialogID `json:"dialog_id,omitempty"`
+	From      string             `json:"from"`
+	To        string             `json:"to"`
+	Timezone  string             `json:"timezone"`
 }
 
 type exportMessage struct {
@@ -89,6 +105,7 @@ type exportMessage struct {
 	Rendition       string `json:"rendition,omitempty"`
 	FileStatus      string `json:"file_status,omitempty"`
 	UnsupportedType string `json:"unsupported_type,omitempty"`
+	Direction       string `json:"direction,omitempty"`
 }
 
 func stageExport(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, scope archivedb.CoverageOptions, name string,
@@ -100,7 +117,7 @@ func stageExport(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, sc
 	defer func() { err = errors.Join(err, file.Close()) }()
 
 	w := &limitWriter{w: file, remaining: archivedb.MaxExportBytes, tooLarge: "archive JSON exceeds 32 MiB"}
-	header, err := json.Marshal(exportHeader{Channel: name, ChannelID: scope.ChannelID,
+	header, err := json.Marshal(exportHeader{Channel: name, ChannelID: scope.ChannelID, DialogID: scope.DialogID,
 		From: scope.From, To: scope.To, Timezone: scope.Timezone})
 	if err != nil {
 		return 0, err
@@ -115,11 +132,12 @@ func stageExport(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, sc
 	encoder.SetEscapeHTML(false)
 	dir := filepath.Dir(path)
 	first := true
-	skipped, err = readHistory(ctx, api, peer, dates, func(msg *tg.Message) error {
+	skipped, err = readHistory(ctx, api, peer, scope.OwnerID, scope.DialogID, dates, func(msg *tg.Message, direction string) error {
 		row, err := stageMessage(ctx, api, dir, msg)
 		if err != nil {
 			return err
 		}
+		row.Direction = direction
 		if !first {
 			if _, err := io.WriteString(w, ","); err != nil {
 				return err

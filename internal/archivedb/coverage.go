@@ -12,7 +12,8 @@ import (
 )
 
 type CoverageOptions struct {
-	ChannelID int64 `json:"channel_id"`
+	ChannelID int64    `json:"channel_id,omitempty"`
+	DialogID  DialogID `json:"dialog_id,omitempty"`
 	CoverageScope
 	Window
 }
@@ -41,11 +42,15 @@ type ScopeCoverage struct {
 }
 
 func Coverage(ctx context.Context, path string, opts CoverageOptions) (CoverageReport, error) {
-	if strings.TrimSpace(path) == "" || !ValidArchiveID(opts.ChannelID) {
-		return CoverageReport{}, errors.New("archive coverage requires --db FILE and an archive ID in --channel")
+	target := archiveTarget{channel: opts.ChannelID, dialog: opts.DialogID}
+	if strings.TrimSpace(path) == "" || !target.valid() {
+		return CoverageReport{}, errors.New("archive coverage requires --db FILE and --channel or --dialog")
 	}
 	if opts.OwnerID < 0 {
 		return CoverageReport{}, errors.New("--owner must be a positive decimal ID")
+	}
+	if owner, _, ok := opts.DialogID.users(); ok && opts.OwnerID != 0 && opts.OwnerID != owner {
+		return CoverageReport{}, errors.New("--owner does not match --dialog")
 	}
 	dates, err := opts.Window.parse()
 	if err != nil {
@@ -54,7 +59,7 @@ func Coverage(ctx context.Context, path string, opts CoverageOptions) (CoverageR
 	var observations []CoverageObservation
 	err = transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
 		var err error
-		observations, err = readCoverageForRange(ctx, tx, opts.ChannelID, dates.Bounds())
+		observations, err = readTargetCoverage(ctx, tx, target, dates.Bounds())
 		return err
 	})
 	if err != nil {
@@ -64,14 +69,21 @@ func Coverage(ctx context.Context, path string, opts CoverageOptions) (CoverageR
 }
 
 func readCoverageForRange(ctx context.Context, tx *sql.Tx, channel int64, bounds archivecalendar.Interval) ([]CoverageObservation, error) {
+	return readTargetCoverage(ctx, tx, archiveTarget{channel: channel}, bounds)
+}
+
+func readTargetCoverage(ctx context.Context, tx *sql.Tx, target archiveTarget, bounds archivecalendar.Interval) ([]CoverageObservation, error) {
 	version, err := readSchemaVersion(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
 	if version == legacyVersion {
-		return readLegacyCoverage(ctx, tx, channel)
+		if target.dialog != "" {
+			return nil, nil
+		}
+		return readLegacyCoverage(ctx, tx, target.channel)
 	}
-	return readCoverage(ctx, tx, channel, bounds)
+	return readCoverage(ctx, tx, target, bounds)
 }
 
 func summarizeCoverage(ctx context.Context, opts CoverageOptions, dates archivecalendar.Range, observations []CoverageObservation) (CoverageReport, error) {
@@ -176,20 +188,20 @@ func summarizeScope(scope CoverageScope, bounds archivecalendar.Interval, interv
 	return summary
 }
 
-func readCoverage(ctx context.Context, tx *sql.Tx, channel int64, bounds archivecalendar.Interval) ([]CoverageObservation, error) {
+func readCoverage(ctx context.Context, tx *sql.Tx, target archiveTarget, bounds archivecalendar.Interval) ([]CoverageObservation, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, source, account, owner_id, origin, range_origin, date_from, date_to, timezone,
 		       start_utc, end_utc, outcome, started_at, finished_at
 		FROM coverage_observations
 		WHERE channel_id = ? AND (start_utc IS NULL OR (start_utc < ? AND end_utc > ?))`,
-		channel, bounds.End, bounds.Start)
+		target.key(), bounds.End, bounds.Start)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var observations []CoverageObservation
 	for rows.Next() {
-		o := CoverageObservation{ChannelID: channel}
+		o := CoverageObservation{ChannelID: target.channel, DialogID: target.dialog}
 		var start, end sql.NullInt64
 		if err := rows.Scan(&o.ID, &o.Source, &o.Account, &o.OwnerID, &o.Origin, &o.RangeOrigin,
 			&o.From, &o.To, &o.Timezone, &start, &end, &o.Outcome, &o.StartedAt, &o.FinishedAt); err != nil {

@@ -57,7 +57,8 @@ func TestArchiveFetchTypedFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--peer-type", "user", "--peer-id", "725"}, "--peer-type must be channel or chat"},
+		{[]string{"--peer-type", "secret", "--peer-id", "725"}, "--peer-type must be channel, chat or user"},
+		{[]string{"--peer-type", "user", "--peer-id", "725"}, "requires --db, --account and --expect-owner"},
 		{[]string{"--peer-type", "chat", "--peer-id", "-725"}, "positive decimal inventory ID"},
 		{[]string{"--peer-type", "chat"}, "positive decimal --peer-id"},
 		{[]string{"--peer-type", "chat", "--peer-id", "725"}, "requires --db, --account and --expect-owner"},
@@ -68,6 +69,60 @@ func TestArchiveFetchTypedFlags(t *testing.T) {
 		code, err := run(t.Context(), args, &out, &diagnostics)
 		if code != 1 || err == nil || !strings.Contains(err.Error(), tc.want) || out.Len() != 0 {
 			t.Fatalf("archive fetch %v: code %d, error %v, output %q", tc.args, code, err, out.String())
+		}
+	}
+}
+
+func TestArchiveCommandsReadPrivateDialogOffline(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "archive.sqlite")
+	window := archivedb.Window{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
+	attempt, err := archivedb.BeginFetch(t.Context(), path, archivedb.CoverageOptions{DialogID: "user:101:725", Window: window,
+		CoverageScope: archivedb.CoverageScope{Account: "sample", OwnerID: 101}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(dir, "staged.json")
+	if err := os.WriteFile(staged, []byte(`{"channel":"user:725","dialog_id":"user:101:725","from":"2026-01-01","to":"2026-01-01","timezone":"UTC",
+		"messages":[{"id":42,"date":1767225600,"text":"fixture","direction":"incoming","media":"document","file":"payload.bin","size":3}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "payload.bin"), []byte{1, 2, 3}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := attempt.Publish(t.Context(), staged); err != nil {
+		t.Fatal(err)
+	}
+	dates := []string{"--from", window.From, "--to", window.To, "--timezone", window.Timezone}
+	for _, tc := range []struct {
+		cmd  string
+		args []string
+		want string
+	}{
+		{"show", nil, `"participant_id": 725`},
+		{"context", []string{"--message", "42"}, `"sender_id": 725`},
+		{"search", []string{"--query", "fixture"}, `"source": "gotd"`},
+		{"coverage", dates, `"dialog_id": "user:101:725"`},
+		{"extract", []string{"--message", "42"}, "\x01\x02\x03"},
+	} {
+		var out, diagnostics bytes.Buffer
+		args := append([]string{"archive", tc.cmd, "--db", path, "--dialog", "user:101:725"}, tc.args...)
+		code, err := run(t.Context(), args, &out, &diagnostics)
+		if code != 0 || err != nil || !strings.Contains(out.String(), tc.want) || diagnostics.Len() != 0 {
+			t.Fatalf("archive %s: code %d, error %v, output %q", tc.cmd, code, err, out.String())
+		}
+	}
+	for _, args := range [][]string{
+		{"show", "--dialog", "user:101:0725"},
+		{"show", "--dialog", "user:102:725"},
+		{"show", "--dialog", "user:101:725", "--channel", "725"},
+		{"context", "--dialog", "user:101:725", "--observation", "fixture"},
+		{"extract", "--dialog", "user:102:725", "--message", "42"},
+	} {
+		var out, diagnostics bytes.Buffer
+		code, err := run(t.Context(), append([]string{"archive", args[0], "--db", path}, args[1:]...), &out, &diagnostics)
+		if code != 1 || err == nil || out.Len() != 0 {
+			t.Fatalf("archive %v: code %d, error %v, output %q", args, code, err, out.String())
 		}
 	}
 }

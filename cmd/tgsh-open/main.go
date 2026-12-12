@@ -32,7 +32,7 @@ const usage = `Usage:
                           --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                           [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
   tgsh-open archive fetch --db FILE --account LABEL --expect-owner ID
-                          --peer-type channel|chat --peer-id ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+                          --peer-type channel|chat|user --peer-id ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                           [--config FILE] [--proxy URL] [--timeout DURATION]
   tgsh-open archive backfill --db FILE --account LABEL --expect-owner ID
                              --channel USERNAME --channel-id ID --message ID [--message ID ...]
@@ -45,20 +45,21 @@ const usage = `Usage:
                                   [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
   tgsh-open archive import --db FILE --source gotd|desktop [--account LABEL]
                            [--from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA] [--confirm-complete] EXPORT.json
-  tgsh-open archive coverage --db FILE --channel ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
+  tgsh-open archive coverage --db FILE (--channel ID | --dialog user:OWNER:PEER) --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                              [--account LABEL] [--owner ID]
-  tgsh-open archive show --db FILE --channel ID
-  tgsh-open archive search --db FILE --query TEXT [--channel ID]
+  tgsh-open archive show --db FILE (--channel ID | --dialog user:OWNER:PEER)
+  tgsh-open archive search --db FILE --query TEXT [--channel ID | --dialog user:OWNER:PEER]
                            [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--timezone IANA]
                            [--kind photo|document] [--limit N]
-  tgsh-open archive context --db FILE --channel ID --message ID [--before N] [--after N]
-  tgsh-open archive extract --db FILE --channel ID --message ID
+  tgsh-open archive context --db FILE (--channel ID | --dialog user:OWNER:PEER) --message ID [--before N] [--after N]
+  tgsh-open archive extract --db FILE (--channel ID | --dialog user:OWNER:PEER) --message ID
 
 Output is JSON except for archive extract, which writes raw bytes.
 A successful collect or folders collect returns 0 for complete or 2 for partial.
 Archive fetch reports missing_files and includes unsupported_files when nonzero.
 Typed archive fetch returns 3 when the requested dialog is unavailable to the session.
 Offline archive commands use positive channel IDs and negative basic chat IDs.
+Offline private history uses the owner-scoped dialog ID returned by fetch.
 Archive update and update-folder keep days with missing or unsupported files
 in remaining and return 2 for an otherwise successful incomplete run.
 `

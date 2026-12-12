@@ -7,6 +7,8 @@ import (
 	"math"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 )
 
 const pageSize = 100
@@ -31,15 +33,31 @@ func asDatedMessage(row tg.MessageClass) datedMessage {
 	return nil
 }
 
-func readHistory(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, dates dateRange, visit func(*tg.Message) error) (int, error) {
+func readHistory(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, owner int64, dialog archivedb.DialogID,
+	dates dateRange, visit func(*tg.Message, string) error) (int, error) {
 	var target dialogPeer
 	switch p := peer.(type) {
 	case *tg.InputPeerChannel:
 		target = dialogPeer{"channel", p.ChannelID}
 	case *tg.InputPeerChat:
 		target = dialogPeer{"chat", p.ChatID}
+	case *tg.InputPeerUser:
+		target = dialogPeer{"user", p.UserID}
+		if p.UserID == owner {
+			return 0, errors.New("archive history requires InputPeerSelf for Saved Messages")
+		}
+	case *tg.InputPeerSelf:
+		target = dialogPeer{"user", owner}
 	default:
 		return 0, errors.New("unsupported archive history peer")
+	}
+	if target.kind == "user" {
+		id, err := archivedb.NewDialogID(owner, target.id)
+		if err != nil || id != dialog {
+			return 0, errors.New("private history peer does not match the authorized archive dialog")
+		}
+	} else if dialog != "" {
+		return 0, errors.New("private history requires a user peer")
 	}
 	req := &tg.MessagesGetHistoryRequest{Peer: peer, OffsetDate: dates.end, Limit: pageSize}
 	lastID, lastDate := 0, math.MaxInt32
@@ -47,14 +65,17 @@ func readHistory(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, da
 	for ctx.Err() == nil {
 		page, err := api.MessagesGetHistory(ctx, req)
 		if err != nil {
+			if target.kind == "user" && tgerr.Is(err, "PEER_ID_INVALID", "FROZEN_PARTICIPANT_MISSING") {
+				err = fmt.Errorf("%w: %w", ErrAccessDenied, err)
+			}
 			return 0, fmt.Errorf("messages.getHistory: %w", err)
 		}
 		rows, err := messageRows(page, "messages.getHistory", pageSize)
 		if err != nil {
 			return 0, err
 		}
-		if _, channelPage := page.(*tg.MessagesChannelMessages); channelPage && target.kind == "chat" {
-			return 0, errors.New("messages.getHistory returned a channel response for a basic chat")
+		if _, channelPage := page.(*tg.MessagesChannelMessages); channelPage && target.kind != "channel" {
+			return 0, errors.New("messages.getHistory returned a channel response for a non-channel peer")
 		}
 		if res, ok := page.(interface{ MapChats() tg.ChatClassArray }); ok {
 			if _, denied := (dialogPage{chats: res.MapChats()}).input(target, 0); denied {
@@ -75,15 +96,24 @@ func readHistory(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, da
 				return 0, errors.New("messages.getHistory returned inconsistent message order or identity")
 			}
 			lastID, lastDate = id, date
-			if date < dates.start || date >= dates.end {
-				continue
-			}
+			inWindow := date >= dates.start && date < dates.end
 			switch msg := row.(type) {
 			case *tg.MessageService:
-				skipped++
+				if inWindow {
+					skipped++
+				}
 			case *tg.Message:
-				if err := visit(msg); err != nil {
-					return 0, err
+				var direction string
+				if target.kind == "user" {
+					direction, err = privateDirection(msg, target, owner)
+					if err != nil {
+						return 0, err
+					}
+				}
+				if inWindow {
+					if err := visit(msg, direction); err != nil {
+						return 0, err
+					}
 				}
 			}
 		}
@@ -95,6 +125,24 @@ func readHistory(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, da
 		req.OffsetID, req.OffsetDate = lastID, 0
 	}
 	return 0, ctx.Err()
+}
+
+func privateDirection(msg *tg.Message, target dialogPeer, owner int64) (string, error) {
+	sender := target.id
+	direction := "incoming"
+	self := target.id == owner
+	if msg.Out || self {
+		sender, direction = owner, "outgoing"
+	}
+	// SavedPeerID can identify a saved subdialog, and FwdFrom can name the
+	// original author. Neither changes the sender in the current dialog.
+	if msg.SavedPeerID != nil && (!self || telegramPeer(msg.SavedPeerID).id <= 0) {
+		return "", errors.New("private archive history returned an inconsistent saved peer")
+	}
+	if msg.Post || msg.FromID != nil && telegramPeer(msg.FromID) != (dialogPeer{"user", sender}) {
+		return "", errors.New("private archive history returned an inconsistent sender")
+	}
+	return direction, nil
 }
 
 func messageRows(page tg.MessagesMessagesClass, method string, limit int) ([]tg.MessageClass, error) {
