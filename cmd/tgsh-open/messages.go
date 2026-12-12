@@ -14,7 +14,8 @@ import (
 )
 
 const messagesUsage = `  tgsh-open messages recent --account LABEL --peer-type channel|chat|user --peer-id ID --limit N
-                            [--expect-owner ID] [--proxy URL] [--config FILE] [--timeout DURATION]`
+                            [--expect-owner ID] [--proxy URL] [--config FILE] [--timeout DURATION]
+` + messagesSendUsage
 
 func runMessages(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	help := func() (int, error) {
@@ -22,12 +23,14 @@ func runMessages(ctx context.Context, args []string, out, diagnostics io.Writer)
 		return finish(err)
 	}
 	if len(args) == 0 {
-		return finish(errors.New("messages requires the recent subcommand"))
+		return finish(errors.New("messages requires the recent or send subcommand"))
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
 		return help()
 	case "recent":
+	case "send":
+		return runMessagesSend(ctx, args[1:], os.Stdin, out)
 	default:
 		return finish(fmt.Errorf("unknown messages command %q", args[0]))
 	}
