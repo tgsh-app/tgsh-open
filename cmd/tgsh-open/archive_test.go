@@ -7,10 +7,50 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 )
+
+func TestArchiveLiveHelp(t *testing.T) {
+	for _, args := range [][]string{
+		{"--help"},
+		{"archive", "help"},
+		{"archive", "fetch", "--help"},
+		{"archive", "backfill", "--help"},
+		{"archive", "update", "--help"},
+		{"archive", "update-folder", "--help"},
+	} {
+		var out, diagnostics bytes.Buffer
+		code, err := run(t.Context(), args, &out, &diagnostics)
+		if code != 0 || err != nil || diagnostics.Len() != 0 ||
+			strings.Count(out.String(), "archive backfill --db FILE") != 1 ||
+			!strings.Contains(out.String(), "return 2 for an otherwise successful incomplete run") {
+			t.Fatalf("help %v: code %d, error %v, output %q, diagnostics %q", args, code, err, out.String(), diagnostics.String())
+		}
+	}
+}
+
+func TestArchiveBackfillTargetFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args          []string
+		errorContains string
+	}{
+		{[]string{"--channel", "@sample", "--message", "42"}, "requires --db, --account, --expect-owner"},
+		{[]string{"--expect-owner", "101", "--channel-id", "725", "--channel", "@sample", "--message", "2147483648"},
+			"positive 32-bit Telegram message ID"},
+		{[]string{"--expect-owner", "101", "--channel-id", "725", "--channel", "@sample", "--message", "42", "--from", "2026-01-01"},
+			"flag provided but not defined"},
+	} {
+		var out, diagnostics bytes.Buffer
+		args := append([]string{"archive", "backfill", "--db", "archive.sqlite", "--account", "example"}, tc.args...)
+		code, err := run(t.Context(), args, &out, &diagnostics)
+		if code != 1 || err == nil || !strings.Contains(err.Error(), tc.errorContains) || out.Len() != 0 {
+			t.Fatalf("archive backfill %v: code %d, error %v, output %q", tc.args, code, err, out.String())
+		}
+	}
+}
 
 func TestArchiveCommandsOffline(t *testing.T) {
 	dir := t.TempDir()

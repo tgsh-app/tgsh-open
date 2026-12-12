@@ -106,8 +106,8 @@ func TestLegacyCoverageMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if version, err := readSchemaVersion(ctx, db); err != nil || version != 2 {
-		t.Fatalf("schema version = %d, %v, want 2", version, err)
+	if version, err := readSchemaVersion(ctx, db); err != nil || version != schemaVersion {
+		t.Fatalf("schema version = %d, %v, want %d", version, err, schemaVersion)
 	}
 	var messages, blobs int
 	err = db.QueryRow(`SELECT (SELECT count(*) FROM message_observations), (SELECT count(*) FROM blobs)`).Scan(&messages, &blobs)

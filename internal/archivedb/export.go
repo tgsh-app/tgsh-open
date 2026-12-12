@@ -20,11 +20,12 @@ const (
 )
 
 const (
-	gotd    = "gotd"
-	desktop = "desktop"
-	stored  = "stored"
-	omitted = "omitted"
-	missing = "missing"
+	gotd        = "gotd"
+	desktop     = "desktop"
+	stored      = "stored"
+	omitted     = "omitted"
+	missing     = "missing"
+	unsupported = "unsupported"
 )
 
 type ChannelSource struct {
@@ -42,15 +43,18 @@ type export struct {
 }
 
 type Attachment struct {
-	Kind         string `json:"kind"`
-	Status       string `json:"status"`
-	Path         string `json:"path,omitempty"`
-	OriginalName string `json:"original_name,omitempty"`
-	MIMEType     string `json:"mime_type,omitempty"`
-	Size         *int64 `json:"size,omitempty"`
-	Width        *int64 `json:"width,omitempty"`
-	Height       *int64 `json:"height,omitempty"`
-	SHA256       string `json:"sha256,omitempty"`
+	Kind            string `json:"kind"`
+	Status          string `json:"status"`
+	Path            string `json:"path,omitempty"`
+	OriginalName    string `json:"original_name,omitempty"`
+	MIMEType        string `json:"mime_type,omitempty"`
+	Size            *int64 `json:"size,omitempty"`
+	Width           *int64 `json:"width,omitempty"`
+	Height          *int64 `json:"height,omitempty"`
+	SHA256          string `json:"sha256,omitempty"`
+	MediaID         string `json:"media_id,omitempty"`
+	Rendition       string `json:"rendition,omitempty"`
+	UnsupportedType string `json:"unsupported_type,omitempty"`
 }
 
 type Observation struct {
@@ -59,6 +63,7 @@ type Observation struct {
 	Text       string      `json:"text"`
 	Media      string      `json:"media,omitempty"`
 	Attachment *Attachment `json:"attachment,omitempty"`
+	GroupedID  string      `json:"grouped_id,omitempty"`
 }
 
 func readExport(root *os.Root, name, source string) (export, error) {
@@ -102,21 +107,50 @@ func readExport(root *os.Root, name, source string) (export, error) {
 
 func parseGotd(raw json.RawMessage) (int64, Observation, error) {
 	var row struct {
-		ID           int64   `json:"id"`
-		Date         *int64  `json:"date"`
-		Text         *string `json:"text"`
-		Media        string  `json:"media"`
-		File         string  `json:"file"`
-		Size         *int64  `json:"size"`
-		OriginalName string  `json:"original_name"`
+		ID              int64       `json:"id"`
+		Date            *int64      `json:"date"`
+		Text            *string     `json:"text"`
+		Media           string      `json:"media"`
+		File            string      `json:"file"`
+		Size            *int64      `json:"size"`
+		OriginalName    string      `json:"original_name"`
+		GroupedID       json.Number `json:"grouped_id"`
+		MediaID         json.Number `json:"media_id"`
+		Rendition       string      `json:"rendition"`
+		FileStatus      string      `json:"file_status"`
+		UnsupportedType string      `json:"unsupported_type"`
 	}
 	if json.Unmarshal(raw, &row) != nil || row.ID <= 0 || row.Date == nil || row.Text == nil {
 		return 0, Observation{}, errors.New("invalid gotd message ID, date, text or media fields")
 	}
-	o := Observation{Source: gotd, Date: *row.Date, Text: *row.Text, Media: row.Media}
+	if row.GroupedID == "0" {
+		row.GroupedID = ""
+	}
+	if row.MediaID == "0" {
+		row.MediaID = ""
+	}
+	for _, value := range []json.Number{row.GroupedID, row.MediaID} {
+		if value != "" {
+			id, err := value.Int64()
+			if err != nil || id == 0 || strconv.FormatInt(id, 10) != value.String() {
+				return 0, Observation{}, errors.New("invalid gotd grouped_id or media_id")
+			}
+		}
+	}
+	if row.FileStatus != "" && (row.FileStatus != missing || row.File != "" ||
+		(row.Media != "photo" && row.Media != "document")) {
+		return 0, Observation{}, errors.New("invalid gotd file_status")
+	}
+	o := Observation{Source: gotd, Date: *row.Date, Text: *row.Text, Media: row.Media, GroupedID: row.GroupedID.String()}
 	switch row.Media {
 	case "photo", "document":
-		o.Attachment = &Attachment{Kind: row.Media, Path: row.File, Size: row.Size, OriginalName: row.OriginalName}
+		o.Attachment = &Attachment{Kind: row.Media, Path: row.File, Size: row.Size, OriginalName: row.OriginalName,
+			Status: row.FileStatus, MediaID: row.MediaID.String(), Rendition: row.Rendition}
+	case unsupported:
+		if row.File != "" || row.UnsupportedType == "" {
+			return 0, Observation{}, errors.New("unsupported gotd media requires unsupported_type and no file")
+		}
+		o.Attachment = &Attachment{Kind: unsupported, Status: unsupported, UnsupportedType: row.UnsupportedType}
 	case "", "webpage":
 		if row.File != "" {
 			return 0, Observation{}, errors.New("gotd file requires photo or document media")
@@ -233,7 +267,9 @@ func readAttachment(root *os.Root, a *Attachment) ([]byte, error) {
 		}
 	}
 	if a.Path == "" {
-		a.Status = omitted
+		if a.Status == "" {
+			a.Status = omitted
+		}
 		return nil, nil
 	}
 	// Export names are slash-separated on every platform. Reject Windows

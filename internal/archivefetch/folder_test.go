@@ -125,6 +125,57 @@ func TestFolderUpdateRepeatsAndTracksComposition(t *testing.T) {
 	checkFolderCalls(t, calls)
 }
 
+func TestFolderUpdateKeepsDayWithUnsupportedMediaRemaining(t *testing.T) {
+	opts := newFolderTestOptions(t)
+	a, b := folderTestChannel(725, "sample_a"), folderTestChannel(726, "sample_b")
+	saveFolderTestSnapshot(t, opts, 1, true, a, b)
+	for _, id := range []int64{725, 726} {
+		seedEmptyFetch(t, opts.DB, opts.coverage(id, folderOwner))
+	}
+	opts.To = "2026-01-02"
+	var calls []folderHistoryCall
+	session := folderTestSession(t, folderPeers(a, b), func(req *tg.MessagesGetHistoryRequest) ([]tg.MessageClass, error) {
+		if req.OffsetID != 0 {
+			return nil, nil
+		}
+		call := historyCall(req)
+		calls = append(calls, call)
+		if call.Channel == 725 {
+			msg := folderTestPost(req, call)
+			msg.Media = &tg.MessageMediaContact{}
+			return []tg.MessageClass{msg}, nil
+		}
+		return nil, nil
+	})
+	result, err := updateFolder(t.Context(), opts, session, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFolderStatuses(t, result, "incomplete", "updated")
+	if result.Complete() || !result.Snapshot.Complete || result.Results[0].Reason != "unavailable_attachments" ||
+		result.Results[0].Error != "" {
+		t.Fatalf("folder report = %+v", result)
+	}
+	day := []string{opts.To}
+	checkUpdateWindows(t, result.Results[0].Update, day, nil, day)
+	checkUpdateWindows(t, result.Results[1].Update, day, day, nil)
+	checkFolderCalls(t, calls, folderHistoryCall{725, 2}, folderHistoryCall{726, 2})
+
+	report, err := archivedb.Coverage(t.Context(), opts.DB, opts.coverage(725, folderOwner))
+	if err != nil || len(report.Days) != 2 || report.Days[0].Status != "confirmed" || report.Days[1].Status != "need_check" ||
+		len(report.Interrupted) != 0 || len(report.Unfinished) != 0 ||
+		!slices.ContainsFunc(report.Observations, func(o archivedb.CoverageObservation) bool {
+			return o.From == opts.To && o.Outcome == "saved"
+		}) {
+		t.Fatalf("coverage after incomplete folder update = %+v, %v", report, err)
+	}
+	view, err := archivedb.Show(t.Context(), opts.DB, 725)
+	if err != nil || len(view.Messages) != 1 || view.Messages[0].Attachment == nil ||
+		view.Messages[0].Attachment.Status != "unsupported" || view.Messages[0].Attachment.UnsupportedType != "messageMediaContact" {
+		t.Fatalf("archive after incomplete folder update = %+v, %v", view, err)
+	}
+}
+
 func TestFolderUpdateInterruptedAndResumed(t *testing.T) {
 	opts := newFolderTestOptions(t)
 	opts.To = "2026-01-02"

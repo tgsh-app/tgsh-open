@@ -54,6 +54,10 @@ func messageContext(ctx context.Context, dbPath string, channel, message int64, 
 			filter = " AND (message_id <> ? OR (source = ? AND digest = ?))"
 			args = append(args, message, key.source, key.digest)
 		}
+		columns, err := observationColumns(ctx, tx, "text")
+		if err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `
 			WITH earlier AS (
 				SELECT DISTINCT message_id FROM message_observations
@@ -62,7 +66,7 @@ func messageContext(ctx context.Context, dbPath string, channel, message int64, 
 				SELECT DISTINCT message_id FROM message_observations
 				WHERE channel_id = ? AND message_id > ? ORDER BY message_id LIMIT ?
 			)
-			SELECT message_id, `+observationColumns+`
+			SELECT message_id, `+columns+`
 			FROM message_observations
 			WHERE channel_id = ? AND message_id IN (
 				SELECT message_id FROM earlier UNION ALL SELECT ? UNION ALL SELECT message_id FROM later

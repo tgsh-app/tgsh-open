@@ -106,6 +106,81 @@ func TestUpdateOnlyMissingLocalDay(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsDayWithMissingPhotoRemaining(t *testing.T) {
+	opts := Options{DB: filepath.Join(t.TempDir(), "archive.sqlite"), Account: "example",
+		Channel: "sample", From: "2026-01-01", To: "2026-01-02", Timezone: "UTC"}
+	scope := opts.coverage(channelID, 101)
+
+	var historyStarts []int
+	run := updateTestSession(t, channelID, scope.OwnerID, func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+		req, ok := in.(*tg.MessagesGetHistoryRequest)
+		if !ok {
+			t.Fatalf("unexpected RPC %T", in)
+		}
+		page := &tg.MessagesChannelMessages{}
+		if req.OffsetID == 0 {
+			historyStarts = append(historyStarts, req.OffsetDate)
+			switch req.OffsetDate {
+			case sampleDayStart + 86400:
+				page.Messages = []tg.MessageClass{post(41, sampleDayStart)}
+			case sampleDayStart + 2*86400:
+				msg := post(42, sampleDayStart+86400)
+				msg.Media = &tg.MessageMediaPhoto{Photo: &tg.PhotoEmpty{ID: 99}}
+				page.Messages = []tg.MessageClass{msg}
+			case sampleDayStart + 3*86400:
+			default:
+				t.Fatalf("unexpected day offset %d", req.OffsetDate)
+			}
+		}
+		out.(*tg.MessagesMessagesBox).Messages = page
+		return nil
+	})
+	adjacent := opts
+	adjacent.To = adjacent.From
+	if fetched, err := fetch(t.Context(), adjacent, run); err != nil || fetched.Messages != 1 {
+		t.Fatalf("seed adjacent day = %+v, %v", fetched, err)
+	}
+
+	result, err := update(t.Context(), opts, run, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingDay := []string{opts.To}
+	checkUpdateWindows(t, result, missingDay, nil, missingDay)
+	report, err := archivedb.Coverage(t.Context(), opts.DB, scope)
+	if err != nil || len(report.Days) != 2 || report.Days[0].Status != "confirmed" || report.Days[1].Status != "need_check" ||
+		len(report.Interrupted) != 0 || len(report.Unfinished) != 0 || len(report.Observations) != 2 ||
+		!slices.ContainsFunc(report.Observations, func(o archivedb.CoverageObservation) bool {
+			return o.From == opts.To && o.Outcome == "saved"
+		}) {
+		t.Fatalf("coverage after incomplete update = %+v, %v", report, err)
+	}
+	view, err := archivedb.Show(t.Context(), opts.DB, channelID)
+	if err != nil || len(view.Messages) != 2 || view.Messages[0].ID != 41 || view.Messages[1].ID != 42 ||
+		view.Messages[1].Attachment == nil || view.Messages[1].Attachment.Status != "missing" ||
+		view.Messages[1].Attachment.MediaID != "99" {
+		t.Fatalf("archive after incomplete update = %+v, %v", view, err)
+	}
+
+	fetchOpts := opts
+	fetchOpts.From = opts.To
+	fetched, err := fetch(t.Context(), fetchOpts, run)
+	if err != nil || fetched.Messages != 1 || fetched.MissingFiles != 1 || fetched.UnsupportedFiles != 0 || fetched.StoredFiles != 0 {
+		t.Fatalf("fetch with PhotoEmpty = %+v, %v", fetched, err)
+	}
+
+	historyStarts = nil
+	opts.To = "2026-01-03"
+	result, err = update(t.Context(), opts, run, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkUpdateWindows(t, result, []string{missingDay[0], opts.To}, []string{opts.To}, missingDay)
+	if !slices.Equal(historyStarts, []int{sampleDayStart + 2*86400, sampleDayStart + 3*86400}) {
+		t.Fatalf("history starts after retry = %v", historyStarts)
+	}
+}
+
 func TestUpdateSevenDayGap(t *testing.T) {
 	opts := Options{DB: filepath.Join(t.TempDir(), "archive.sqlite"), Account: "default",
 		Channel: "@sample", From: "2026-01-01", To: "2026-01-09", Timezone: "UTC"}

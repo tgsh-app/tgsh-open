@@ -82,34 +82,39 @@ func updateResolved(ctx, commandCtx context.Context, api *tg.Client, channel *tg
 			return result, err
 		}
 	}
-	for _, window := range result.Planned {
+	result.Remaining = []archivedb.Window{}
+	for i, window := range result.Planned {
 		scope.Window = window
-		if err := updateWindow(ctx, commandCtx, api, channel, db, scope, username); err != nil {
+		published, err := updateWindow(ctx, commandCtx, api, channel, db, scope, username)
+		if err != nil {
+			result.Remaining = append(result.Remaining, result.Planned[i:]...)
 			return result, fmt.Errorf("archive update window %s: %w", window.From, err)
 		}
+		if published.HasUnavailableFiles() {
+			result.Remaining = append(result.Remaining, window)
+			continue
+		}
 		result.Completed = append(result.Completed, window)
-		result.Remaining = result.Remaining[1:]
 	}
 	return result, ctx.Err()
 }
 
 func updateWindow(ctx, commandCtx context.Context, api *tg.Client, channel *tg.InputPeerChannel,
-	db string, scope archivedb.CoverageOptions, username string) (err error) {
+	db string, scope archivedb.CoverageOptions, username string) (_ archivedb.ImportResult, err error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return archivedb.ImportResult{}, err
 	}
 	dates, err := parseDates(scope.From, scope.To, scope.Timezone)
 	if err != nil {
-		return err
+		return archivedb.ImportResult{}, err
 	}
 	stage, err := newStagedFetch()
 	if err != nil {
-		return err
+		return archivedb.ImportResult{}, err
 	}
 	defer func() { err = stage.cleanup(commandCtx, err) }()
 	if err := stage.read(ctx, api, channel, db, scope, username, dates); err != nil {
-		return err
+		return archivedb.ImportResult{}, err
 	}
-	_, err = stage.publish(ctx)
-	return err
+	return stage.publish(ctx)
 }

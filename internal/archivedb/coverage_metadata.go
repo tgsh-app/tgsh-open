@@ -141,6 +141,5 @@ func migrateCoverage(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, "PRAGMA user_version = 2")
-	return err
+	return nil
 }

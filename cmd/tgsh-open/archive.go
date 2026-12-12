@@ -17,10 +17,10 @@ import (
 
 func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
 	if len(args) == 0 {
-		return finish(errors.New("archive requires fetch, update, update-folder, import, coverage, export, show, search, context or extract"))
+		return finish(errors.New("archive requires fetch, backfill, update, update-folder, import, coverage, export, show, search, context or extract"))
 	}
 	switch args[0] {
-	case "fetch", "update":
+	case "fetch", "update", "backfill":
 		return runArchiveLive(ctx, args[0], args[1:], out, diagnostics)
 	case "update-folder":
 		return runArchiveUpdateFolder(ctx, args[1:], out, diagnostics)
@@ -165,6 +165,7 @@ func archiveWindowFlags(flags *flag.FlagSet, window *archivedb.Window) {
 
 func runArchiveLive(ctx context.Context, command string, args []string, out, diagnostics io.Writer) (int, error) {
 	var opts archivefetch.Options
+	var backfill archivefetch.BackfillOptions
 	flags := flag.NewFlagSet("archive "+command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&opts.DB, "db", "", "local archive SQLite file")
@@ -172,10 +173,25 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	flags.StringVar(&opts.Config, "config", "", "gotd/cli YAML configuration file")
 	flags.StringVar(&opts.Proxy, "proxy", os.Getenv("TG_PROXY"), "SOCKS5 proxy URL")
 	flags.StringVar(&opts.Channel, "channel", "", "public broadcast channel username")
-	flags.StringVar(&opts.From, "from", "", "first local date (YYYY-MM-DD)")
-	flags.StringVar(&opts.To, "to", "", "last local date (YYYY-MM-DD)")
-	flags.StringVar(&opts.Timezone, "timezone", "", "IANA time zone for date bounds")
-	flags.Func("expect-owner", "optional positive decimal user ID", func(value string) error {
+	if command == "backfill" {
+		flags.Func("channel-id", "expected positive decimal channel ID", func(value string) error {
+			id, err := archiveID(value, "--channel-id")
+			backfill.ChannelID = id
+			return err
+		})
+		flags.Func("message", "positive decimal message ID (repeatable)", func(value string) error {
+			id, err := archiveID(value, "--message")
+			if err == nil {
+				backfill.MessageIDs = append(backfill.MessageIDs, id)
+			}
+			return err
+		})
+	} else {
+		flags.StringVar(&opts.From, "from", "", "first local date (YYYY-MM-DD)")
+		flags.StringVar(&opts.To, "to", "", "last local date (YYYY-MM-DD)")
+		flags.StringVar(&opts.Timezone, "timezone", "", "IANA time zone for date bounds")
+	}
+	flags.Func("expect-owner", "positive decimal user ID (required for backfill)", func(value string) error {
 		if !inventory.ValidID(value) {
 			return errors.New("--expect-owner must be a positive decimal inventory ID")
 		}
@@ -195,10 +211,21 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
+	if command == "backfill" {
+		backfill.Options = opts
+		result, err := archivefetch.Backfill(ctx, backfill, diagnostics)
+		if result != nil {
+			err = errors.Join(err, inventory.WriteJSON(out, result))
+		}
+		return finish(err)
+	}
 	if command == "update" {
 		result, err := archivefetch.Update(ctx, opts, diagnostics)
 		if result != nil {
 			err = errors.Join(err, inventory.WriteJSON(out, result))
+			if err == nil && len(result.Remaining) > 0 {
+				return 2, nil
+			}
 		}
 		return finish(err)
 	}

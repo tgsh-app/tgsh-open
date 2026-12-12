@@ -17,7 +17,6 @@ import (
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
-	"github.com/gotd/td/tgerr"
 	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 )
 
@@ -66,11 +65,8 @@ func TestFetchPublication(t *testing.T) {
 				doc := &tg.Document{ID: 1, AccessHash: 2, Size: int64(len(payload)),
 					Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: "../paper.pdf"}}}
 				msg.Media = &tg.MessageMediaDocument{Document: doc}
-				switch scenario {
-				case "oversized attachment":
+				if scenario == "oversized attachment" {
 					doc.Size = archivedb.MaxAttachmentBytes + 1
-				case "unsupported media":
-					msg.Media = &tg.MessageMediaContact{}
 				}
 				page.Messages = []tg.MessageClass{msg}
 			case 2:
@@ -97,8 +93,6 @@ func TestFetchPublication(t *testing.T) {
 				t.Fatalf("unexpected test download request: %v", req)
 			}
 			switch scenario {
-			case "expired attachment":
-				return tgerr.New(400, "FILE_REFERENCE_EXPIRED")
 			case "short attachment":
 				out.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: payload[:2]}
 			case "cancel history":
@@ -165,9 +159,7 @@ func TestFetchPublication(t *testing.T) {
 		{"late failure", "synthetic connection failure", 1},
 		{"missing staged file", "staged attachment is unavailable", 1},
 		{"short attachment", "shorter than its advertised size", 1},
-		{"expired attachment", "FILE_REFERENCE_EXPIRED", 1},
 		{"oversized attachment", "exceeds 64 MiB", 0},
-		{"unsupported media", "unsupported media", 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			scenario = test.name
@@ -300,6 +292,7 @@ func TestLargestPhoto(t *testing.T) {
 	thumb, size := largestPhoto([]tg.PhotoSizeClass{
 		&tg.PhotoSize{Type: "m", W: 250, H: 250, Size: 512},
 		&tg.PhotoSizeProgressive{Type: "x", W: 500, H: 500, Sizes: []int{1024, 4096}},
+		&tg.PhotoSize{Type: "z", W: 600, H: 600},
 		&tg.PhotoStrippedSize{Type: "i"},
 		&tg.PhotoSize{Type: "s", W: 100, H: 100, Size: 256},
 	})

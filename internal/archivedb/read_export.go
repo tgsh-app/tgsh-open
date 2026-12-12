@@ -72,10 +72,14 @@ func Export(ctx context.Context, path string, channel int64, window Window) (Arc
 }
 
 func exportObservations(ctx context.Context, tx *sql.Tx, channel int64, bounds archivecalendar.Interval) ([]ExportObservation, error) {
+	columns, err := observationColumns(ctx, tx, "text")
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT message_id, digest, file_status = 'stored' AND NOT EXISTS (
 			SELECT 1 FROM blobs WHERE blobs.sha256 = message_observations.sha256
-		), `+observationColumns+`
+		), `+columns+`
 		FROM message_observations WHERE channel_id = ? AND date >= ? AND date < ?
 		ORDER BY message_id, `+observationOrder, channel, bounds.Start, bounds.End)
 	if err != nil {

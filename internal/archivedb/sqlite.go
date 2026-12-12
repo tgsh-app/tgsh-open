@@ -18,7 +18,7 @@ import (
 const (
 	applicationID = 0x54474152 // TGAR
 	legacyVersion = 1
-	schemaVersion = 2
+	schemaVersion = 3
 )
 
 const schema = `
@@ -61,6 +61,14 @@ CREATE TABLE message_observations (
     CHECK ((file_status = 'stored') = (sha256 IS NOT NULL)),
     PRIMARY KEY (channel_id, message_id, source DESC, digest)
 ) STRICT;
+`
+
+// Keep the original observation rows and their digests intact.
+const mediaSchema = `
+ALTER TABLE message_observations ADD COLUMN grouped_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE message_observations ADD COLUMN media_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE message_observations ADD COLUMN rendition TEXT NOT NULL DEFAULT '';
+ALTER TABLE message_observations ADD COLUMN unsupported_type TEXT NOT NULL DEFAULT '';
 `
 
 func openDB(path, mode string, immutable bool) (*sql.DB, error) {
@@ -107,7 +115,7 @@ func readSchemaVersion(ctx context.Context, db schemaReader) (int64, error) {
 	if app != applicationID {
 		return 0, errors.New("SQLite file does not belong to tgsh-open archive")
 	}
-	if version != legacyVersion && version != schemaVersion {
+	if version < legacyVersion || version > schemaVersion {
 		return 0, fmt.Errorf("unsupported tgsh-open archive schema version %d", version)
 	}
 	return version, nil
@@ -136,7 +144,7 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 	defer tx.Rollback()
 	if initialize {
 		identity := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, schemaVersion)
-		if _, err := tx.ExecContext(ctx, schema+coverageSchema+identity); err != nil {
+		if _, err := tx.ExecContext(ctx, schema+coverageSchema+mediaSchema+identity); err != nil {
 			return err
 		}
 	} else {
@@ -146,6 +154,12 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 		}
 		if mode == "rw" && version == legacyVersion {
 			if err := migrateCoverage(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if mode == "rw" && version < schemaVersion {
+			identity := fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)
+			if _, err := tx.ExecContext(ctx, mediaSchema+identity); err != nil {
 				return err
 			}
 		}

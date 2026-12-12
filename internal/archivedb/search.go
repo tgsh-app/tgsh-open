@@ -215,8 +215,12 @@ func matchSnippet(text string, first, last int) string {
 func describeHits(ctx context.Context, tx *sql.Tx, hits []SearchHit) error {
 	// Use all observations for the displayed metadata, including observations
 	// that did not satisfy the search filters. There is no need to reread text.
+	columns, err := observationColumns(ctx, tx, "''")
+	if err != nil {
+		return err
+	}
 	stmt, err := tx.PrepareContext(ctx, `
-		SELECT message_id, source, date, '', `+attachmentColumns+`
+		SELECT message_id, `+columns+`
 		FROM message_observations WHERE channel_id = ? AND message_id = ?
 		ORDER BY `+observationOrder)
 	if err != nil {

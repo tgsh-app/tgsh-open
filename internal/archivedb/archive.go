@@ -15,13 +15,18 @@ import (
 )
 
 type ImportResult struct {
-	ChannelID      int64  `json:"channel_id"`
-	Source         string `json:"source"`
-	Messages       int    `json:"messages"`
-	SkippedService int    `json:"skipped_service_messages"`
-	StoredFiles    int    `json:"stored_files"`
-	OmittedFiles   int    `json:"omitted_files"`
-	MissingFiles   int    `json:"missing_files"`
+	ChannelID        int64  `json:"channel_id"`
+	Source           string `json:"source"`
+	Messages         int    `json:"messages"`
+	SkippedService   int    `json:"skipped_service_messages"`
+	StoredFiles      int    `json:"stored_files"`
+	OmittedFiles     int    `json:"omitted_files"`
+	MissingFiles     int    `json:"missing_files"`
+	UnsupportedFiles int    `json:"unsupported_files,omitempty"`
+}
+
+func (r ImportResult) HasUnavailableFiles() bool {
+	return r.MissingFiles != 0 || r.UnsupportedFiles != 0
 }
 
 type Message struct {
@@ -37,6 +42,13 @@ type View struct {
 	ChannelID      int64           `json:"channel_id"`
 	ChannelSources []ChannelSource `json:"channel_sources"`
 	Messages       []Message       `json:"messages"`
+	Albums         []Album         `json:"albums,omitempty"`
+}
+
+type Album struct {
+	GroupedID    string  `json:"grouped_id"`
+	MessageIDs   []int64 `json:"message_ids"`
+	Completeness string  `json:"completeness"`
 }
 
 func Import(ctx context.Context, path, source, exportPath string) (ImportResult, error) {
@@ -127,18 +139,22 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 				return fmt.Errorf("messages row %d: duplicate message ID", i+1)
 			}
 			seen[id] = struct{}{}
-			data, err := readAttachment(root, observation.Attachment)
+			a := observation.Attachment
+			// A live staging row may explicitly report unavailable media.
+			// A file that disappears from staging still invalidates the run.
+			unavailable := a != nil && (a.Status == missing || a.Status == unsupported)
+			data, err := readAttachment(root, a)
 			if err != nil {
 				return fmt.Errorf("messages row %d: %w", i+1, err)
 			}
-			if a := observation.Attachment; live && a != nil && a.Status != stored {
+			if live && a != nil && a.Status != stored && !unavailable {
 				return fmt.Errorf("messages row %d: staged attachment is unavailable", i+1)
 			}
 			if err := writeMessage(ctx, tx, e.id, id, observation, data); err != nil {
 				return fmt.Errorf("store messages row %d: %w", i+1, err)
 			}
 			result.Messages++
-			if a := observation.Attachment; a != nil {
+			if a != nil {
 				switch a.Status {
 				case stored:
 					result.StoredFiles++
@@ -146,6 +162,8 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 					result.OmittedFiles++
 				case missing:
 					result.MissingFiles++
+				case unsupported:
+					result.UnsupportedFiles++
 				}
 			}
 		}
@@ -157,6 +175,9 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 			}
 		}
 		if live {
+			if result.HasUnavailableFiles() {
+				o.Outcome = "saved"
+			}
 			return finishFetch(ctx, tx, o.ID, o.Outcome)
 		}
 		if err := setSavedID(&o); err != nil {
@@ -191,8 +212,12 @@ func writeMessage(ctx context.Context, tx *sql.Tx, channel, id int64, o Observat
 		return err
 	}
 	var a Attachment
+	media := o.Media
 	if o.Attachment != nil {
 		a = *o.Attachment
+	}
+	if a.Status == unsupported {
+		media, a.Status = "", ""
 	}
 	if a.Status == stored {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO blobs(sha256, data)
@@ -202,10 +227,12 @@ func writeMessage(ctx context.Context, tx *sql.Tx, channel, id int64, o Observat
 	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO message_observations(channel_id, message_id, source, digest, date, text, media,
-			file_status, file_path, original_name, mime_type, size, width, height, sha256)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, '')) ON CONFLICT DO NOTHING`,
-		channel, id, o.Source, digest(normalized), o.Date, o.Text, o.Media,
-		a.Status, a.Path, a.OriginalName, a.MIMEType, a.Size, a.Width, a.Height, a.SHA256)
+			file_status, file_path, original_name, mime_type, size, width, height, sha256,
+			grouped_id, media_id, rendition, unsupported_type)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		channel, id, o.Source, digest(normalized), o.Date, o.Text, media,
+		a.Status, a.Path, a.OriginalName, a.MIMEType, a.Size, a.Width, a.Height, a.SHA256,
+		o.GroupedID, a.MediaID, a.Rendition, a.UnsupportedType)
 	return err
 }
 
@@ -223,8 +250,12 @@ func Show(ctx context.Context, path string, channel int64) (View, error) {
 		if len(view.ChannelSources) == 0 {
 			return errors.New("channel is not in the archive")
 		}
+		columns, err := observationColumns(ctx, tx, "text")
+		if err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT message_id, `+observationColumns+`
+			SELECT message_id, `+columns+`
 			FROM message_observations WHERE channel_id = ? ORDER BY message_id, `+observationOrder, channel)
 		if err != nil {
 			return err
@@ -235,7 +266,33 @@ func Show(ctx context.Context, path string, channel int64) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	view.Albums = observedAlbums(view.Messages)
 	return view, nil
+}
+
+// Message IDs give the order of the observed members. History reads and
+// imports can stop at window boundaries, so even a multi-item group is partial evidence.
+func observedAlbums(messages []Message) []Album {
+	var albums []Album
+	index := make(map[string]int)
+	for _, message := range messages {
+		for _, o := range message.Observations {
+			if o.GroupedID == "" {
+				continue
+			}
+			i, exists := index[o.GroupedID]
+			if !exists {
+				i = len(albums)
+				index[o.GroupedID] = i
+				albums = append(albums, Album{GroupedID: o.GroupedID, Completeness: "unknown"})
+			}
+			members := albums[i].MessageIDs
+			if len(members) == 0 || members[len(members)-1] != message.ID {
+				albums[i].MessageIDs = append(members, message.ID)
+			}
+		}
+	}
+	return albums
 }
 
 func readChannelSources(ctx context.Context, tx *sql.Tx, channel int64) ([]ChannelSource, error) {
@@ -263,7 +320,18 @@ const observationOrder = "source DESC, digest"
 
 const attachmentColumns = `media, file_status, file_path, original_name,
 	mime_type, size, width, height, coalesce(sha256, '')`
-const observationColumns = "source, date, text, " + attachmentColumns
+
+func observationColumns(ctx context.Context, tx *sql.Tx, textColumn string) (string, error) {
+	version, err := readSchemaVersion(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	media := "grouped_id, media_id, rendition, unsupported_type"
+	if version < schemaVersion {
+		media = "'', '', '', ''"
+	}
+	return "source, date, " + textColumn + ", " + attachmentColumns + ", " + media, nil
+}
 
 func readMessages(rows *sql.Rows) ([]Message, error) {
 	defer rows.Close()
@@ -293,8 +361,12 @@ func scanObservation(rows *sql.Rows, leading ...any) (Observation, error) {
 	var o Observation
 	var a Attachment
 	if err := rows.Scan(append(leading, &o.Source, &o.Date, &o.Text, &o.Media, &a.Status,
-		&a.Path, &a.OriginalName, &a.MIMEType, &a.Size, &a.Width, &a.Height, &a.SHA256)...); err != nil {
+		&a.Path, &a.OriginalName, &a.MIMEType, &a.Size, &a.Width, &a.Height, &a.SHA256,
+		&o.GroupedID, &a.MediaID, &a.Rendition, &a.UnsupportedType)...); err != nil {
 		return Observation{}, err
+	}
+	if a.UnsupportedType != "" {
+		o.Media, a.Status = unsupported, unsupported
 	}
 	if a.Status != "" {
 		a.Kind = o.Media

@@ -36,6 +36,18 @@ type FolderUpdateResult struct {
 }
 
 func (r FolderUpdateResult) Complete() bool {
+	if !r.snapshotComplete() {
+		return false
+	}
+	for _, source := range r.Results {
+		if source.Update != nil && len(source.Update.Remaining) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (r FolderUpdateResult) snapshotComplete() bool {
 	return r.Snapshot.Complete && r.Folder.Status == inventory.Complete
 }
 
@@ -106,7 +118,7 @@ func updateFolder(ctx context.Context, opts FolderOptions,
 			CoverageScope: archivedb.CoverageScope{Account: opts.Account, OwnerID: ownerID},
 			Profile:       view.Profile, FolderID: folder.ID,
 		}
-		observation := archivedb.FolderObservation{ObservedAt: view.ObservedAt, Complete: result.Complete()}
+		observation := archivedb.FolderObservation{ObservedAt: view.ObservedAt, Complete: result.snapshotComplete()}
 		change, err := archivedb.RecordFolderComposition(sessionCtx, opts.DB, scope, observation, members)
 		if err != nil {
 			return fmt.Errorf("record folder composition: %w", err)
@@ -232,6 +244,10 @@ func updateFolderSource(ctx, commandCtx context.Context, api *tg.Client, opts Op
 		username, diagnostics)
 	if err != nil {
 		return err
+	}
+	if len(source.Update.Remaining) > 0 {
+		source.Status, source.Reason = "incomplete", "unavailable_attachments"
+		return nil
 	}
 	source.Status, source.Reason = "up_to_date", ""
 	if len(source.Update.Completed) > 0 {

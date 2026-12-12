@@ -3,8 +3,11 @@ package archivedb
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -41,5 +44,54 @@ func TestExportLegacyArchive(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("offline reads changed legacy archive bytes: %v", err)
+	}
+}
+
+func TestExportV2KeysSurviveMediaMigration(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "v2.sqlite")
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	o := Observation{Source: gotd, Date: 123, Text: "Legacy"}
+	normalized, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(schema + coverageSchema +
+		fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = 2;", applicationID) + `
+		INSERT INTO channels VALUES (725);
+		INSERT INTO channel_sources VALUES (725, 'gotd', 'example', '', '', '');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO message_observations VALUES
+		(725, 42, 'gotd', ?, 123, 'Legacy', '', '', '', '', '', NULL, NULL, NULL, NULL)`, digest(normalized)); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	window := Window{From: "1970-01-01", To: "1970-01-01", Timezone: "UTC"}
+	before, err := Export(ctx, path, 725, window)
+	if err != nil || len(before.Observations) != 1 {
+		t.Fatalf("v2 export: %+v, %v", before, err)
+	}
+	input := writeFixture(t, filepath.Join(dir, "export.json"), `{"channel":"example","channel_id":725,"messages":[
+		{"id":42,"date":123,"text":"Legacy"},
+		{"id":43,"date":123,"text":"Album item","media":"photo","grouped_id":9007199254740993}
+	]}`)
+	if _, err := Import(ctx, path, gotd, input); err != nil {
+		t.Fatal(err)
+	}
+	after, err := Export(ctx, path, 725, window)
+	if err != nil || len(after.Observations) != 2 || !reflect.DeepEqual(before.Observations[0], after.Observations[0]) ||
+		after.Observations[1].GroupedID != "9007199254740993" {
+		t.Fatalf("v2 export after migration: %+v, %v", after, err)
+	}
+	if thread, err := ContextObservation(ctx, path, before.Observations[0].Key, 0, 0); err != nil || thread.Target.ID != 42 {
+		t.Fatalf("legacy key no longer resolves: %+v, %v", thread, err)
 	}
 }
