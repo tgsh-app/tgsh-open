@@ -25,7 +25,7 @@ The builder checks executable format and architecture on Linux. The runner label
 
 ## Run candidate CI manually
 
-When the workflow is available in the repository's default branch, open **Actions → Release candidates → Run workflow** and select the ref to test. Enable Actions in a fork to run it there. The workflow uses read-only repository access and requires no configured secrets. Linux runs `go test -mod=readonly ./...` and builds all four archives at the dispatched commit with `build-linux-amd64.sh`. Go setup and fetching modules require network access on the hosted runner. The builder uses the populated cache offline.
+When the workflow is available in the repository's default branch, open **Actions → Release candidates → Run workflow** and select the ref to test. Enable Actions in a fork to run it there. The workflow uses read-only repository access and requires no configured secrets. Linux runs `go test -mod=readonly ./...` and builds all four archives at the dispatched commit with `build-linux-amd64.sh`. Go setup and fetching modules require network access on the hosted runner. The builder uses the populated cache offline. Both Go setup steps and the builder use the exact candidate toolchain version, Go 1.26.8, from `scripts/release/go-version`. The development minimum in `go.mod` remains Go 1.26.0; it does not select the candidate toolchain.
 
 The archive and checksum pairs transfer through a run-scoped Actions artifact with one-day retention. Anyone with sufficient access to the run may be able to download it during that period. Each native job checks its matching archive from that artifact and reports the OS version, architecture, candidate version and archive SHA-256 in its log. The artifact contains packages built from public source and synthetic examples. The smoke check uses an isolated profile, temporary files and synthetic input. Hosted runners retain network access.
 
@@ -33,7 +33,7 @@ GitHub Releases remains closed pending a separate manual decision by the reposit
 
 ## Verify the exact archive locally
 
-Use the Go 1.26 toolchain and the source checkout for the candidate. Keep the builder's archive and `.sha256` file together. The same check as CI verifies the outer SHA-256 and the package's `SHA256SUMS`, checks that provenance matches the version and native target, verifies license coverage against the executable's Go build info, then stages and runs only the packaged executable. Go's standard library is sufficient; package checks need no module cache or downloads.
+Use the Go 1.26.8 toolchain and the source checkout for the candidate. Keep the builder's archive and `.sha256` file together. The same check as CI verifies the outer SHA-256 and the package's `SHA256SUMS`, checks that provenance matches the version and native target, verifies license coverage against the executable's Go build info, then stages and runs only the packaged executable. Go's standard library is sufficient; package checks need no module cache or downloads.
 
 On Linux x86-64, run the following from the source checkout after building or transferring the candidate. Set `archive` to the actual path. For macOS, use the same commands with the matching `darwin-arm64` or `darwin-amd64` archive.
 
@@ -230,7 +230,7 @@ The script first checks package and license coverage with `verify-package`, then
 
 ## Verify a prebuilt binary in development or CI
 
-Run the portable smoke check from a source checkout with Go 1.26 installed locally. It uses only the Go standard library and needs no Bash, SQLite CLI, Telegram account or network. Use a trusted `tgsh-open` binary that can run on the current OS and architecture. The OS temporary directory must be writable and on a local filesystem that supports file locking and hard links.
+Run the portable smoke check from a source checkout with Go 1.26.8 installed locally. It uses only the Go standard library and needs no Bash, SQLite CLI, Telegram account or network. Use a trusted `tgsh-open` binary that can run on the current OS and architecture. The OS temporary directory must be writable and on a local filesystem that supports file locking and hard links.
 
 ```text
 go run ./scripts/release/verify-binary.go -expected-version v0.1.0-rc.1 "path with spaces/tgsh-open"
@@ -283,7 +283,7 @@ For online commands that accept a proxy, use a `socks5://` or `socks5h://` URL w
 
 ## Build the candidate offline
 
-Use a full local checkout with clean tracked files on Linux, Git, Bash, GNU tar, gzip, GNU coreutils and findutils, and an installed Go 1.26.x toolchain on `PATH`. The Linux amd64 target also uses `readelf`. The build needs the module graph and dependency sources in the local Go module cache. Set `GOMODCACHE` explicitly if using a separate prewarmed cache. The builder disables Go downloads and uses `git archive` of the selected commit. Untracked files, Git metadata and checkout configuration stay outside the package. Go module replacements are rejected. All targets build with `CGO_ENABLED=0`. Windows and macOS cross-builds use the Linux Go toolchain and its standard library.
+Use a full local checkout with clean tracked files on Linux, Git, Bash, GNU tar, gzip, GNU coreutils and findutils, and an installed Go 1.26.8 toolchain on `PATH`. The Linux amd64 target also uses `readelf`. The build needs the module graph and dependency sources in the local Go module cache. Set `GOMODCACHE` explicitly if using a separate prewarmed cache. The builder requires the exact version in the selected commit's `scripts/release/go-version` and rejects other versions before module verification or compilation. It disables Go downloads and uses `git archive` of the selected commit. Untracked files, Git metadata and checkout configuration stay outside the package. Go module replacements are rejected. All targets build with `CGO_ENABLED=0`. Windows and macOS cross-builds use the Linux Go toolchain and its standard library.
 
 ```bash
 set -e
@@ -302,7 +302,22 @@ scripts/release/build-linux-amd64.sh "$revision" "$output/rc-windows" windows-am
 
 Pass an existing version tag such as `v0.1.0-rc.1` or `refs/tags/v0.1.0-rc.1` in place of the full commit ID. Tag names start with `v` and a digit, followed by ASCII letters, digits, dots, underscores, plus signs or hyphens. The selected tag is resolved to its commit and used for `--version`. A full commit ID gives `commit-<full ID>`. The selected revision must contain the same builder script as the checkout. Each invocation needs a fresh output directory under an existing parent directory.
 
-Rebuild with the same revision or tag, target, Go patch version and GNU tools, then compare the archives with `cmp`. Review the archive contents, including `PROVENANCE.txt`, `MODULES.tsv`, `LICENSES.sha256`, `licenses/` and the three files under `examples/`. The builder checks static ELF linkage for Linux, PE or Mach-O headers for cross targets, and embedded Go target settings and local build paths for every target. Run the package and native checks separately on the target OS.
+Rebuild with the same revision or tag, target, pinned Go toolchain and GNU tools, then compare the archives with `cmp`. The packaged Linux `verify-package` checker uses `-trimpath` and an empty linker build ID (`-ldflags=-buildid=`) to remove path-dependent build ID bytes. Its contents remain covered by `SHA256SUMS` and the outer archive checksum. Review the archive contents, including `PROVENANCE.txt`, `MODULES.tsv`, `LICENSES.sha256`, `licenses/` and the three files under `examples/`. The builder checks static ELF linkage for Linux, PE or Mach-O headers for cross targets, and embedded Go target settings and local build paths for every target. Run the package and native checks separately on the target OS.
+
+### Check final-package reproducibility
+
+This explicit integration test needs a clean checkout containing the test at the selected full commit, Go 1.26.8 and the same prewarmed module cache as the builder. It makes two clean local clones and uses different checkout and temporary paths. It builds all four targets twice, verifies each final archive's contents, checksums, provenance and license coverage, then compares the complete archives and adjacent checksum files byte for byte. It also checks that reported Go versions 1.26.0 and 1.26.9 fail at the version guard, with no module verification, compilation or output directory. It uses ordinary candidates and no publisher credentials. The eight builds are opt-in and add no work to ordinary `go test`.
+
+```bash
+set -euo pipefail
+revision=$(git rev-parse --verify HEAD)
+results=$(mktemp -d)
+export GOENV=off GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off
+bash scripts/release/test-candidate-reproducibility.sh "$revision" "$results/repro"
+cat "$results/repro/SHA256SUMS"
+```
+
+Packages and per-target logs remain under the result directory, including after a failure. Repeat with a new result directory for another run. Run the same full commit on two independent Linux machines with the pinned Go toolchain and matching GNU tools; compare their saved `SHA256SUMS` files with `cmp` and retain the archives as evidence. To check a genuinely different installed Go, put its `bin` directory first on `PATH` and invoke the builder with a fresh output path: it must fail with `Use the installed Go 1.26.8 toolchain` and create no output directory. Run the native checks described above separately for each target. This test creates no tag or release.
 
 ## Build a private publisher candidate
 
@@ -321,7 +336,7 @@ Use only synthetic values for this check. Availability with real publisher crede
 
 ### Verify the two builds offline
 
-On Linux amd64, use a clean checkout of the revision containing both builders, Go 1.26.x with a prewarmed module cache, and util-linux `script` for a pseudoterminal. Run in a network-disabled environment. The probes set an intentionally invalid `TG_PROXY` so a successful credential selection stops before a connection or session write. They generate a synthetic pair and share the same destination, which must stay absent.
+On Linux amd64, use a clean checkout of the revision containing both builders, Go 1.26.8 with a prewarmed module cache, and util-linux `script` for a pseudoterminal. Run in a network-disabled environment. The probes set an intentionally invalid `TG_PROXY` so a successful credential selection stops before a connection or session write. They generate a synthetic pair and share the same destination, which must stay absent.
 
 ```bash
 set -euo pipefail
