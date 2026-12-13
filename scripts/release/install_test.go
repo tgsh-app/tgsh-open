@@ -28,6 +28,9 @@ func TestInstallRelease(t *testing.T) {
 		t.Skip("no automated installer for this OS")
 	}
 	if _, err := exec.LookPath(shell); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Fatalf("Windows installer requires %s", shell)
+		}
 		t.Skipf("requires %s: %v", shell, err)
 	}
 

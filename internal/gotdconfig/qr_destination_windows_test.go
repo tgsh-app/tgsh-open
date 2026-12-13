@@ -9,7 +9,7 @@ import (
 )
 
 func TestQRDestinationWindowsACL(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "new", "account.yaml")
+	path := filepath.Join(t.TempDir(), "new private directory", "account with spaces.yaml")
 	target, err := reserveQRDestination(path, Account{AppID: syntheticQRApp.AppID, AppHash: syntheticQRApp.AppHash})
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +42,19 @@ func TestQRDestinationWindowsACL(t *testing.T) {
 		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
 			!user.User.Sid.Equals((*windows.SID)(unsafe.Pointer(&ace.SidStart))) {
 			t.Fatal("access entry does not belong to the current user")
+		}
+		// FILE_ALL_ACCESS after Windows maps the SDDL FA right to file rights.
+		const fileAllAccess = 0x001f01ff
+		if ace.Mask != fileAllAccess || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
+			t.Fatal("current user does not have effective full file access")
+		}
+		if file == target.path {
+			const inherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+			if ace.Header.AceFlags&inherit != inherit {
+				t.Fatal("private directory does not propagate its user-only ACL")
+			}
+		} else if ace.Header.AceFlags&windows.INHERITED_ACE == 0 {
+			t.Fatal("published file did not inherit the private directory ACL")
 		}
 	}
 }
