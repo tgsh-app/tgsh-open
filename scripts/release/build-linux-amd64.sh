@@ -138,8 +138,6 @@ toolchain=$(release_go env GOVERSION)
 goroot=$(release_go env GOROOT)
 sha256sum go.mod go.sum > "$work/source.sums"
 release_go mod verify
-release_go build -mod=readonly -trimpath -buildvcs=false "${target_flags[@]}" \
-    -ldflags "-X main.releaseVersion=$version" -o "$package/$executable" ./cmd/tgsh-open
 
 # Get module roots from the loaded packages. A standalone module lookup
 # can fail on an offline cache that has the sources but lacks .info files.
@@ -147,23 +145,6 @@ release_go list -deps -mod=readonly "${target_flags[@]}" -f \
     '{{with .Module}}{{if not .Main}}{{if .Replace}}=>{{else}}{{printf "%s\t%s\t%s" .Path .Version .Dir}}{{end}}{{end}}{{end}}' \
     ./cmd/tgsh-open | sed '/^$/d' | sort -u > "$work/module-dirs"
 sha256sum --check --strict "$work/source.sums"
-
-if [[ $goos == linux ]]; then
-    readelf -h -l -d "$package/$executable" > "$work/elf.txt"
-    grep -Eq 'Class:[[:space:]]+ELF64' "$work/elf.txt"
-    grep -Eq 'Machine:.*X86-64' "$work/elf.txt"
-    if grep -Eq '(^[[:space:]]*INTERP[[:space:]]|\(NEEDED\))' "$work/elf.txt"; then
-        fail 'The release executable must be static.'
-    fi
-else
-    offline_go GO111MODULE=off go build -trimpath -o "$work/artifact" ./scripts/release/internal/artifact
-    "$work/artifact" check-binary "$target" "$package/$executable"
-fi
-for private_path in "$repo" "$work" "$modcache" "$buildcache" "$goroot"; do
-    if grep -aFq -- "$private_path" "$package/$executable"; then
-        fail 'The executable contains a local source, toolchain or cache path.'
-    fi
-done
 
 for file in LICENSE docs/release/README.md docs/release/README.ru.md \
     docs/examples/archive-export/result.json docs/examples/archive-export/sample.txt \
@@ -175,25 +156,6 @@ cp -- docs/examples/archive-export/{result.json,sample.txt} scripts/release/lega
 if [[ $goos == linux ]]; then
     install -m 755 scripts/release/verify-linux-amd64.sh "$package/verify.sh"
 fi
-
-# Take the module inventory from the executable built for this exact target.
-release_go version -m "$package/$executable" > "$work/build-info"
-grep -Fxq -- $'\tbuild\tGOOS='"$goos" "$work/build-info" &&
-    grep -Fxq -- $'\tbuild\tGOARCH='"$goarch" "$work/build-info" &&
-    grep -Fxq -- $'\tbuild\tCGO_ENABLED=0' "$work/build-info" ||
-    fail 'The executable build settings do not match the selected target.'
-awk -F '\t' '
-    $2 == "=>" { invalid = 1 }
-    $2 == "dep" {
-        if ($3 == "" || $4 == "" || $5 !~ /^h1:/) invalid = 1
-        print $3 "\t" $4 "\t" $5
-    }
-    END { if (invalid) exit 1 }
-' "$work/build-info" | sort > "$package/MODULES.tsv"
-[[ -s $package/MODULES.tsv ]] || fail 'The executable has no module inventory.'
-cut -f 1,2 "$package/MODULES.tsv" > "$work/expected-modules"
-cut -f 1,2 "$work/module-dirs" | cmp -s -- - "$work/expected-modules" ||
-    fail 'The package dependency modules do not match the executable module inventory.'
 
 copy_notices() {
     local root=$1 target=$2 file relative name found=false
@@ -242,6 +204,68 @@ copy_notices "$goroot/src/vendor" "$go_notices/src/vendor"
 ) > "$go_notices/EMBEDDED-NOTICES.txt"
 [[ -s $go_notices/EMBEDDED-NOTICES.txt ]] || fail 'Go inline notices are missing.'
 
+# Anchor the exact notice paths and bytes in the executable's Go build settings.
+# SHA256SUMS alone cannot detect an omitted notice after its own regeneration.
+(
+    cd -- "$package"
+    find LICENSE licenses -type f -print0 | sort -z | xargs -0 sha256sum > LICENSES.sha256
+)
+license_digest=$(sha256sum "$package/LICENSES.sha256" | cut -d ' ' -f 1)
+# Go retains -tags with -trimpath, whereas it omits -ldflags from build info.
+# This reserved tag binds metadata only; no source file selects on it.
+release_flags=(-buildmode=exe "-tags=tgsh_licenses_sha256_$license_digest")
+if [[ $goos == windows ]]; then
+    release_flags=(-buildmode=exe "-tags=timetzdata,tgsh_licenses_sha256_$license_digest")
+fi
+release_go build -mod=readonly -trimpath -buildvcs=false "${release_flags[@]}" \
+    -ldflags "-X main.releaseVersion=$version" \
+    -o "$package/$executable" ./cmd/tgsh-open
+sha256sum --check --strict "$work/source.sums"
+
+if [[ $goos == linux ]]; then
+    readelf -h -l -d "$package/$executable" > "$work/elf.txt"
+    grep -Eq 'Class:[[:space:]]+ELF64' "$work/elf.txt"
+    grep -Eq 'Machine:.*X86-64' "$work/elf.txt"
+    if grep -Eq '(^[[:space:]]*INTERP[[:space:]]|\(NEEDED\))' "$work/elf.txt"; then
+        fail 'The release executable must be static.'
+    fi
+else
+    offline_go GO111MODULE=off go build -trimpath -o "$work/artifact" ./scripts/release/internal/artifact
+    "$work/artifact" check-binary "$target" "$package/$executable"
+fi
+for private_path in "$repo" "$work" "$modcache" "$buildcache" "$goroot"; do
+    if grep -aFq -- "$private_path" "$package/$executable"; then
+        fail 'The executable contains a local source, toolchain or cache path.'
+    fi
+done
+
+# Take the module inventory from the executable built for this exact target.
+release_go version -m "$package/$executable" > "$work/build-info"
+grep -Fxq -- $'\tbuild\tGOOS='"$goos" "$work/build-info" &&
+    grep -Fxq -- $'\tbuild\tGOARCH='"$goarch" "$work/build-info" &&
+    grep -Fxq -- $'\tbuild\tCGO_ENABLED=0' "$work/build-info" ||
+    fail 'The executable build settings do not match the selected target.'
+awk -F '\t' '
+    $2 == "=>" { invalid = 1 }
+    $2 == "dep" {
+        if ($3 == "" || $4 == "" || $5 !~ /^h1:/) invalid = 1
+        print $3 "\t" $4 "\t" $5
+    }
+    END { if (invalid) exit 1 }
+' "$work/build-info" | sort > "$package/MODULES.tsv"
+[[ -s $package/MODULES.tsv ]] || fail 'The executable has no module inventory.'
+cut -f 1,2 "$package/MODULES.tsv" > "$work/expected-modules"
+cut -f 1,2 "$work/module-dirs" | cmp -s -- - "$work/expected-modules" ||
+    fail 'The package dependency modules do not match the executable module inventory.'
+
+# This standard-library-only checker also works without a customer module cache.
+offline_go GO111MODULE=off go build -trimpath -o "$work/verify-package" ./scripts/release/verify-binary.go
+if [[ $goos == linux ]]; then
+    # The host checker above may be running on a different Linux architecture.
+    offline_go GO111MODULE=off GOOS="$goos" GOARCH="$goarch" GOAMD64=v1 go build -trimpath -buildmode=exe \
+        -o "$package/verify-package" ./scripts/release/verify-binary.go
+fi
+
 {
     printf 'source=https://github.com/tgsh-app/tgsh-open\ncommit=%s\n' "$commit"
     printf 'version=%s\n' "$version"
@@ -255,7 +279,7 @@ copy_notices "$goroot/src/vendor" "$go_notices/src/vendor"
         arm64) printf 'goarm64=v8.0\n' ;;
     esac
     printf 'cgo_enabled=0\nbuild_flags=-mod=readonly -trimpath -buildvcs=false'
-    printf ' %s' "${target_flags[@]}"
+    printf ' %s' "${release_flags[@]}"
     printf ' -ldflags "-X main.releaseVersion=%s"\n' "$version"
     if $private_publisher; then
         printf 'publisher_qr=enabled\n'
@@ -266,6 +290,7 @@ copy_notices "$goroot/src/vendor" "$go_notices/src/vendor"
     cd -- "$package"
     find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
+"$work/verify-package" -package-dir -target "$target" -expected-version "$version" "$package"
 if $private_publisher; then
     mkdir -- "$output"
     cp -R -- "$package/." "$output/"

@@ -8,6 +8,8 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"debug/buildinfo"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,11 +21,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -53,10 +58,13 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 	flags := flag.NewFlagSet("verify-binary", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	archive := flags.Bool("archive", false, "verify a candidate archive and its adjacent .sha256 file")
-	expectedVersion := flags.String("expected-version", "", "require this exact version from --version")
+	packageDir := flags.Bool("package-dir", false, "check an extracted package without running its executable")
+	packageOnly := flags.Bool("package-only", false, "check an archive without running its executable (requires -archive)")
+	target := flags.String("target", runtime.GOOS+"-"+runtime.GOARCH, "package target; foreign targets require -package-only or -package-dir")
+	expectedVersion := flags.String("expected-version", "", "require this exact package or CLI version")
 	timeout := flags.Duration("timeout", time.Minute, "time limit for the candidate checks")
 	flags.Usage = func() {
-		fmt.Fprintln(diagnostics, "Usage: verify-binary [options] BINARY (or -archive with ARCHIVE)")
+		fmt.Fprintln(diagnostics, "Usage: verify-binary [options] BINARY (or -archive ARCHIVE, or -package-dir DIRECTORY)")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -65,7 +73,9 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 		}
 		return 2
 	}
-	if flags.NArg() != 1 || flags.Arg(0) == "" || *timeout <= 0 {
+	if flags.NArg() != 1 || flags.Arg(0) == "" || *timeout <= 0 ||
+		(*archive && *packageDir) || (*packageOnly && !*archive) ||
+		(*target != runtime.GOOS+"-"+runtime.GOARCH && !*packageOnly && !*packageDir) {
 		flags.Usage()
 		return 2
 	}
@@ -73,6 +83,14 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 	path := flags.Arg(0)
 	version := *expectedVersion
 	var checksum string
+	if *packageDir {
+		if err := checkPackageDir(path, *target, version); err != nil {
+			fmt.Fprintln(diagnostics, "Package verification failed:", err)
+			return 1
+		}
+		fmt.Fprintf(out, "Package and license coverage verified for %s.\n", *target)
+		return 0
+	}
 	if *archive {
 		work, err := os.MkdirTemp("", "tgsh-open package ")
 		if err != nil {
@@ -80,15 +98,18 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 			return 1
 		}
 		defer os.RemoveAll(work)
-		target := runtime.GOOS + "-" + runtime.GOARCH
 		var binary string
-		binary, version, checksum, err = stageArchive(path, work, target, version)
+		binary, version, checksum, err = stageArchive(path, work, *target, version)
 		if err != nil {
 			fmt.Fprintln(diagnostics, "Package verification failed:", err)
 			return 1
 		}
 		path = binary
-		fmt.Fprintf(out, "Package verified for %s: %s  %s\n", target, checksum, filepath.Base(flags.Arg(0)))
+		fmt.Fprintf(out, "Package verified for %s: %s  %s\n", *target, checksum, filepath.Base(flags.Arg(0)))
+		fmt.Fprintln(out, "License coverage verified against executable build info.")
+		if *packageOnly {
+			return 0
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
@@ -145,10 +166,11 @@ func stageArchive(archivePath, work, target, expectedVersion string) (string, st
 
 	binary := filepath.Join(work, executable)
 	sums := make(map[string]string)
-	var manifest, provenance []byte
+	documents := make(map[string][]byte)
+	var documentBytes int
 	err = visitArchive(f, extension, func(name string, mode fs.FileMode, contents io.Reader) error {
 		name = strings.TrimSuffix(name, "/")
-		if !fs.ValidPath(name) || strings.ContainsAny(name, "\\\r\n") || (name != root && !strings.HasPrefix(name, root+"/")) {
+		if !fs.ValidPath(name) || strings.ContainsAny(name, "\\\t\r\n") || (name != root && !strings.HasPrefix(name, root+"/")) {
 			return fmt.Errorf("invalid package path %q", name)
 		}
 		if mode.IsDir() {
@@ -158,27 +180,15 @@ func stageArchive(archivePath, work, target, expectedVersion string) (string, st
 			return fmt.Errorf("nonregular package member %q", name)
 		}
 		name = strings.TrimPrefix(name, root+"/")
+		if len(sums) >= 10000 {
+			return errors.New("too many package members")
+		}
 		if _, ok := sums[name]; ok {
 			return fmt.Errorf("duplicate package member %q", name)
 		}
 
 		hash := sha256.New()
 		switch name {
-		case "PROVENANCE.txt", "SHA256SUMS":
-			const maxMetadata = 1 << 20
-			data, err := io.ReadAll(io.LimitReader(contents, maxMetadata+1))
-			if err != nil {
-				return err
-			}
-			if len(data) > maxMetadata {
-				return fmt.Errorf("oversized package member %q", name)
-			}
-			if name == "SHA256SUMS" {
-				manifest = data
-			} else {
-				provenance = data
-			}
-			hash.Write(data)
 		case executable:
 			if extension != ".zip" && mode.Perm()&0100 == 0 {
 				return errors.New("packaged executable has no owner execute bit")
@@ -187,12 +197,16 @@ func stageArchive(archivePath, work, target, expectedVersion string) (string, st
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(io.MultiWriter(hash, file), contents)
+			const maxExecutable = 1 << 30
+			n, err := io.Copy(io.MultiWriter(hash, file), io.LimitReader(contents, maxExecutable+1))
 			if err := errors.Join(err, file.Close()); err != nil {
 				return err
 			}
+			if n > maxExecutable {
+				return errors.New("oversized executable")
+			}
 		default:
-			if _, err := io.Copy(hash, contents); err != nil {
+			if err := readPackageDocument(name, contents, hash, documents, &documentBytes); err != nil {
 				return err
 			}
 		}
@@ -202,6 +216,89 @@ func stageArchive(archivePath, work, target, expectedVersion string) (string, st
 	if err != nil {
 		return "", "", "", err
 	}
+	if _, err := checkPackage(binary, sums, documents, target, version); err != nil {
+		return "", "", "", err
+	}
+	return binary, version, checksum, nil
+}
+
+// Only bounded metadata and license text are retained. Other members are streamed.
+func readPackageDocument(name string, contents io.Reader, hash io.Writer, documents map[string][]byte, total *int) error {
+	if name != "PROVENANCE.txt" && name != "SHA256SUMS" && name != "MODULES.tsv" &&
+		name != "LICENSES.sha256" && name != "LICENSE" && !strings.HasPrefix(name, "licenses/") {
+		const maxMember = 1 << 30
+		n, err := io.Copy(hash, io.LimitReader(contents, maxMember+1))
+		if n > maxMember {
+			return fmt.Errorf("oversized package member %q", name)
+		}
+		return err
+	}
+	const maxDocument = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(contents, maxDocument+1))
+	if err != nil {
+		return err
+	}
+	*total += len(data)
+	if len(data) > maxDocument || *total > 64<<20 {
+		return fmt.Errorf("oversized package documentation %q", name)
+	}
+	documents[name] = data
+	_, err = hash.Write(data)
+	return err
+}
+
+func checkPackageDir(root, target, version string) error {
+	executable, err := targetExecutable(target)
+	if err != nil {
+		return err
+	}
+	sums := make(map[string]string)
+	documents := make(map[string][]byte)
+	var total int
+	err = fs.WalkDir(os.DirFS(root), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if strings.ContainsAny(name, "\\\t\r\n") || !fs.ValidPath(name) || entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("invalid package path %q", name)
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !entry.Type().IsRegular() || len(sums) >= 10000 {
+			return fmt.Errorf("invalid package member %q", name)
+		}
+		file, err := os.Open(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			return err
+		}
+		hash := sha256.New()
+		err = readPackageDocument(name, file, hash, documents, &total)
+		if err := errors.Join(err, file.Close()); err != nil {
+			return err
+		}
+		sums[name] = hex.EncodeToString(hash.Sum(nil))
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	_, err = checkPackage(filepath.Join(root, executable), sums, documents, target, version)
+	return err
+}
+
+func targetExecutable(target string) (string, error) {
+	switch target {
+	case "linux-amd64", "darwin-amd64", "darwin-arm64":
+		return "tgsh-open", nil
+	case "windows-amd64":
+		return "tgsh-open.exe", nil
+	default:
+		return "", fmt.Errorf("unsupported package target %q", target)
+	}
+}
+
+func checkPackage(binary string, sums map[string]string, documents map[string][]byte, target, version string) (string, error) {
 	delete(sums, "SHA256SUMS")
 	names := make([]string, 0, len(sums))
 	for name := range sums {
@@ -212,40 +309,190 @@ func stageArchive(archivePath, work, target, expectedVersion string) (string, st
 	for _, name := range names {
 		fmt.Fprintf(&actual, "%s  ./%s\n", sums[name], name)
 	}
-	if !bytes.Equal(manifest, actual.Bytes()) {
-		return "", "", "", errors.New("package contents do not match SHA256SUMS")
+	if !bytes.Equal(documents["SHA256SUMS"], actual.Bytes()) {
+		return "", errors.New("package contents do not match SHA256SUMS")
 	}
 
 	fields := make(map[string]string)
-	for line := range strings.SplitSeq(string(provenance), "\n") {
+	for line := range strings.SplitSeq(string(documents["PROVENANCE.txt"]), "\n") {
 		key, value, ok := strings.Cut(line, "=")
 		if ok {
 			if _, exists := fields[key]; exists {
-				return "", "", "", fmt.Errorf("duplicate provenance field %q", key)
+				return "", fmt.Errorf("duplicate provenance field %q", key)
 			}
 			fields[key] = value
 		}
 	}
 	commit := fields["commit"]
 	if _, err := hex.DecodeString(commit); err != nil || (len(commit) != 40 && len(commit) != 64) {
-		return "", "", "", errors.New("invalid provenance commit")
+		return "", errors.New("invalid provenance commit")
+	}
+	if version == "" {
+		version = fields["version"]
 	}
 	recordedVersion := "commit-" + commit
 	if !strings.HasPrefix(version, "commit-") {
 		recordedVersion = fields["tag"]
 	}
-	if fields["source"] == "" || fields["version"] != version ||
+	if version == "" || fields["source"] == "" || fields["version"] != version || fields["cgo_enabled"] != "0" ||
 		fields["goos"]+"-"+fields["goarch"] != target ||
 		version != recordedVersion {
-		return "", "", "", errors.New("provenance does not match the candidate version and target")
+		return "", errors.New("provenance does not match the candidate version and target")
 	}
-	goLicenseDir := "licenses/go/" + fields["toolchain"]
-	for _, name := range []string{executable, "LICENSE", "MODULES.tsv", goLicenseDir + "/LICENSE", goLicenseDir + "/PATENTS"} {
+	for _, name := range []string{filepath.Base(binary), "LICENSE", "MODULES.tsv", "LICENSES.sha256"} {
 		if _, ok := sums[name]; !ok {
-			return "", "", "", fmt.Errorf("missing package member %q", name)
+			return "", fmt.Errorf("missing package member %q", name)
 		}
 	}
-	return binary, version, checksum, nil
+	info, err := buildinfo.ReadFile(binary)
+	if err != nil {
+		return "", fmt.Errorf("read executable build info: %w", err)
+	}
+	if err := checkLicenseCoverage(info, documents, target, fields["toolchain"]); err != nil {
+		return "", err
+	}
+	return version, nil
+}
+
+var (
+	modulePathPattern    = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+$`)
+	moduleVersionPattern = regexp.MustCompile(`^v[0-9][A-Za-z0-9.+-]*$`)
+	toolchainPattern     = regexp.MustCompile(`^go1\.26\.[0-9]+$`)
+	noticeNamePattern    = regexp.MustCompile(`(?i)^(licen[cs]es?|copying|copyright|notice|patents|unlicense|authors|contributors|legal)([._-].*)?$`)
+	licenseNamePattern   = regexp.MustCompile(`(?i)^(licen[cs]es?|copying|copyright|unlicense)([._-].*)?$`)
+)
+
+func textDocument(name string, data []byte) error {
+	if len(bytes.TrimSpace(data)) == 0 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return fmt.Errorf("missing, empty or nontext license document %q", name)
+	}
+	return nil
+}
+
+func checkLicenseCoverage(info *debug.BuildInfo, documents map[string][]byte, target, toolchain string) error {
+	if !toolchainPattern.MatchString(toolchain) || info.GoVersion != toolchain {
+		return errors.New("executable toolchain does not match provenance")
+	}
+	settings := make(map[string]string)
+	for _, setting := range info.Settings {
+		if _, exists := settings[setting.Key]; exists {
+			return fmt.Errorf("duplicate executable build setting %q", setting.Key)
+		}
+		settings[setting.Key] = setting.Value
+	}
+	if settings["GOOS"]+"-"+settings["GOARCH"] != target || settings["CGO_ENABLED"] != "0" {
+		return errors.New("executable build settings do not match the package target")
+	}
+	// This anchor survives regeneration of both checksum files. Authenticity still
+	// depends on obtaining the executable/archive checksum from a trusted source.
+	manifest := documents["LICENSES.sha256"]
+	digest := fmt.Sprintf("%x", sha256.Sum256(manifest))
+	var anchors []string
+	for _, tag := range strings.Split(settings["-tags"], ",") {
+		if value, ok := strings.CutPrefix(tag, "tgsh_licenses_sha256_"); ok {
+			anchors = append(anchors, value)
+		}
+	}
+	if len(anchors) != 1 || anchors[0] != digest {
+		return errors.New("license manifest does not match executable build info")
+	}
+
+	modules := make(map[string]bool)
+	paths := make(map[string]bool)
+	var inventory []string
+	for _, dep := range info.Deps {
+		if dep.Replace != nil || !modulePathPattern.MatchString(dep.Path) || !fs.ValidPath(dep.Path) ||
+			!moduleVersionPattern.MatchString(dep.Version) || !strings.HasPrefix(dep.Sum, "h1:") {
+			return errors.New("invalid or replaced executable dependency")
+		}
+		sum, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(dep.Sum, "h1:"))
+		if err != nil || len(sum) != sha256.Size {
+			return fmt.Errorf("invalid executable module checksum for %q", dep.Path)
+		}
+		if paths[dep.Path] {
+			return fmt.Errorf("duplicate executable module %q", dep.Path)
+		}
+		paths[dep.Path] = true
+		modules[dep.Path+"@"+dep.Version] = false
+		inventory = append(inventory, dep.Path+"\t"+dep.Version+"\t"+dep.Sum+"\n")
+	}
+	slices.Sort(inventory)
+	if len(inventory) == 0 || string(documents["MODULES.tsv"]) != strings.Join(inventory, "") {
+		return errors.New("MODULES.tsv does not match executable dependencies")
+	}
+	if err := textDocument("LICENSE", documents["LICENSE"]); err != nil {
+		return err
+	}
+
+	goRoot := "licenses/go/" + toolchain + "/"
+	for _, name := range []string{"LICENSE", "PATENTS", "EMBEDDED-NOTICES.txt"} {
+		if err := textDocument(goRoot+name, documents[goRoot+name]); err != nil {
+			return err
+		}
+	}
+	embedded := string(documents[goRoot+"EMBEDDED-NOTICES.txt"])
+	for _, marker := range []string{"Cephes Math Library Release", "Sun Microsystems", "The fiat-crypto Authors"} {
+		if !strings.Contains(embedded, marker) {
+			return fmt.Errorf("Go embedded notices are missing %q", marker)
+		}
+	}
+	names := []string{"LICENSE"}
+	vendorLicense := false
+	for name, data := range documents {
+		if !strings.HasPrefix(name, "licenses/") {
+			continue
+		}
+		if err := textDocument(name, data); err != nil {
+			return err
+		}
+		names = append(names, name)
+		switch {
+		case strings.HasPrefix(name, "licenses/modules/"):
+			relative := strings.TrimPrefix(name, "licenses/modules/")
+			modulePath, versionAndFile, ok := strings.Cut(relative, "@")
+			version, document, hasFile := strings.Cut(versionAndFile, "/")
+			key := modulePath + "@" + version
+			if _, exists := modules[key]; !ok || !hasFile || !exists || !noticeDocument(document) {
+				return fmt.Errorf("unexpected module license document %q", name)
+			}
+			modules[key] = modules[key] || primaryLicense(document)
+		case strings.HasPrefix(name, goRoot+"src/vendor/"):
+			document := strings.TrimPrefix(name, goRoot+"src/vendor/")
+			if !noticeDocument(document) {
+				return fmt.Errorf("unexpected Go vendor document %q", name)
+			}
+			vendorLicense = vendorLicense || primaryLicense(document)
+		case name == goRoot+"LICENSE", name == goRoot+"PATENTS", name == goRoot+"EMBEDDED-NOTICES.txt":
+		default:
+			return fmt.Errorf("unexpected license document %q", name)
+		}
+	}
+	for module, covered := range modules {
+		if !covered {
+			return fmt.Errorf("missing primary license document for %s", module)
+		}
+	}
+	if !vendorLicense {
+		return errors.New("missing Go vendor license documents")
+	}
+	slices.Sort(names)
+	var actual strings.Builder
+	for _, name := range names {
+		fmt.Fprintf(&actual, "%x  %s\n", sha256.Sum256(documents[name]), name)
+	}
+	if actual.String() != string(manifest) {
+		return errors.New("license documents do not match LICENSES.sha256 (missing, renamed or changed document)")
+	}
+	return nil
+}
+
+func noticeDocument(name string) bool {
+	return !strings.HasSuffix(strings.ToLower(name), ".go") &&
+		(noticeNamePattern.MatchString(filepath.Base(name)) || strings.Contains("/"+strings.ToLower(name), "/licenses/"))
+}
+
+func primaryLicense(name string) bool {
+	return licenseNamePattern.MatchString(filepath.Base(name)) || strings.Contains("/"+strings.ToLower(name), "/licenses/")
 }
 
 func visitArchive(file *os.File, extension string, visit func(string, fs.FileMode, io.Reader) error) error {
