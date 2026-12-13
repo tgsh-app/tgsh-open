@@ -133,8 +133,10 @@ release_go() {
 }
 
 cd -- "$source"
+required_go=$(< scripts/release/go-version)
+[[ $required_go =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Invalid candidate Go version pin.'
 toolchain=$(release_go env GOVERSION)
-[[ $toolchain =~ ^go1\.26\.[0-9]+$ ]] || fail 'Use an installed Go 1.26.x toolchain.'
+[[ $toolchain == "go$required_go" ]] || fail "Use the installed Go $required_go toolchain (found $toolchain)."
 goroot=$(release_go env GOROOT)
 sha256sum go.mod go.sum > "$work/source.sums"
 release_go mod verify
@@ -262,8 +264,10 @@ cut -f 1,2 "$work/module-dirs" | cmp -s -- - "$work/expected-modules" ||
 offline_go GO111MODULE=off go build -trimpath -o "$work/verify-package" ./scripts/release/verify-binary.go
 if [[ $goos == linux ]]; then
     # The host checker above may be running on a different Linux architecture.
+    # A single-file GOPATH build can retain its temporary source path in build IDs.
+    # Only the packaged checker needs this; package hashes still cover its bytes.
     offline_go GO111MODULE=off GOOS="$goos" GOARCH="$goarch" GOAMD64=v1 go build -trimpath -buildmode=exe \
-        -o "$package/verify-package" ./scripts/release/verify-binary.go
+        -ldflags=-buildid= -o "$package/verify-package" ./scripts/release/verify-binary.go
 fi
 
 {
