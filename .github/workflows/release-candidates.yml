@@ -40,6 +40,14 @@ jobs:
           for target in linux-amd64 windows-amd64 darwin-arm64 darwin-amd64; do
             scripts/release/build-linux-amd64.sh "$GITHUB_SHA" "$RUNNER_TEMP/candidates/$target" "$target"
           done
+      - name: Build Windows installer baseline offline
+        shell: bash
+        run: |
+          # A local tag gives the same source a distinct embedded version.
+          # It is never pushed and does not create a release.
+          baseline="v0.0.0-ci-$GITHUB_SHA"
+          git -c tag.gpgSign=false tag -- "$baseline" "$GITHUB_SHA"
+          scripts/release/build-linux-amd64.sh "$baseline" "$RUNNER_TEMP/candidates/windows-amd64-baseline" windows-amd64
       - name: Transfer candidates within this run
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -54,7 +62,7 @@ jobs:
     name: Native smoke / ${{ matrix.runner }} / ${{ matrix.target }}
     needs: build
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.target == 'windows-amd64' && 45 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +87,7 @@ jobs:
       GO111MODULE: 'off'
       GOPROXY: 'off'
       GOSUMDB: 'off'
+      GOFLAGS: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,3 +120,33 @@ jobs:
           version="commit-$GITHUB_SHA"
           go run ./scripts/release/verify-binary.go -archive -expected-version "$version" \
             "candidates/$TARGET/tgsh-open-$version-$TARGET.$EXTENSION"
+      - name: Download modules for native Windows tests
+        if: matrix.target == 'windows-amd64'
+        shell: pwsh
+        env:
+          GO111MODULE: 'on'
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          GOAUTH: 'off'
+          GOVCS: '*:off'
+          # Keep module download and offline tests on the same runner-local cache.
+          GOCACHE: ${{ runner.temp }}/native-go-build-cache
+          GOMODCACHE: ${{ runner.temp }}/native-go-mod-cache
+        run: |
+          go mod download
+          if ($LASTEXITCODE -ne 0) { throw 'Windows module download failed.' }
+      - name: Require Windows ACL and installer tests
+        if: matrix.target == 'windows-amd64'
+        shell: pwsh
+        env:
+          GO111MODULE: 'on'
+          GOAUTH: 'off'
+          GOVCS: '*:off'
+          GOCACHE: ${{ runner.temp }}/native-go-build-cache
+          GOMODCACHE: ${{ runner.temp }}/native-go-mod-cache
+          GOMAXPROCS: '2'
+          GOGC: '50'
+          TGSH_WINDOWS_CANDIDATES: ${{ github.workspace }}/candidates
+          TGSH_WINDOWS_VERSION: commit-${{ github.sha }}
+          TGSH_WINDOWS_BASELINE_VERSION: v0.0.0-ci-${{ github.sha }}
+        run: ./scripts/ci/windows-native.ps1
