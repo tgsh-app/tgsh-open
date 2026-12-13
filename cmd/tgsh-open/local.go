@@ -6,33 +6,27 @@ import (
 	"flag"
 	"io"
 	"os"
-	"runtime/debug"
 
 	"github.com/tgsh-app/tgsh-open"
+	"github.com/tgsh-app/tgsh-open/internal/appversion"
 	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 )
 
 // releaseVersion is set by the linker for a release build.
 var releaseVersion string
 
+func init() {
+	// Keep compatibility with existing -X main.releaseVersion builds.
+	appversion.Release = releaseVersion
+}
+
 func runVersion(args []string, out io.Writer) (int, error) {
 	if len(args) != 0 {
 		return finish(errors.New("run tgsh-open --version without additional arguments"))
 	}
-	info, _ := debug.ReadBuildInfo()
 	return finish(inventory.WriteJSON(out, struct {
 		Version string `json:"version"`
-	}{buildVersion(info)}))
-}
-
-func buildVersion(info *debug.BuildInfo) string {
-	if releaseVersion != "" {
-		return releaseVersion
-	}
-	if info != nil && info.Main.Version != "" && info.Main.Version != "(devel)" {
-		return info.Main.Version
-	}
-	return "dev"
+	}{appversion.Current()}))
 }
 
 type doctorReport struct {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -53,8 +54,11 @@ func TestQRLoginPersistsCompatibleSession(t *testing.T) {
 				t.Setenv("APP_ID", "")
 				storedHash = ""
 			}
+			var loginDevice telegram.DeviceConfig
 			owner, err := qrLogin(t.Context(), path, tc.expected, tc.proxy, creds, nil,
 				func(ctx context.Context, got QRCredentials, settings telegram.Options, _ qrDisplay) (*tg.AuthAuthorization, error) {
+					assertCurrentDevice(t, settings.Device)
+					loginDevice = settings.Device
 					deadline, ok := ctx.Deadline()
 					if !ok || time.Until(deadline) > QRLoginTimeout || got != creds {
 						t.Fatal("login was not bounded or did not receive supplied credentials")
@@ -92,6 +96,33 @@ func TestQRLoginPersistsCompatibleSession(t *testing.T) {
 			if report := Connect(t.Context(), ConnectOptions{Account: "default", Config: path, ExpectedOwner: owner}); report.Status != "online_required" {
 				t.Fatalf("generated session failed connect preflight: %+v", report)
 			}
+			before, err := os.ReadFile(sessionPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report := connect(t.Context(), ConnectOptions{Account: "default", Config: path, ExpectedOwner: owner, Online: true},
+				func(ctx context.Context, id int, hash string, settings telegram.Options, check identityCheck) error {
+					assertCurrentDevice(t, settings.Device)
+					if id != creds.AppID || hash != storedHash || !reflect.DeepEqual(settings.Device, loginDevice) {
+						t.Fatal("saved session changed credentials or device identity")
+					}
+					return check(ctx, &fakeConnectUser{user: &tg.User{ID: 101}})
+				})
+			if report.Status != "verified" || report.OwnerUserID != owner {
+				t.Fatalf("saved session connect = %+v", report)
+			}
+			// Construct both existing-session clients without Run: no dial or login.
+			for _, newClient := range []func(context.Context, string, string, string, ...telegram.Middleware) (*telegram.Client, error){
+				NewClient, NewClientWithoutTimedResends,
+			} {
+				if client, err := newClient(t.Context(), path, "default", tc.proxy); err != nil || client == nil {
+					t.Fatalf("open saved session: %v", err)
+				}
+			}
+			after, err := os.ReadFile(sessionPath)
+			if err != nil || string(after) != string(before) {
+				t.Fatal("opening the saved session changed its file")
+			}
 			if runtime.GOOS != "windows" {
 				for name, mode := range map[string]os.FileMode{filepath.Dir(path): 0700, path: 0600, sessionPath: 0600} {
 					info, err := os.Stat(name)
@@ -101,6 +132,60 @@ func TestQRLoginPersistsCompatibleSession(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestQRLoginCancellationAndRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new", "account.yaml")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if owner, err := qrLogin(ctx, path, "101", "", syntheticQRApp, nil,
+		func(context.Context, QRCredentials, telegram.Options, qrDisplay) (*tg.AuthAuthorization, error) {
+			t.Fatal("started QR login with an already canceled context")
+			return nil, nil
+		}); owner != "" || !errors.Is(err, errQRInterrupted) {
+		t.Fatalf("canceled preflight: owner = %q, error = %v", owner, err)
+	}
+	var firstDevice telegram.DeviceConfig
+	for attempt := range 2 {
+		ctx, cancel := context.WithCancel(t.Context())
+		runs := 0
+		owner, err := qrLogin(ctx, path, "101", "", syntheticQRApp, nil,
+			func(ctx context.Context, creds QRCredentials, settings telegram.Options, _ qrDisplay) (*tg.AuthAuthorization, error) {
+				runs++
+				assertCurrentDevice(t, settings.Device)
+				if creds != syntheticQRApp {
+					t.Fatal("retry changed the explicitly supplied credentials")
+				}
+				if _, err := (&session.Loader{Storage: settings.SessionStorage}).Load(ctx); !errors.Is(err, session.ErrNotFound) {
+					t.Fatal("retry inherited authorization storage from a canceled login")
+				}
+				storeSyntheticQRSession(t, ctx, settings.SessionStorage)
+				if attempt == 0 {
+					firstDevice = settings.Device
+					cancel()
+				} else if !reflect.DeepEqual(settings.Device, firstDevice) {
+					t.Fatal("QR retry changed device identity")
+				}
+				return &tg.AuthAuthorization{User: &tg.User{ID: 101}}, nil
+			})
+		cancel()
+		if runs != 1 {
+			t.Fatalf("attempt %d started %d clients", attempt, runs)
+		}
+		if attempt == 0 {
+			if owner != "" || !errors.Is(err, errQRInterrupted) {
+				t.Fatalf("canceled login: owner = %q, error = %v", owner, err)
+			}
+			if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("canceled login left a destination directory")
+			}
+		} else if owner != "101" || err != nil {
+			t.Fatalf("retried login: owner = %q, error = %v", owner, err)
+		}
+	}
+	if status := CheckLocal(t.Context(), path, "default"); status != LocalReady {
+		t.Fatalf("retried session failed local checks: %s", status)
 	}
 }
 

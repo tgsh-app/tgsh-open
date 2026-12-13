@@ -6,52 +6,37 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"testing"
 
 	"github.com/gotd/td/crypto"
 	"github.com/gotd/td/session"
+	"github.com/tgsh-app/tgsh-open/internal/appversion"
 	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 )
 
 func TestVersion(t *testing.T) {
-	for _, moduleVersion := range []string{"", "(devel)", "v1.2.3"} {
-		want := "dev"
-		if moduleVersion == "v1.2.3" {
-			want = moduleVersion
-		}
-		info := &debug.BuildInfo{Main: debug.Module{Version: moduleVersion}}
-		if got := buildVersion(info); got != want {
-			t.Errorf("build version for %q = %q, want %q", moduleVersion, got, want)
-		}
-	}
-	if got := buildVersion(nil); got != "dev" {
-		t.Errorf("build version without build info = %q", got)
+	if appversion.Release != releaseVersion {
+		t.Fatal("linker version was not passed to the shared version source")
 	}
 	var out, diagnostics bytes.Buffer
 	code, err := run(t.Context(), []string{"--version"}, &out, &diagnostics)
 	var report map[string]string
 	if code != 0 || err != nil || diagnostics.Len() != 0 ||
-		json.Unmarshal(out.Bytes(), &report) != nil || len(report) != 1 || report["version"] == "" {
+		json.Unmarshal(out.Bytes(), &report) != nil || len(report) != 1 || report["version"] != appversion.Current() {
 		t.Fatalf("version = (%d, %v), output %q, diagnostics %q", code, err, &out, &diagnostics)
 	}
 }
 
 func TestReleaseVersionOverridesBuildInfo(t *testing.T) {
-	previous := releaseVersion
-	t.Cleanup(func() { releaseVersion = previous })
-	releaseVersion = "v1.2.3-rc.1"
-
-	info := &debug.BuildInfo{Main: debug.Module{Version: "v1.2.2"}}
-	if got := buildVersion(info); got != releaseVersion {
-		t.Fatalf("build version = %q, want %q", got, releaseVersion)
-	}
+	previous := appversion.Release
+	t.Cleanup(func() { appversion.Release = previous })
+	appversion.Release = "v1.2.3-rc.1"
 	var out, diagnostics bytes.Buffer
 	code, err := run(t.Context(), []string{"--version"}, &out, &diagnostics)
 	var report map[string]string
 	if code != 0 || err != nil || diagnostics.Len() != 0 ||
-		json.Unmarshal(out.Bytes(), &report) != nil || len(report) != 1 || report["version"] != releaseVersion {
+		json.Unmarshal(out.Bytes(), &report) != nil || len(report) != 1 || report["version"] != appversion.Release {
 		t.Fatalf("release version = (%d, %v), output %q, diagnostics %q", code, err, &out, &diagnostics)
 	}
 }
