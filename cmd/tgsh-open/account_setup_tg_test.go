@@ -89,6 +89,9 @@ func checkSetupTG(t *testing.T, ctx context.Context, deps setupTGDependencies, s
 			t.Fatalf("report disclosed %q", secret)
 		}
 	}
+	if strings.Contains(out.String(), telegramConnectionNotice) || strings.Contains(out.String(), externalLoginNotice) {
+		t.Fatal("connection disclosure leaked into the JSON report")
+	}
 	return report
 }
 
@@ -324,6 +327,26 @@ func TestSetupTGEnvironment(t *testing.T) {
 	}
 }
 
+func TestSetupTGRedirectedDiagnostics(t *testing.T) {
+	t.Setenv("APP_ID", "")
+	t.Setenv("APP_HASH", "")
+	path := setupTGTestConfig(t, "keychain: false\napp_id: 41\n")
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var buffer bytes.Buffer
+	for _, diagnostics := range []io.Writer{&buffer, file} {
+		checkSetupTG(t, t.Context(), setupTGTestDependencies(t), nil, diagnostics, "terminal_required",
+			"--account=default", "--config", path, "--tg", filepath.Join(t.TempDir(), "tg"), "--login")
+	}
+	info, err := file.Stat()
+	if err != nil || info.Size() != 0 || buffer.Len() != 0 {
+		t.Fatal("redirected setup received a connection disclosure")
+	}
+}
+
 func TestSetupTGRechecksBeforeLaunch(t *testing.T) {
 	for _, change := range []string{"config", "session", "cancel", "lock"} {
 		t.Run(change, func(t *testing.T) {
@@ -478,6 +501,10 @@ func TestSetupTGOfflineChild(t *testing.T) {
 			calls := 0
 			deps.login = func(ctx context.Context, executable string, args []string, stdin, terminal *os.File) error {
 				calls++
+				before, err := os.ReadFile(terminal.Name())
+				if err != nil || string(before) != telegramConnectionNotice+externalLoginNotice {
+					t.Fatal("missing bilingual disclosure before external tg starts")
+				}
 				return setupTGChild(ctx, executable, args, stdin, terminal)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -516,7 +543,7 @@ func TestSetupTGOfflineChild(t *testing.T) {
 				t.Fatalf("child arguments %q, error %v", captured, err)
 			}
 			diagnostics, err := os.ReadFile(terminal.Name())
-			if err != nil || string(diagnostics) != "synthetic QR/2FA terminal output\n" {
+			if err != nil || string(diagnostics) != telegramConnectionNotice+externalLoginNotice+"synthetic QR/2FA terminal output\n" {
 				t.Fatalf("child terminal output %q, error %v", diagnostics, err)
 			}
 			afterConfig, err := os.ReadFile(path)

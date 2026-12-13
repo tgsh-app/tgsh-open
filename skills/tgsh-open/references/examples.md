@@ -2,13 +2,17 @@
 
 [Русский](examples.ru.md)
 
+tgsh-open itself does not send messages, files or archives to AI providers; online commands use the Telegram API. When Codex, Claude Code or another external agent runs commands, its provider may receive parameters, results, errors and files it reads, including message text, neighbors, chat metadata, paths, captions, PDF excerpts and attachments. Tool results may reach the provider before your reply. Local search does not guarantee a local agent. Check the agent's settings and file access. For content kept under the user's control, offer a command template with placeholders for the user to run without sharing output or archive access.
+
+The user's request authorizes the specified action within its account, source and time range. It does not establish other participants' consent or rights to process their data for AI. Respect confidentiality, other participants' rights, [Telegram API §1.5](https://core.telegram.org/api/terms) and the [content licensing terms](https://telegram.org/tos/content-licensing); a local model provides no automatic exemption. Use fictional material for demos, public examples and reproducible tests. Real personal tasks remain available within the user's authorized scope and applicable terms.
+
 Use an existing `tgsh-open` binary on `PATH` or substitute `./tgsh-open` in the commands. The IDs and names below are fictional. Resolve file paths locally and keep generated files and account details out of Git. Read the exit code before interpreting JSON. An existing explicit request authorizes the same action, scope and target. Show planned changes and proceed with authorized reads, local writes and extraction. Ask when consent is missing or the scope changes. Telegram mutations require a preview and explicit approval of the exact change and target. Never print commands with secrets.
 
 Bundled example paths are relative to the repository root. A separately installed skill uses the same CLI help and workflows with locally chosen files.
 
 ## First run with bundled data
 
-> From the repository root, search the bundled inventory for «Клуб». Use only local reads. Then import the bundled channel export into a fresh temporary directory outside the checkout, find its message and extract its text attachment there. Work offline.
+> From the repository root, search the bundled inventory for «Клуб». Use only local reads. Then import the bundled channel export into a fresh temporary directory outside the checkout, find its attachment by filename and extract it there. Do not fetch neighboring messages unless I request context. Work offline.
 
 ```bash
 tgsh-open search --help
@@ -28,10 +32,10 @@ tgsh-open archive import --db "$demo/history.sqlite" --source desktop "$sample/r
 The import JSON has `channel_id: 725`, `messages: 1` and `stored_files: 1`. Search the resulting archive offline.
 
 ```bash
-tgsh-open archive search --db "$demo/history.sqlite" --channel 725 --query 'Offline example'
+tgsh-open archive search --db "$demo/history.sqlite" --channel 725 --query 'sample.txt' --kind document --limit 1
 ```
 
-The hit has `channel_id: 725`, `message_id: 2` and `extractable: true`. Extract it to `$demo/sample.txt` as requested and compare the bytes. `set -C` guards against clobbering an existing regular file.
+The one hit has `channel_id: 725`, `message_id: 2`, `filename_match.name: "sample.txt"` and `extractable: true`. These archive/message IDs select the attachment in this single-observation fixture. No full archive listing is needed. Extract it to `$demo/sample.txt` as requested and compare the bytes. `set -C` guards against clobbering an existing regular file.
 
 ```bash
 (set -C; tgsh-open archive extract --db "$demo/history.sqlite" --channel 725 --message 2 > "$demo/sample.txt") &&
@@ -39,6 +43,16 @@ The hit has `channel_id: 725`, `message_id: 2` and `extractable: true`. Extract 
 ```
 
 The bundled attachment is a text file. Use the PDF scenario for content indexing.
+
+Request context separately:
+
+> Show the saved text for the exact result, channel 725, message 2. Do not open neighbors.
+
+```bash
+tgsh-open archive context --db "$demo/history.sqlite" --channel 725 --message 2 --before 0 --after 0
+```
+
+Expect `target.id: 2`, `target.text: "Offline example"` and empty `before`/`after`. If the user later asks for neighbors, choose explicit `--before` and `--after` counts within that request. Search by filename selects a message; PDF search below returns an `observation_key` for an exact version. An empty PDF search does not prove that the document lacks the phrase: the index may be incomplete.
 
 ## Archive the history of a custom Telegram folder
 
@@ -72,7 +86,7 @@ tgsh-open archive update-folder --inventory-db "$inventory_db" --profile reading
   --from 2026-04-14 --to 2026-04-15 --timezone UTC
 ```
 
-This command has no `--confirm` flag. Removing `--plan` starts the live operation. Check `mode: "update"`, `owner_verified` and `summary.status`. Full coverage is `complete`. Exit `0` can also occur with unsupported sources. Exit `2` can indicate a partial snapshot or remaining eligible days. Exit `1` indicates an error or interruption. Report any gaps and committed progress. Stop on FloodWait, which can appear as `summary.status: "flood_wait"`. Any further run needs renewed approval.
+This command has no `--confirm` flag. Removing `--plan` starts the live operation. Check `mode: "update"`, `owner_verified` and `summary.status`. Full coverage is `complete`. Exit `0` can also occur with unsupported sources. Exit `2` can indicate a partial snapshot or remaining eligible days. Exit `1` indicates an error or interruption. Report any gaps and committed progress. Stop on FloodWait, which can appear as `summary.status: "flood_wait"`. Resume only within the existing request after resolving the cause and any reported wait; ask if the scope changes. Never retry a Telegram mutation with an uncertain outcome.
 
 ## Find a PDF and extract the matching version
 
@@ -119,7 +133,7 @@ Use `--channel ID` with a positive channel ID or negative basic-group archive ID
 After indexing, search the cache with the same `search-pdf` command as above. Pick the hit using its `channel_id` or `dialog_id`, `message_id`, `snippet` and `observation_key`. Set `key` locally to that exact observation key and verify the selected revision with `context`. Preview saving that observation's raw attachment bytes from the chosen archive to the exact new local path `out_pdf`. Proceed if extraction to that destination was requested, otherwise ask for the missing authorization.
 
 ```bash
-tgsh-open archive context --db "$archive_db" --observation "$key"
+tgsh-open archive context --db "$archive_db" --observation "$key" --before 0 --after 0
 ```
 
 ```bash

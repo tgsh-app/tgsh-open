@@ -23,6 +23,7 @@ import (
 const accountSetupTGUsage = `  tgsh-open account setup-tg --account LABEL [--config FILE] [--tg ABSOLUTE_PATH] [--login]`
 
 const accountSetupTGDetails = `Assist with one label in an existing gotd/cli configuration.
+` + telegramIdentityHelp + `
 The default is a local dry run and works without a terminal. Use account list
 to choose a label. For a ready session, see account connect --online and profile add.
 For a label with no user session, discover tg on PATH or select --tg ABSOLUTE_PATH.
@@ -236,6 +237,8 @@ func prepareSetupTG(ctx context.Context, opts setupTGOptions, stdin *os.File, di
 	if status := setupTGUnusedLabel(opts.config, opts.account); status != "" {
 		return setupTGReport{Status: status, NextStep: "Inspect the session locally before deciding on another attempt. " + setupTGConnectGuidance}
 	}
+	// Only the explicitly requested, terminal-checked interactive path gets a notice.
+	_, _ = io.WriteString(terminal, telegramConnectionNotice+externalLoginNotice)
 	if err := deps.login(ctx, executable, childArgs, stdin, terminal); err != nil {
 		if ctx.Err() != nil {
 			return setupTGLocalReport(ctx, opts)

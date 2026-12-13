@@ -2,6 +2,12 @@
 
 **English** · [Русский](README.ru.md)
 
+tgsh-open is developed independently by the [project contributors](https://github.com/tgsh-app/tgsh-open), with its own name and branding, without the official Telegram logo. It is not an official Telegram app and has no Telegram endorsement. Network commands use the **Telegram API** and are part of the Telegram ecosystem. Use is subject to the [Telegram API terms](https://core.telegram.org/api/terms), including §§2.1–2.4.
+
+Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram; `archive update-folder --plan` stays local. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
+
+Channel support covers the documented reads, archiving and membership actions; this is not a full channel viewer. There is no dedicated display of sponsored messages. Takeout is not implemented.
+
 The packages include SQLite and run without an installed Go toolchain or SQLite CLI. Use a local filesystem with locking and hard links for databases and the verification workspace, such as NTFS on Windows. Linux and macOS use system zoneinfo data for named IANA time zones. The Windows build embeds Go's IANA data with `timetzdata`. PDF text indexing requires Poppler's `pdftotext` on `PATH`. Archive import, ordinary search and attachment extraction can run without Poppler.
 
 ## Platform requirements and verification
@@ -180,6 +186,38 @@ shasum -a 256 -c SHA256SUMS
 
 `PROVENANCE.txt` records the public source repository, exact commit, tag when used, commit timestamp, Go version and build options. For a fork, the Actions run identifies the fork. Compare the commit with the expected revision and `--version` with `version` in that file. `SHA256SUMS` covers the executable and the other package files apart from the manifest itself. `LICENSE` contains the project MIT license. `MODULES.tsv` lists the linked module paths, versions and Go module checksums. `licenses/` contains their license and notice files and those for Go. `LICENSES.sha256` binds their paths and contents to the executable; see [license coverage and its limits](#license-coverage-and-its-limits).
 
+## Use with Codex or Claude Code
+
+tgsh-open runs on your computer. Online commands connect to Telegram. tgsh-open itself does not send your messages, files or archive to AI providers.
+
+If you run commands through an external AI agent such as Codex or Claude Code, it may send parameters, search results, messages, surrounding messages, chat metadata, errors, PDF excerpts or attachments and other files it opens to its provider. Tool results may reach the provider before the agent answers. Check the agent's settings and file access; local search does not guarantee that the agent runs locally. Retrieve only what the task requires, within the chosen account, source and time range.
+
+Your request authorizes that action within its scope; it does not establish other participants' consent or rights to process their data for AI. Consider confidentiality, the rights of other participants and [§1.5 of the Telegram API terms](https://core.telegram.org/api/terms), including the [content licensing terms](https://telegram.org/tos/content-licensing). A local model does not automatically exempt processing from these terms.
+
+Try the bundled fictional examples first. To keep content under your control, ask for a command template with placeholders and run it yourself without giving the agent the output or access to the archive. Enter secrets yourself in a terminal you control: never send an agent application hashes, QR codes, login codes, passwords, sessions, or credentials in settings or proxy URLs.
+
+## Try the bundled data
+
+From the extracted package root, use Bash with `mktemp` and `cmp`. No account, credentials, Telegram connection or Poppler are needed. Keep this shell open for the separate context step.
+
+```bash
+set -e
+umask 077
+demo=$(mktemp -d)
+./tgsh-open archive import --db "$demo/history.sqlite" --source desktop examples/result.json
+./tgsh-open archive search --db "$demo/history.sqlite" --channel 725 --query 'sample.txt' --kind document --limit 1
+./tgsh-open archive extract --db "$demo/history.sqlite" --channel 725 --message 2 > "$demo/sample.txt"
+cmp examples/sample.txt "$demo/sample.txt"
+```
+
+Expect one `matches` entry with `channel_id: 725`, `message_id: 2`, `filename_match.name: "sample.txt"` and `extractable: true`; `cmp` exits 0. No full archive listing is needed. When you want the saved text, request context separately:
+
+```bash
+./tgsh-open archive context --db "$demo/history.sqlite" --channel 725 --message 2 --before 0 --after 0
+```
+
+Expect `target.id: 2`, `target.text: "Offline example"` and empty `before`/`after`. Increase neighbor counts only as needed. PDF search uses a separate cache that may be incomplete; an empty result does not prove a phrase is absent. Source agent skills and Codex/Claude Code examples are available in the [public repository](https://github.com/tgsh-app/tgsh-open); they are not included in the binary package.
+
 ## Run offline on a clean machine
 
 Use an offline Linux x86-64 environment without Go, gotd/cli or a Telegram account. From the extracted package, run the following command using Bash, GNU coreutils, findutils, and SQLite CLI 3.37 or later with `.dbconfig no_ckpt_on_close` support. If your temporary directory is mounted with `noexec`, set `TMPDIR` to a directory that permits execution.
@@ -231,7 +269,11 @@ sqlite3 -batch -bail -readonly archive.restored.sqlite 'PRAGMA integrity_check; 
 
 ## Connect your own Telegram account
 
-Online commands require network access and a file-backed user session. Use native `account login` with your own Telegram API ID and hash or create a session with gotd/cli v0.12.1. Keep the session file beside the YAML. Pass `--account default` for the main session or the label of a named user session. Set `--config FILE` to select the YAML explicitly. On Linux the default is `$XDG_CONFIG_HOME/gotd/gotd.cli.yaml` or `$HOME/.config/gotd/gotd.cli.yaml`. [Native QR sign-in](../../README.md#sign-in-with-a-new-qr-session) · [gotd/cli setup](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start) · [Telegram application credentials](https://core.telegram.org/api/obtaining_api_id)
+The name **tgsh-open** identifies this CLI. Telegram associates the application name with the selected API `app_id`; it is separate from the device fields sent by tgsh-open: `device_model = tgsh-open (GOARCH)`, `system_version = GOOS`, `app_version =` the executable version, and language codes `en`. `GOARCH` and `GOOS` are the binary's architecture and OS (for example `amd64` and `linux`), not your account name or a detected OS release. The external `tg` client supplies its own identification settings.
+
+QR login creates a new session with your application credentials; external `tg` login saves the selected label's session in its existing configuration; online commands with an existing session reuse that authorization. An application ID identifies an API application, not the Telegram user. A label or local session profile selects files and an expected owner; it does not sign in or switch the owner of a session. Publisher login availability is unconfirmed: `--publisher` alone supplies no credentials and is not a ready sign-in path.
+
+Online commands require network access and a file-backed user session. Use native `account login` with your own Telegram API ID and hash or create a session with gotd/cli v0.12.1. Keep the session file beside the YAML. Pass `--account default` for the main session or the label of a named user session. Set `--config FILE` to select the YAML explicitly. On Linux the default is `$XDG_CONFIG_HOME/gotd/gotd.cli.yaml` or `$HOME/.config/gotd/gotd.cli.yaml`. [Native QR sign-in](https://github.com/tgsh-app/tgsh-open#sign-in-with-a-new-qr-session) · [gotd/cli setup](https://github.com/gotd/cli/blob/v0.12.1/README.md#quick-start) · [Telegram application credentials](https://core.telegram.org/api/obtaining_api_id)
 
 For the Windows candidate the default is `%APPDATA%\gotd\gotd.cli.yaml`. For macOS candidates it is `$HOME/Library/Application Support/gotd/gotd.cli.yaml`. On macOS set `keychain: false` to use a file-backed session. Restrict session and configuration files to the account that needs them. On Unix use owner-only files (mode `0600`) in an owner-only directory (mode `0700`). On Windows use the NTFS ACL to limit access. `doctor` checks readability and local session validity. Check the permissions or ACL separately for access by other users.
 
@@ -275,7 +317,7 @@ Set `private_dir` to an existing owner-only directory outside the checkout and `
 
 With a configured candidate, `account login --online --config FILE --publisher` reads `{}` or password-only JSON from redirected stdin. A complete valid personal pair always wins when provided. An incomplete or invalid pair fails before connecting. The resulting publisher session's YAML retains the application ID for the session filename and leaves `app_hash` empty. Subsequent commands use the saved session through the existing YAML/environment rules. Leave `APP_ID` unset to use the stored ID. Keep the YAML and session file private. The password stays out of YAML, and `TG_PROXY` works as for personal native sign-in.
 
-Use only synthetic values for this check. No publisher credentials have been issued for this mode. Enabling it with real credentials requires a successful authorized run with those credentials and explicit permission to distribute the configured executable.
+Use only synthetic values for this check. Availability with real publisher credentials is unconfirmed; this describes a build mechanism, not a ready publisher sign-in service. Enabling it with real credentials requires a successful authorized run with those credentials and explicit permission to distribute the configured executable.
 
 ### Verify the two builds offline
 
