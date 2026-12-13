@@ -91,7 +91,32 @@ Both commands only read local files. They look for `gotd/gotd.cli.yaml` in the u
 {"status":"ok","accounts":[{"label":"default","status":"ready"},{"label":"example","status":"session_missing"}]}
 ```
 
-`doctor` returns `status` and `next_step` for the chosen label. It exits `0` for `ready` and `1` when the check needs attention. It checks the session file, application ID and syntax of the selected proxy. Proxy reachability and Telegram authorization require an online check.
+`doctor` returns `status` and `next_step` for the chosen label. It exits `0` for `ready` and `1` when the usability check needs attention. These existing fields and exit meanings are unchanged: they check the session format, application ID and syntax of the selected proxy. Read the additive `privacy` and `telegram_owner` fields separately. Proxy reachability and Telegram authorization require an online check.
+
+After session selection, `telegram_owner` is always `not_checked`, including for saved profiles. `ready` confirms local usability only; it does not confirm private storage or the Telegram owner. Invalid arguments or profile selection failures retain the original two-field report.
+
+`privacy` contains `status`, separate `config` (YAML) and `session` reports, and a `next_step` for manual review. Its status is `warning` if either file has a mode or ownership warning, otherwise `unknown`. A warning does not change the top-level status or exit code. Each file report includes:
+
+| Field | Meaning |
+| --- | --- |
+| `mode`, `parent_mode` | File and immediate parent permission bits as octal strings; omitted on unchecked platforms or unavailable metadata. |
+| `owner`, `parent_owner` | `current_user`, `other_user`, or `unknown`, relative to the effective OS user; no names or IDs are returned. |
+| `mode_reachability` | `restricted_by_parent` when a current-user-owned directory along the inspected path has no group/other search bits; `not_restricted_by_parent` when no such barrier was found; `unknown` for incomplete metadata, uncertain ownership or symlinks. This describes mode bits along this path, not actual access. |
+| `acl` | Always `not_checked`. POSIX ACLs and Windows DACLs are not inspected. |
+| `status`, `diagnostics` | `warning` or `unknown`, with fixed diagnostic codes described below. |
+
+For files and parent directories owned by the current user, with complete Unix metadata and no other restrictive ancestor or symlink:
+
+| File mode | Parent mode | File privacy status | `mode_reachability` |
+| --- | --- | --- | --- |
+| `0600` | `0700` | `unknown` | `restricted_by_parent` |
+| `0644` | `0700` | `warning` | `restricted_by_parent` |
+| `0600` | `0755` | `unknown` | `not_restricted_by_parent` |
+| `0644` | `0755` | `warning` | `not_restricted_by_parent` |
+
+Broad file permissions produce `file_group_or_other_permissions` even behind a private parent. That warning does not establish that another user can reach the file. `file_owner_mismatch` and `parent_owner_mismatch` flag different owners. All ancestors are inspected: `directory_owner_mismatch` flags owners other than the current user or system root, and `directory_group_or_other_writable` flags group/other write bits without the sticky bit. Sticky directories protect existing entries; their write bits alone do not trigger this warning.
+
+`acl_unchecked`, `platform_unchecked`, `owner_unchecked`, `symlink_unchecked` and `metadata_unavailable` describe gaps. Even `0600` inside `0700` remains `unknown` because ACLs and other access mechanisms have not been verified. On Windows, including NTFS, mode and owner checks are unsupported and privacy is `unknown`; Go's mode bits do not establish DACL protection. These are metadata snapshots of the selected path, not a check of other hard links, backups, privileged access or later changes. Review ownership, file and directory permissions and ACLs locally. `doctor` does not print paths or change permissions.
 
 Use `account connect` for a single read-only identity check with Telegram. Pass the gotd/cli label explicitly or use a [local session profile](#switch-local-session-profiles). Add `--online` to allow the request and optionally pass the expected Telegram user ID in positive decimal form. The example uses a fictional ID.
 

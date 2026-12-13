@@ -63,6 +63,8 @@ For an existing gotd/cli v0.12.1 session, discover the labels and check the chos
 
 Both commands read local files. The default YAML is `gotd/gotd.cli.yaml` in your user configuration directory; keep session files beside it. Add `--config FILE` to both commands for another YAML. `account list` may exit 0 while individual sessions need attention; `doctor` exits 0 only for `status: "ready"`. This checks local prerequisites, not Telegram authorization.
 
+Read doctor's separate `privacy` diagnostics for YAML/session modes, owners and parent directories. `ready` can accompany a privacy `warning` or `unknown`; ACLs are not checked, and Windows/NTFS privacy remains unknown. `telegram_owner: "not_checked"` requires `account connect --online` to verify. No paths are disclosed or permissions changed. [Privacy report details](docs/reference/README.md#use-an-existing-file-backed-session).
+
 When ready to connect, use the same label, configuration and proxy. Replace the fictional `101` with your Telegram user ID:
 
 ```bash
