@@ -23,7 +23,7 @@ func TestInstallRelease(t *testing.T) {
 		scriptArgs = []string{"./install-linux-amd64.sh"}
 	case "windows":
 		shell, platform, extension, executable = "powershell.exe", "windows-amd64", ".zip", "tgsh-open.exe"
-		scriptArgs = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ".\\install-windows-amd64.ps1"}
+		scriptArgs = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ".\\run.ps1"}
 	default:
 		t.Skip("no automated installer for this OS")
 	}
@@ -40,10 +40,62 @@ func TestInstallRelease(t *testing.T) {
 	if err := os.Mkdir(packages, 0700); err != nil {
 		t.Fatal(err)
 	}
+	var windowsEnv []string
+	if runtime.GOOS == "windows" {
+		// Match the real-package test's clean environment, excluding PSModulePath
+		// inherited from PowerShell 7. Resolve the shell before removing PATH.
+		var err error
+		shell, err = exec.LookPath(shell)
+		if err != nil {
+			t.Fatal("Windows installer requires Windows PowerShell")
+		}
+		home := filepath.Join(work, "empty user profile")
+		temp := filepath.Join(work, "temporary files")
+		for _, dir := range []string{home, temp} {
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		windowsEnv = []string{
+			"OS=Windows_NT", "PROCESSOR_ARCHITECTURE=AMD64",
+			"USERPROFILE=" + home, "HOME=" + home, "APPDATA=" + home, "LOCALAPPDATA=" + home,
+			"TEMP=" + temp, "TMP=" + temp,
+		}
+		// Keep the installer bytes intact, but run from a short isolated path.
+		script, err := os.ReadFile("install-windows-amd64.ps1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, "install.ps1"), script, 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Catch the exception before PowerShell's host renderer wraps its text.
+		// Forward bound parameters as data; never interpolate paths into code.
+		const runner = `param([string] $Archive, [string] $TrustedSha256, [string] $TargetDirectory, [switch] $Rollback)
+$ErrorActionPreference = 'Stop'
+try { & "$PSScriptRoot\install.ps1" @PSBoundParameters }
+catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+`
+		if err := os.WriteFile(filepath.Join(work, "run.ps1"), []byte(runner), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	run := func(wantErr string, args ...string) {
 		t.Helper()
 		cmd := exec.Command(shell, append(append([]string{}, scriptArgs...), args...)...)
+		if runtime.GOOS == "windows" {
+			cmd.Dir = work
+			// os/exec also supplies SYSTEMROOT on Windows.
+			cmd.Env = windowsEnv
+		}
 		out, err := cmd.CombinedOutput()
+		if runtime.GOOS == "windows" {
+			if (err != nil) != (wantErr != "") || (wantErr != "" &&
+				(cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), wantErr))) {
+				t.Fatalf("installer outcome mismatch: expected error %q (output withheld)", wantErr)
+			}
+			return
+		}
 		if wantErr == "" {
 			if err != nil {
 				t.Fatalf("%v: %v\n%s", args, err, out)
