@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/transport"
 	"github.com/tgsh-app/tgsh-open"
+	"github.com/tgsh-app/tgsh-open/internal/appversion"
 	xproxy "golang.org/x/net/proxy"
 )
 
@@ -59,7 +61,7 @@ func newClient(ctx context.Context, config, account, proxy string, retryInterval
 
 func fileClientOptions(storage *session.StorageMemory, resolver dcs.Resolver, test bool) telegram.Options {
 	settings := telegram.Options{
-		Device:         telegram.DeviceTDesktopWindows(),
+		Device:         clientDevice(runtime.GOOS, runtime.GOARCH, appversion.Current()),
 		SessionStorage: storage,
 		Resolver:       resolver,
 		NoUpdates:      true,

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,7 @@ accounts:
 					runs := 0
 					report := connect(t.Context(), opts, func(ctx context.Context, id int, hash string, settings telegram.Options, check identityCheck) error {
 						runs++
+						assertCurrentDevice(t, settings.Device)
 						deadline, ok := ctx.Deadline()
 						if !ok || time.Until(deadline) > time.Minute {
 							t.Fatal("missing bounded network deadline")
@@ -171,6 +173,87 @@ accounts:
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != config {
 		t.Fatal("connect changed the configuration")
+	}
+}
+
+func TestConnectCancellationAndReconnect(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "account.yaml")
+	const config = "keychain: false\napp_id: 42\napp_hash: synthetic-app-hash\n"
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, sessionPath, err := Select(path, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := crypto.Key{7, 9}
+	keyID := key.ID()
+	loader := session.Loader{Storage: &session.FileStorage{Path: sessionPath}}
+	if err := loader.Save(t.Context(), &session.Data{DC: 4, AuthKey: key[:], AuthKeyID: keyID[:]}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(sessionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := ConnectOptions{Config: path, Account: "default", Online: true, ExpectedOwner: "101"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if report := connect(ctx, opts, func(context.Context, int, string, telegram.Options, identityCheck) error {
+		t.Fatal("started a client with an already canceled context")
+		return nil
+	}); report.Status != "interrupted" {
+		t.Fatalf("canceled preflight = %+v", report)
+	}
+	var firstStorage session.Storage
+	var firstDevice telegram.DeviceConfig
+	for attempt := range 3 {
+		ctx, cancel := context.WithCancel(t.Context())
+		runs := 0
+		report := connect(ctx, opts, func(ctx context.Context, id int, hash string, settings telegram.Options, check identityCheck) error {
+			runs++
+			assertCurrentDevice(t, settings.Device)
+			if id != 42 || hash != "synthetic-app-hash" {
+				t.Fatal("reconnect changed application credentials")
+			}
+			saved, err := (&session.Loader{Storage: settings.SessionStorage}).Load(ctx)
+			if err != nil || !bytes.Equal(saved.AuthKey, key[:]) {
+				t.Fatal("reconnect did not reload the selected authorization")
+			}
+			if attempt == 0 {
+				firstStorage, firstDevice = settings.SessionStorage, settings.Device
+				if err := settings.SessionStorage.StoreSession(ctx, []byte("discard on cancel")); err != nil {
+					t.Fatal(err)
+				}
+				cancel()
+				return ctx.Err()
+			}
+			if settings.SessionStorage == firstStorage || !reflect.DeepEqual(settings.Device, firstDevice) {
+				t.Fatal("reconnect reused canceled storage or changed device identity")
+			}
+			return check(ctx, &fakeConnectUser{user: &tg.User{ID: 101}})
+		})
+		cancel()
+		want := ConnectResult{Status: "verified", OwnerUserID: "101"}
+		if attempt == 0 {
+			want = ConnectResult{Status: "interrupted"}
+		}
+		if runs != 1 || report != want {
+			t.Fatalf("attempt %d: client runs = %d, report = %+v, want %+v", attempt, runs, report, want)
+		}
+	}
+	after, err := os.ReadFile(sessionPath)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("cancel or reconnect changed the session file")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != config {
+		t.Fatal("cancel or reconnect changed the configuration")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatal("cancel or reconnect created extra files")
 	}
 }
 
