@@ -23,9 +23,16 @@ if ($env:TGSH_WINDOWS_BASELINE_VERSION -cne "v0.0.0-ci-$commit") {
 
 # Do not print raw compiler/test/subprocess output, even on failure. Only the
 # checked pass records below reach the Actions log. No logs are uploaded.
+function Resolve-GoExecutable {
+    try {
+        # Application discovery can return multiple installations in PATH order.
+        return @(Get-Command go.exe -CommandType Application -All -ErrorAction Stop)[0].Source
+    } catch { throw 'Go executable was not found on PATH (path withheld).' }
+}
+
 function Invoke-GoCaptured([string[]] $GoArguments) {
     $info = [Diagnostics.ProcessStartInfo]::new()
-    $info.FileName = (Get-Command go -CommandType Application).Source
+    $info.FileName = Resolve-GoExecutable
     $info.WorkingDirectory = (Get-Location).ProviderPath
     $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $true
@@ -34,7 +41,8 @@ function Invoke-GoCaptured([string[]] $GoArguments) {
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $info
     try {
-        $null = $process.Start()
+        try { $null = $process.Start() }
+        catch { throw 'Native Go command could not start (output withheld).' }
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(30 * 60 * 1000)) {
@@ -60,6 +68,9 @@ function Invoke-GoCaptured([string[]] $GoArguments) {
         return $output
     } finally { $process.Dispose() }
 }
+
+# Run the controlled-PATH regression in the existing Windows CI entry point.
+& "$PSScriptRoot/windows-native.Tests.ps1"
 
 $platform = (Invoke-GoCaptured @('env', 'GOOS', 'GOARCH')).Trim() -split '\r?\n'
 if ($platform.Count -ne 2 -or $platform[0] -cne 'windows' -or $platform[1] -cne 'amd64') {
