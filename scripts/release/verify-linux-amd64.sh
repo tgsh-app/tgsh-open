@@ -16,7 +16,7 @@ trap 'rm -rf -- "$work"' EXIT
 work=$(cd -- "$work" && pwd -P)
 
 cd -- "$package"
-for file in tgsh-open README.md README.ru.md LICENSE PROVENANCE.txt MODULES.tsv SHA256SUMS verify.sh \
+for file in tgsh-open README.md README.ru.md LICENSE PROVENANCE.txt MODULES.tsv LICENSES.sha256 SHA256SUMS verify.sh verify-package \
     examples/result.json examples/sample.txt examples/legacy-archive.sql; do
     [[ -s $file ]] || fail "Missing release file: $file"
 done
@@ -25,7 +25,7 @@ unexpected=$(find . -mindepth 1 ! -type d ! -type f -print)
 shopt -s dotglob
 for entry in *; do
     case $entry in
-        tgsh-open|README.md|README.ru.md|LICENSE|PROVENANCE.txt|MODULES.tsv|SHA256SUMS|verify.sh|examples|licenses) ;;
+        tgsh-open|README.md|README.ru.md|LICENSE|PROVENANCE.txt|MODULES.tsv|LICENSES.sha256|SHA256SUMS|verify.sh|verify-package|examples|licenses) ;;
         *) fail 'Unexpected file or directory at the package root.' ;;
     esac
 done
@@ -38,14 +38,9 @@ done
 find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 sha256sum > "$work/actual-sums"
 cmp -- SHA256SUMS "$work/actual-sums"
 version=$(sed -n 's/^version=//p' PROVENANCE.txt)
-toolchain=$(sed -n 's/^toolchain=//p' PROVENANCE.txt)
-[[ -n $version && $toolchain =~ ^go1\.26\.[0-9]+$ ]] || fail 'Invalid release provenance.'
-[[ -s licenses/go/$toolchain/LICENSE && -s licenses/go/$toolchain/PATENTS ]] ||
-    fail 'The package is missing the Go license or patent notice.'
-while IFS=$'\t' read -r module module_version checksum; do
-    [[ $checksum == h1:* && -d licenses/modules/$module@$module_version ]] ||
-        fail 'The package is missing a module checksum or license directory.'
-done < MODULES.tsv
+# Inspect the executable metadata and all license coverage before running the CLI.
+# The packaged checker uses only Go's standard library and needs no installed Go.
+./verify-package -package-dir -target linux-amd64 "$package"
 
 # Install only the executable. Run it outside the package with a fresh HOME.
 cd -- "$work"

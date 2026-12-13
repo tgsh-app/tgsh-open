@@ -27,7 +27,7 @@ GitHub Releases remains closed pending a separate manual decision by the reposit
 
 ## Verify the exact archive locally
 
-Use the Go 1.26 toolchain and the source checkout for the candidate. Keep the builder's archive and `.sha256` file together. The same check as CI verifies the outer SHA-256 and the package's `SHA256SUMS`, checks that provenance matches the version and native target, then stages and runs only the packaged executable. Go's standard library is sufficient.
+Use the Go 1.26 toolchain and the source checkout for the candidate. Keep the builder's archive and `.sha256` file together. The same check as CI verifies the outer SHA-256 and the package's `SHA256SUMS`, checks that provenance matches the version and native target, verifies license coverage against the executable's Go build info, then stages and runs only the packaged executable. Go's standard library is sufficient; package checks need no module cache or downloads.
 
 On Linux x86-64, run the following from the source checkout after building or transferring the candidate. Set `archive` to the actual path. For macOS, use the same commands with the matching `darwin-arm64` or `darwin-amd64` archive.
 
@@ -57,6 +57,64 @@ if ($LASTEXITCODE -ne 0) { throw 'Candidate verification failed' }
 ```
 
 For an archive built from a tag, pass the tag as `-expected-version`. For the full source suite on Linux with preloaded modules, run `GO111MODULE=on go test -mod=readonly ./...` with the same offline Go settings.
+
+## License coverage and its limits
+
+Each target has its own linked module set. The checker reads the packaged executable with `debug/buildinfo` and requires an exact, sorted `MODULES.tsv` match for every dependency path, version and `h1` checksum. It also checks the executable's GOOS, GOARCH, CGO setting and Go toolchain against the package target and provenance. Replacements, duplicate modules and malformed inventories fail. The check uses the archive's executable, not the verifier host's module graph or cache.
+
+`LICENSES.sha256` records the exact paths and SHA-256 values of the project `LICENSE` and every file under `licenses/`. Its digest is bound into the executable's Go build info by the reserved `tgsh_licenses_sha256_<digest>` build tag. Go retains this setting with `-trimpath`; the tag does not select application code. The builder checks that the linked modules still match the packages loaded before adding the tag. Removing, emptying, renaming or changing a notice fails even after `SHA256SUMS` and the outer archive checksum are regenerated. Rewriting `LICENSES.sha256` also fails against the unchanged executable.
+
+Every linked module must have a nonempty primary license document under its exact `licenses/modules/<module>@<version>/` path; a directory or a `NOTICE` alone is insufficient. All collected nested documents must match the bound manifest. Go's exact toolchain directory must contain nonempty `LICENSE`, `PATENTS`, vendor license documents and `EMBEDDED-NOTICES.txt` with the Cephes, Sun Microsystems and fiat-crypto notice families. Unexpected module or Go version directories, nontext documents, unsafe paths and oversized metadata fail. The builder runs the same package check before producing any ordinary archive or private candidate directory. The Linux package includes a standard-library-only `verify-package` helper so `verify.sh` can perform these checks without installed Go. With a trusted source checkout and Go, `-package-dir DIRECTORY` checks an extracted ordinary or private package without executing it.
+
+This is a consistency and coverage check, not a legal review or an authenticity signature. The builder copies text files with license, copying, copyright, notice, patents, unlicense, authors, contributors or legal names, including suffixes and files below `LICENSES`, while excluding `.git`, `testdata` and Go source files. It extracts the listed inline Go notice families from selected toolchain sources. It does not discover arbitrary inline notices in dependencies, establish SPDX identities, determine whether every source notice applies to linked code, or prove that upstream licensing is complete. Changes to dependencies, vendored/generated code or toolchain sources still require a human review of those boundaries. A nonempty text check cannot establish legal adequacy. Obtain the archive SHA-256 and verifier from a trusted source: someone who replaces the executable and its metadata can also replace the manifest and all checksums. Packages made by older builders lack the binding and must be rebuilt for this coverage check; standalone binary smoke checks and installer checksum checks retain their existing scope.
+
+To inspect all four archives offline on one Go host without running foreign executables, set `candidates` to the directory containing the four target directories:
+
+```bash
+set -e
+candidates='path to candidates'
+revision=$(git rev-parse --verify HEAD)
+export GO111MODULE=off GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off CGO_ENABLED=0
+for target in linux-amd64 windows-amd64 darwin-arm64 darwin-amd64; do
+    extension=tar.gz
+    if [[ $target == windows-amd64 ]]; then extension=zip; fi
+    go run ./scripts/release/verify-binary.go -archive -package-only -target "$target" \
+        -expected-version "commit-$revision" \
+        "$candidates/$target/tgsh-open-commit-$revision-$target.$extension"
+done
+```
+
+This checks metadata and license coverage for all four targets. It does not replace the native CLI runs above. Record results for each exact archive checksum rather than inferring a pass from another target's module count.
+
+`TestStageArchive` and `TestPackageDirLicenseCoverage` construct synthetic packages for all four targets, with a different module set for Windows, without building fixture executables. They cover missing, empty, renamed and inconsistent documents, missing secondary/nested notices, Go notices, altered module inventories, private provenance and regenerated checksums. To repeat the stronger missing-license check on a copy of an already verified Linux archive, set `archive` to its path and run from the source checkout with the offline Go settings above:
+
+```bash
+set -euo pipefail
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+name=$(basename -- "$archive" .tar.gz)
+tar -xzf "$archive" -C "$scratch"
+package="$scratch/$name"
+missing=$(find "$package/licenses/modules" -type f -iname 'LICENSE*' -print -quit)
+test -n "$missing"
+rm -- "$missing"
+(
+    cd -- "$package"
+    find LICENSE licenses -type f -print0 | sort -z | xargs -0 sha256sum > LICENSES.sha256
+    find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+)
+tar -czf "$scratch/$name.tar.gz" -C "$scratch" "$name"
+(cd -- "$scratch" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+if go run ./scripts/release/verify-binary.go -archive -package-only -target linux-amd64 \
+    "$scratch/$name.tar.gz" > "$scratch/rejection.log" 2>&1; then
+    printf '%s\n' 'Incomplete license coverage was accepted.' >&2
+    exit 1
+fi
+cat -- "$scratch/rejection.log"
+grep -Fq 'license manifest does not match executable build info' "$scratch/rejection.log"
+```
+
+Expect `license manifest does not match executable build info`. The original archive is untouched. Keeping the original `LICENSES.sha256` instead must also fail because its document list no longer matches the package.
 
 ## Install, update and roll back a local package
 
@@ -120,7 +178,7 @@ shasum -a 256 -c SHA256SUMS
 ./tgsh-open --version
 ```
 
-`PROVENANCE.txt` records the public source repository, exact commit, tag when used, commit timestamp, Go version and build options. For a fork, the Actions run identifies the fork. Compare the commit with the expected revision and `--version` with `version` in that file. `SHA256SUMS` covers the executable and the other package files apart from the manifest itself. `LICENSE` contains the project MIT license. `MODULES.tsv` lists the linked module paths, versions and Go module checksums. `licenses/` contains their license and notice files and those for Go.
+`PROVENANCE.txt` records the public source repository, exact commit, tag when used, commit timestamp, Go version and build options. For a fork, the Actions run identifies the fork. Compare the commit with the expected revision and `--version` with `version` in that file. `SHA256SUMS` covers the executable and the other package files apart from the manifest itself. `LICENSE` contains the project MIT license. `MODULES.tsv` lists the linked module paths, versions and Go module checksums. `licenses/` contains their license and notice files and those for Go. `LICENSES.sha256` binds their paths and contents to the executable; see [license coverage and its limits](#license-coverage-and-its-limits).
 
 ## Run offline on a clean machine
 
@@ -130,7 +188,7 @@ Use an offline Linux x86-64 environment without Go, gotd/cli or a Telegram accou
 ./verify.sh
 ```
 
-The script installs a disposable copy of the executable, runs it with a fresh `HOME`, and checks the version and `doctor`'s missing-configuration status. It imports the synthetic Desktop export, finds message 2 in channel 725, moves the source attachment out of the export directory, and compares the extracted bytes with the original. It then backs up a synthetic schema-v1 archive with committed pages in WAL, migrates a restored copy by importing the sample, and checks both attachments. Finally it restores the unchanged backup to a new path and compares its contents with the old archive. The script checks schema versions, SQLite integrity and foreign keys.
+The script first checks package and license coverage with `verify-package`, then installs a disposable copy of the executable, runs it with a fresh `HOME`, and checks the version and `doctor`'s missing-configuration status. It imports the synthetic Desktop export, finds message 2 in channel 725, moves the source attachment out of the export directory, and compares the extracted bytes with the original. It then backs up a synthetic schema-v1 archive with committed pages in WAL, migrates a restored copy by importing the sample, and checks both attachments. Finally it restores the unchanged backup to a new path and compares its contents with the old archive. The script checks schema versions, SQLite integrity and foreign keys.
 
 ## Verify a prebuilt binary in development or CI
 
@@ -202,7 +260,7 @@ scripts/release/build-linux-amd64.sh "$revision" "$output/rc-windows" windows-am
 
 Pass an existing version tag such as `v0.1.0-rc.1` or `refs/tags/v0.1.0-rc.1` in place of the full commit ID. Tag names start with `v` and a digit, followed by ASCII letters, digits, dots, underscores, plus signs or hyphens. The selected tag is resolved to its commit and used for `--version`. A full commit ID gives `commit-<full ID>`. The selected revision must contain the same builder script as the checkout. Each invocation needs a fresh output directory under an existing parent directory.
 
-Rebuild with the same revision or tag, target, Go patch version and GNU tools, then compare the archives with `cmp`. Review the archive contents, including `PROVENANCE.txt`, `MODULES.tsv`, `licenses/` and the three files under `examples/`. The builder checks static ELF linkage for Linux, PE or Mach-O headers for cross targets, and embedded Go target settings and local build paths for every target. Run the package and native checks separately on the target OS.
+Rebuild with the same revision or tag, target, Go patch version and GNU tools, then compare the archives with `cmp`. Review the archive contents, including `PROVENANCE.txt`, `MODULES.tsv`, `LICENSES.sha256`, `licenses/` and the three files under `examples/`. The builder checks static ELF linkage for Linux, PE or Mach-O headers for cross targets, and embedded Go target settings and local build paths for every target. Run the package and native checks separately on the target OS.
 
 ## Build a private publisher candidate
 
