@@ -22,11 +22,15 @@ type dialogRPC struct {
 	getDialogs       func(context.Context, *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error)
 	getPinnedDialogs func(context.Context, *tg.MessagesGetPinnedDialogsRequest) (*tg.MessagesPeerDialogs, error)
 	filters          *tg.MessagesDialogFilters
+	filtersErr       error
 }
 
 func (f dialogRPC) Invoke(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 	switch req := input.(type) {
 	case *tg.MessagesGetDialogFiltersRequest:
+		if f.filtersErr != nil {
+			return f.filtersErr
+		}
 		if f.filters == nil {
 			return errors.New("unexpected folder rules RPC")
 		}
@@ -213,7 +217,7 @@ func TestCustomFoldersEmptyAndConflictingObservations(t *testing.T) {
 		})
 	}
 	conn := fakeConnection{owner: &tg.User{ID: 42}} // A filter call would dereference the nil API.
-	if _, got, err := observeFolders(t.Context(), conn, "43", io.Discard); got != nil || err == nil || !strings.Contains(err.Error(), "owner mismatch") {
+	if _, got, err := observeFolders(t.Context(), conn, "43", io.Discard); got != nil || err == nil || !strings.HasPrefix(err.Error(), "owner_mismatch:") {
 		t.Fatalf("wrong owner: got %+v, err=%v", got, err)
 	}
 }
@@ -529,13 +533,21 @@ func TestFolderRPCFailures(t *testing.T) {
 }
 
 type fakeConnection struct {
-	api     *tg.Client
-	owner   *tg.User
-	selfErr error
+	api       *tg.Client
+	owner     *tg.User
+	selfErr   error
+	beforeErr error
+	afterErr  error
 }
 
 func (f fakeConnection) Run(ctx context.Context, cb func(context.Context) error) error {
-	return cb(ctx)
+	if f.beforeErr != nil {
+		return f.beforeErr
+	}
+	if err := cb(ctx); err != nil {
+		return fmt.Errorf("synthetic SDK wrapper: %w", err)
+	}
+	return f.afterErr
 }
 func (f fakeConnection) Self(context.Context) (*tg.User, error) { return f.owner, f.selfErr }
 func (f fakeConnection) API() *tg.Client                        { return f.api }

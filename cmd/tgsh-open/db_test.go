@@ -33,7 +33,7 @@ func TestFoldersShowOfflineAndCollectOwnerGuard(t *testing.T) {
 	out.Reset()
 	code, err = run(t.Context(), []string{"folders", "collect", "--db", db, "--profile", "A",
 		"--account", "unused", "--config", filepath.Join(t.TempDir(), "missing"), "--expect-owner", "202"}, &out, &diagnostics)
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "bound to owner 101") || out.Len() != 0 {
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "owner_mismatch:") || out.Len() != 0 {
 		t.Fatalf("collect owner guard: code=%d err=%v stdout=%s", code, err, &out)
 	}
 }

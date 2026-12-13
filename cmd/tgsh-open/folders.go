@@ -11,10 +11,24 @@ import (
 
 	"github.com/tgsh-app/tgsh-open"
 	"github.com/tgsh-app/tgsh-open/internal/collector"
+	"github.com/tgsh-app/tgsh-open/internal/folderinventory"
+	"github.com/tgsh-app/tgsh-open/internal/gotdconfig"
 	"github.com/tgsh-app/tgsh-open/internal/inventorydb"
 )
 
+type foldersCollector func(context.Context, collector.Options, io.Writer) (string, *folderinventory.Snapshot, error)
+
 func runFolders(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
+	return runFoldersWithCollector(ctx, args, out, diagnostics, collector.CollectFolders)
+}
+
+func runFoldersWithCollector(ctx context.Context, args []string, out, diagnostics io.Writer, collect foldersCollector) (code int, err error) {
+	stage := collector.ArgumentsFailure
+	defer func() {
+		if len(args) > 0 && args[0] == "collect" {
+			err = collector.SafeError(err, stage)
+		}
+	}()
 	if len(args) == 0 {
 		return finish(errors.New("choose a subcommand. Run tgsh-open folders --help"))
 	}
@@ -50,6 +64,7 @@ func runFolders(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			stage = collector.OutputFailure
 			return writeHelp(out, flags.Name())
 		}
 		return finish(withHelp(flags.Name(), err))
@@ -67,30 +82,34 @@ func runFolders(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	if timeout <= 0 {
 		return finish(errors.New("folders collect requires a positive --timeout"))
 	}
+	stage = collector.ProfileFailure
 	if err := sessionProfile.resolve(true); err != nil {
 		return finish(err)
 	}
+	stage = collector.StorageFailure
 	bound, err := inventorydb.FolderOwner(ctx, *path, *profile)
 	if err != nil {
-		return finish(fmt.Errorf("folders collect: %w", err))
+		return finish(err)
 	}
 	if bound != "" {
 		if options.ExpectedOwner != "" && options.ExpectedOwner != bound {
-			return finish(fmt.Errorf("profile %q is bound to owner %s, which differs from --expect-owner %s",
-				*profile, bound, options.ExpectedOwner))
+			return finish(gotdconfig.ErrOwnerMismatch)
 		}
 		options.ExpectedOwner = bound
 	}
 	network, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	owner, snapshot, err := collector.CollectFolders(network, options, diagnostics)
+	stage = collector.StartupFailure
+	owner, snapshot, err := collect(network, options, diagnostics)
 	if err != nil {
 		return finish(err)
 	}
+	stage = collector.StorageFailure
 	view, err := inventorydb.SaveFolders(ctx, *path, *profile, owner, *snapshot)
 	if err != nil {
 		return finish(err)
 	}
+	stage = collector.OutputFailure
 	if err := inventory.WriteJSON(out, view); err != nil {
 		return finish(err)
 	}

@@ -240,6 +240,8 @@ mkdir -p var
 
 `collect` uses read-only Telegram calls to fetch ordinary and shared folder rules. It loads an [existing gotd/cli user session](#save-your-own-chat-list) into memory and skips the built-in All Chats view. Use `--config FILE`, `--proxy URL`, `--expect-owner ID`, or `--timeout DURATION` as needed. The proxy setting follows `--proxy`, `TG_PROXY`, then the account configuration. The network timeout defaults to five minutes. Collection verifies the session owner, binds an unused profile to that owner, and refuses a different owner for a bound profile.
 
+`folders collect` uses the [safe collection error categories](#check-whether-the-list-is-complete). Identity and folder-rule read failures exit `1` without JSON on stdout. Incomplete main or archive reads save the available snapshot and exit `2`; a complete snapshot exits `0`. A disconnect after a snapshot is obtained is a warning and preserves the result. SQLite and stdout write failures exit `1`. Snapshot JSON retains the owner, folder and member IDs and other contract data; keep it private.
+
 Both commands return the saved observation as JSON. It includes `observed_at`, each folder's ID and title, the ordered pins and explicit include and exclude rules, category and exclusion flags, and observed members with typed IDs and evidence. Exclusions win over pins and includes. A pin or include confirms membership when the dialog was observed. Dynamic membership uses the main and archive lists. Missing category, read, mute, or archive evidence can leave a folder `partial`. Membership reflects the dialog state observed by this client. For example, a folder filtered by unread state can differ from the view in another client. Account-wide notification defaults and temporary client UI state are outside the observation. See the [Telegram folder API](https://core.telegram.org/api/folders) and [Telegram Desktop's membership rules](https://github.com/telegramdesktop/tdesktop/blob/dev/Telegram/SourceFiles/data/data_chat_filters.cpp).
 
 A `complete` folder with `members: []` is confirmed empty for that observation. A `partial` folder can have an empty member list and reports its reasons. A successful account with zero custom folders has `complete: true` and `folders: []`. Collection exits with `0` for complete, `2` for saved partial, or `1` on error. `folders show` works offline and exits with `0` for either saved status.
@@ -718,6 +720,23 @@ The `collect` exit code reports the outcome.
 | `1` | Collection failed. See the message in the terminal. |
 
 Search and comparison also work with partial lists. A partial file may omit chats that the account can access.
+
+For `collect` and `folders collect`, stderr and startup errors contain only a fixed category and a user action. They omit owner IDs, flag values, paths, proxy addresses, secrets, RPC names and arbitrary SDK text. Owner mismatches are detected before reading dialogs or folder rules. JSON on stdout retains the IDs and data required by its contract and is not intended for shared logs.
+
+| Category | Action |
+| --- | --- |
+| `invalid_arguments` | Check the command's help; an expected owner must be a positive decimal ID. |
+| `profile_failed` | Check the session profile or select the account and configuration explicitly. |
+| `startup_failed` | Run `doctor` with the same settings; check configuration and session file access. |
+| `owner_mismatch` | Check the selected session, profile binding and `--expect-owner`. |
+| `identity_failed`, `session_revoked` | Check the user session with `account connect --online`; sign in again if needed. |
+| `read_failed`, `connection_failed` | Check session access, network and proxy settings before collecting again. |
+| `timeout`, `interrupted` | Check connectivity and `--timeout`, or collect again when ready. |
+| `flood_wait` | Wait at least `retry_after_seconds` before collecting again. |
+| `storage_failed`, `output_failed` | Check the database, profile, permissions, free space and output destination. |
+| `clock_changed` | Correct the system clock before collecting again. |
+
+Incomplete reads still report `partial` with a reason such as `read_error`, separately for `main` and `archive`. FloodWait diagnostics retain `retry_after_seconds`; when both reads of a folder report a wait, the larger delay is reported. No network retries are added. A failure before an observation is obtained exits `1` without JSON. A disconnect after an observation is obtained preserves JSON and its completeness exit code (`0` or `2`), with a safe warning on stderr. A stdout write failure exits `1` and may leave partially written output.
 
 <details>
 <summary>Connection and collection options</summary>
