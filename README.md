@@ -4,6 +4,12 @@
 
 **tgsh-open** is an open-source CLI for saving Telegram history and attachments, searching local archives, and comparing chat lists from your user accounts. It also reads recent messages and supports specific message, folder and membership changes with preview and confirmation. See [the limits](#what-works-today) before using it with your account.
 
+tgsh-open is developed independently by the [project contributors](https://github.com/tgsh-app/tgsh-open), with its own name and branding, without the official Telegram logo. It is not an official Telegram app and has no Telegram endorsement. Network commands use the **Telegram API** and are part of the Telegram ecosystem. Use is subject to the [Telegram API terms](https://core.telegram.org/api/terms), including §§2.1–2.4.
+
+Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram; `archive update-folder --plan` stays local. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
+
+Channel support covers the documented reads, archiving and membership actions; this is not a full channel viewer. There is no dedicated display of sponsored messages. Takeout is not implemented.
+
 [First offline result](#try-it-with-sample-data) · [Connect an account](#connect-your-own-account) · [Use an agent](#use-with-codex-or-claude-code) · [Command reference](docs/reference/README.md)
 
 ## Install or build
@@ -37,18 +43,30 @@ No Telegram account, credentials or network are needed after obtaining the binar
     sample=docs/examples/archive-export
   fi
   ./tgsh-open archive import --db "$demo/history.sqlite" --source desktop "$sample/result.json"
-  ./tgsh-open archive search --db "$demo/history.sqlite" --query 'Offline example'
+  ./tgsh-open archive search --db "$demo/history.sqlite" --channel 725 --query 'sample.txt' --kind document --limit 1
   ./tgsh-open archive extract --db "$demo/history.sqlite" --channel 725 --message 2 > "$demo/sample.txt"
   cmp "$sample/sample.txt" "$demo/sample.txt"
   printf 'Verified attachment: %s\n' "$demo/sample.txt"
 )
 ```
 
-Search returns a `matches` entry with `channel_id: 725`, `message_id: 2`. Success means `cmp` exits 0 and the script prints `Verified attachment:` with the saved path. Keep that temporary directory to inspect the archive; remove it yourself when finished. If import fails, check the working directory, sample files, write access and hard-link support. Extraction needs a stored attachment, not just its filename.
+Search returns one `matches` entry with `channel_id: 725`, `message_id: 2`, `filename_match.name: "sample.txt"` and `extractable: true`. Success means `cmp` exits 0 and the script prints `Verified attachment:` with the saved path. Keep that temporary directory to inspect the archive; remove it yourself when finished. If import fails, check the working directory, sample files, write access and hard-link support. Extraction needs a stored attachment, not just its filename.
+
+Request context separately when you need the saved text. For this single-message sample, the command below returns `target.id: 2`, `target.text: "Offline example"` and empty `before`/`after`. Increase the neighbor counts only when the task needs them.
+
+```bash
+./tgsh-open archive context --db "$demo/history.sqlite" --channel 725 --message 2 --before 0 --after 0
+```
+
+Run it inside the same subshell above, or set `demo` to the saved temporary directory afterward.
 
 To find and compare chats in the checkout's synthetic inventories, see [local inventory commands](docs/reference/README.md#read-saved-inventories).
 
 ## Connect your own account
+
+The name **tgsh-open** identifies this CLI. Telegram associates the application name with the selected API `app_id`; it is separate from the device fields sent by tgsh-open: `device_model = tgsh-open (GOARCH)`, `system_version = GOOS`, `app_version =` the executable version, and language codes `en`. `GOARCH` and `GOOS` are the binary's architecture and OS (for example `amd64` and `linux`), not your account name or a detected OS release. The external `tg` client supplies its own identification settings.
+
+QR login creates a new session with your application credentials; external `tg` login saves the selected label's session in its existing configuration; online commands with an existing session reuse that authorization. An application ID identifies an API application, not the Telegram user. A label or local session profile selects files and an expected owner; it does not sign in or switch the owner of a session. Publisher login availability is unconfirmed: `--publisher` alone supplies no credentials and is not a ready sign-in path.
 
 Use one file-backed **user** session per selected account. A label such as `default` selects a session; a tgsh-open session profile saves a local binding to a label, YAML and expected owner. Bot-only sessions and macOS Keychain storage are unsupported. Signing in authorizes an existing Telegram account; it does not register a new one.
 
@@ -83,7 +101,7 @@ cfg="$HOME/.tgsh-open-personal/account.yaml"
 ./tgsh-open doctor --account default --config "$cfg"
 ```
 
-The destination directory must be new, even if an existing one is empty; its parent must exist. Keep stderr on an ANSI/Unicode terminal. In Telegram open **Settings → Devices → Link Desktop Device** and scan the QR with the intended account. The attempt has a three-minute budget; Ctrl+C cancels it. Success returns `status: "created"`, `account: "default"` and verified `owner_user_id`. Optionally pass `--expect-owner ID` to require a known owner.
+The destination directory must be new, even if an existing one is empty; its parent must exist. Keep stderr on an ANSI/Unicode terminal large enough for the notice and entire QR. In Telegram open **Settings → Devices → Link Desktop Device** and scan the QR with the intended account. The attempt has a three-minute budget; Ctrl+C cancels it. Success returns `status: "created"`, `account: "default"` and verified `owner_user_id`. Optionally pass `--expect-owner ID` to require a known owner.
 
 The new private directory holds YAML with your application pair and the session file; the optional password is not saved. Keep them together outside repositories and shared storage, and remove temporary credential input. `--publisher` works only in a build configured with embedded credentials; their availability is not promised. A valid personal pair takes priority. If login fails after scanning, inspect Telegram **Devices** and terminate any new authorization; inspect leftover local files before retrying. [Full QR requirements and cleanup](docs/reference/README.md#sign-in-with-a-new-qr-session).
 
@@ -137,6 +155,14 @@ Local commands work with your files; online commands contact Telegram using the 
 Read exit codes together with JSON status; use `next_step` where provided and stderr for diagnostics. Run `doctor` with the same account/configuration/proxy after session errors. For `owner_mismatch`, check the selected owner before retrying. For timeout/connection errors, check network and proxy reachability; for FloodWait, wait the reported interval. On an uncertain write, keep the original plan and repeat its confirmation to check the outcome; review the command's recovery steps before creating another plan. [Detailed account errors](docs/reference/README.md#use-an-existing-file-backed-session) · [Archive coverage and interrupted attempts](docs/reference/README.md#check-which-dates-are-covered).
 
 ## Use with Codex or Claude Code
+
+tgsh-open runs on your computer. Online commands connect to Telegram. tgsh-open itself does not send your messages, files or archive to AI providers.
+
+If you run commands through an external AI agent such as Codex or Claude Code, it may send parameters, search results, messages, surrounding messages, chat metadata, errors, PDF excerpts or attachments and other files it opens to its provider. Tool results may reach the provider before the agent answers. Check the agent's settings and file access; local search does not guarantee that the agent runs locally. Retrieve only what the task requires, within the chosen account, source and time range.
+
+Your request authorizes that action within its scope; it does not establish other participants' consent or rights to process their data for AI. Consider confidentiality, the rights of other participants and [§1.5 of the Telegram API terms](https://core.telegram.org/api/terms), including the [content licensing terms](https://telegram.org/tos/content-licensing). A local model does not automatically exempt processing from these terms.
+
+Try the bundled fictional examples first. To keep content under your control, ask for a command template with placeholders and run it yourself without giving the agent the output or access to the archive. Enter secrets yourself in a terminal you control: never send an agent application hashes, QR codes, login codes, passwords, sessions, or credentials in settings or proxy URLs.
 
 From the source checkout, manually copy the whole [`skills/tgsh-open`](skills/tgsh-open/SKILL.md) directory to your agent's skill directory. Keep an existing installed copy if present. Start a new agent session in the checkout with a ready binary on `PATH` or at `./tgsh-open`.
 

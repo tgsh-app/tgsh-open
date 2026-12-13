@@ -21,10 +21,13 @@ import (
 const accountLoginUsage = `  tgsh-open account login --online --config FILE [--expect-owner ID] [--publisher] < CREDENTIALS_JSON`
 
 const accountLoginDetails = `Create a separate Telegram user session with an explicit --online opt-in.
+This connects through the Telegram API and authorizes an existing account.
+` + telegramIdentityHelp + `
 Pass a YAML destination in a new directory and keep stderr on a terminal for QR.
 Redirect a private file or pipe with app_id, app_hash and optional password as JSON.
 With a configured publisher build, --publisher accepts {} or password-only JSON.
 Public builds require your own app_id and app_hash. A supplied pair takes priority.
+Publisher sign-in availability is unconfirmed; --publisher alone supplies no credentials.
 Set TG_PROXY to a socks5:// or socks5h:// URL with a host and port for this run.
 An unset or empty TG_PROXY means a direct connection.
 Scan the QR code in Telegram. The attempt has a 3m budget. Ctrl+C cancels it.
@@ -76,6 +79,8 @@ func runAccountLogin(ctx context.Context, args []string, stdin *os.File, out, di
 	if err != nil {
 		return finish(errQRTerminal)
 	}
+	// stderr was checked as a terminal above. Never add this notice to stdout.
+	_, _ = io.WriteString(terminal, telegramConnectionNotice+nativeLoginNotice)
 	active := false
 	owner, err := gotdconfig.QRLogin(ctx, *config, expected, os.Getenv("TG_PROXY"), creds, func(_ context.Context, token qrlogin.Token) error {
 		frame, err := qrFrame(token)
@@ -180,7 +185,10 @@ func qrFrame(token qrlogin.Token) (string, error) {
 	}
 	const quiet = 4 // White border required by QR scanners, in modules.
 	var frame strings.Builder
-	frame.WriteString("\x1b[0m\x1b[2J\x1b[HTelegram: Settings > Devices > Link Desktop Device\r\n")
+	frame.WriteString("\x1b[0m\x1b[2J\x1b[H")
+	// QR refreshes clear the screen, so keep the disclosure beside every QR.
+	frame.WriteString(strings.ReplaceAll(telegramConnectionNotice+nativeLoginNotice, "\n", "\r\n"))
+	frame.WriteString("Telegram: Settings > Devices > Link Desktop Device\r\n")
 	frame.WriteString("Scan with your account. Ctrl+C cancels.\r\n")
 	for y := -quiet; y < code.Size+quiet; y += 2 {
 		for x := -quiet; x < code.Size+quiet; x++ {

@@ -66,3 +66,20 @@ func TestArchiveSearchErrorsPointToHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpDisclosesTelegramAndAgentAccess(t *testing.T) {
+	for _, topic := range []string{"", "account"} {
+		var out bytes.Buffer
+		code, err := writeHelp(&out, topic)
+		if code != 0 || err != nil {
+			t.Fatalf("help %q = (%d, %v)", topic, code, err)
+		}
+		for _, want := range []string{"independent project", "Telegram API", "Telegram ecosystem",
+			"selected API ID", "tgsh-open (GOARCH)", "sponsored messages", "external agent",
+			"https://core.telegram.org/api/terms", "https://telegram.org/tos/content-licensing"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("help %q lacks %q", topic, want)
+			}
+		}
+	}
+}

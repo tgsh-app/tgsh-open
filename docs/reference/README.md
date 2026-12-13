@@ -4,6 +4,13 @@
 
 Detailed behavior, examples, output fields and recovery steps for the current CLI. Run checkout examples from the repository root with an existing `./tgsh-open` binary. Paths such as `docs/contracts/` and `skills/` belong to the checkout; an extracted release package has `examples/` instead and does not include the skill. For an installed executable, substitute its path or `tgsh-open` on `PATH`. Bash examples use a POSIX environment unless a narrower requirement is stated.
 
+tgsh-open is developed independently by the [project contributors](https://github.com/tgsh-app/tgsh-open), with its own name and branding, without the official Telegram logo. It is not an official Telegram app and has no Telegram endorsement. Network commands use the **Telegram API** and are part of the Telegram ecosystem. Use is subject to the [Telegram API terms](https://core.telegram.org/api/terms), including §§2.1–2.4.
+
+Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram; `archive update-folder --plan` stays local. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
+
+Channel support covers the documented reads, archiving and membership actions; this is not a full channel viewer. There is no dedicated display of sponsored messages. Takeout is not implemented.
+
+
 ## Find a command
 
 Run `./tgsh-open --help` for all commands, `./tgsh-open archive --help` for a group, or `./tgsh-open archive search --help` for one command. Put flags before positional filenames. Results are JSON except help and `archive extract` (raw bytes); errors normally go to stderr. Account preflight and connect return JSON status reports. Exit codes are command-specific below.
@@ -39,6 +46,10 @@ Title search finds `main`, `peer_type: "chat"`, `peer_id: "733"`. Use exactly on
 
 ## Connect your own account
 
+The name **tgsh-open** identifies this CLI. Telegram associates the application name with the selected API `app_id`; it is separate from the device fields sent by tgsh-open: `device_model = tgsh-open (GOARCH)`, `system_version = GOOS`, `app_version =` the executable version, and language codes `en`. `GOARCH` and `GOOS` are the binary's architecture and OS (for example `amd64` and `linux`), not your account name or a detected OS release. The external `tg` client supplies its own identification settings.
+
+QR login creates a new session with your application credentials; external `tg` login saves the selected label's session in its existing configuration; online commands with an existing session reuse that authorization. An application ID identifies an API application, not the Telegram user. A label or local session profile selects files and an expected owner; it does not sign in or switch the owner of a session. Publisher login availability is unconfirmed: `--publisher` alone supplies no credentials and is not a ready sign-in path.
+
 - **Already have a file-backed gotd/cli user session?** Run `account list` and `doctor` first. Use `account connect --online` when you want to verify the owner, and optionally save the verified binding with `profile add`.
 - **Need a session?** Use [QR login with your own application credentials](#sign-in-with-a-new-qr-session), or start with an [offline setup check for an installed tg](#set-up-with-an-installed-tg) if you already have its YAML. Both sign-in flows require a terminal and an explicit flag that allows network access.
 - **Running a script or agent?** Use [offline checks with an existing session](#check-a-session-from-a-script) or [try the bundled sample data](../../README.md#try-it-with-sample-data) without a Telegram account.
@@ -56,7 +67,7 @@ cfg="$HOME/.tgsh-open-personal/account.yaml"
 
 Choose a new directory inside a parent you control. The parent must already exist, and the filesystem must support hard links. The command creates a private directory (`0700` on Unix, an ACL for the current Windows user) and the two private files (`0600` on Unix, inheriting the directory ACL on Windows). An existing destination directory is refused, even if empty. On Windows use a filesystem with persistent ACLs, such as NTFS. For file redirection, run the command in `cmd.exe` if your shell does not support redirecting stdin.
 
-Keep stderr attached to an interactive terminal with ANSI and Unicode support and enough space for the QR code. In Telegram, open **Settings → Devices → Link Desktop Device** and scan the code. The code refreshes when it expires. The command has a three-minute budget, and Ctrl+C cancels it. If you already know the Telegram user ID, pass `--expect-owner ID` to require a match. Otherwise, scan with the intended account and check the returned `owner_user_id`. The command verifies the user in Telegram before saving the session and prints JSON with `status: "created"`, `account: "default"`, and the verified ID.
+Keep stderr attached to an interactive terminal with ANSI and Unicode support and enough space for the notice and entire QR code. In Telegram, open **Settings → Devices → Link Desktop Device** and scan the code. The code refreshes when it expires. The command has a three-minute budget, and Ctrl+C cancels it. If you already know the Telegram user ID, pass `--expect-owner ID` to require a match. Otherwise, scan with the intended account and check the returned `owner_user_id`. The command verifies the user in Telegram before saving the session and prints JSON with `status: "created"`, `account: "default"`, and the verified ID.
 
 Personal sign-in saves your application pair in the new YAML. Keep the YAML and session file together, outside repositories and shared storage. The optional password is used only for sign-in and is never saved to YAML. Remove any temporary credentials file you prepared as input. Native QR sign-in works without installing `tg`.
 

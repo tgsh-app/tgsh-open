@@ -68,6 +68,43 @@ func TestQRCredentialsJSON(t *testing.T) {
 	}
 }
 
+func TestAccountLoginRedirectedDiagnostics(t *testing.T) {
+	// A regular stderr file or pipe must never receive the notice or QR data.
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	for _, diagnostics := range []*os.File{file, writer} {
+		var out bytes.Buffer
+		path := filepath.Join(t.TempDir(), "new", "account.yaml")
+		code, err := runAccountLogin(t.Context(), []string{"--online", "--config", path}, nil, &out, diagnostics)
+		if code != 1 || !errors.Is(err, errQRTerminal) || out.Len() != 0 {
+			t.Fatalf("redirected login = (%d, %v), stdout %q", code, err, &out)
+		}
+		if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("redirected login created a destination")
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil || len(data) != 0 {
+		t.Fatalf("redirected pipe = %q, %v", data, err)
+	}
+	info, err := file.Stat()
+	if err != nil || info.Size() != 0 {
+		t.Fatal("redirected stderr received login output")
+	}
+}
+
 func TestQRPublisherSelection(t *testing.T) {
 	publisherHash := strings.Repeat("aB", 16)
 	publisherInput := "417\n" + publisherHash + "\n"
@@ -137,5 +174,13 @@ func TestQRFrameContainsOnlyRenderedToken(t *testing.T) {
 		!strings.Contains(frame, "▀") || !strings.Contains(frame, "▄") ||
 		!strings.Contains(frame, "\x1b[40m") || !strings.Contains(frame, "\x1b[107m") {
 		t.Fatal("expected a QR raster with a clean screen and both module colors")
+	}
+	for _, notice := range []string{telegramConnectionNotice, nativeLoginNotice} {
+		if !strings.Contains(frame, strings.ReplaceAll(notice, "\n", "\r\n")) {
+			t.Fatal("QR refresh lost the bilingual connection disclosure")
+		}
+	}
+	if strings.Index(frame, "Telegram API") > strings.Index(frame, "\x1b[40m") {
+		t.Fatal("connection disclosure must precede the QR raster")
 	}
 }

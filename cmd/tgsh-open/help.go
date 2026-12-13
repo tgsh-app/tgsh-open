@@ -10,7 +10,30 @@ import (
 const archiveSearchScopeHelp = `By default, search covers archived channels and groups. To search private history,
 pass --dialog with the owner-scoped ID (user:OWNER:PEER) returned by archive fetch.`
 
-const gettingStartedHelp = `Getting started
+const telegramConnectionNotice = `tgsh-open is made by independent project contributors, not Telegram.
+Network commands use the Telegram API as part of the Telegram ecosystem.
+tgsh-open создают независимые участники проекта, а не Telegram.
+Сетевые команды используют Telegram API и входят в экосистему Telegram.
+`
+
+const nativeLoginNotice = `QR authorizes account access and creates a session with selected API credentials.
+QR разрешает доступ к аккаунту и создаёт сессию с выбранными API-реквизитами.
+`
+
+const externalLoginNotice = `External tg authorizes account access and saves the selected label's session.
+Внешний tg разрешает доступ к аккаунту и сохраняет сессию выбранной метки.
+`
+
+const telegramIdentityHelp = `tgsh-open is an independent project with its own name and branding, not an official
+or endorsed Telegram app. Online commands use the Telegram API and are part of
+the Telegram ecosystem. Project: https://github.com/tgsh-app/tgsh-open
+Telegram's application name belongs to the selected API ID. Device fields are
+separate: tgsh-open (GOARCH), GOOS, and the executable version; language is en.
+External tg uses its own identification settings.`
+
+const gettingStartedHelp = telegramIdentityHelp + `
+
+Getting started
   Working offline? Use help, saved inventories or a local archive without signing in.
   Already have a file-backed session? Run account list, then doctor --account LABEL.
   No session yet? In a terminal, see account login --help for QR sign-in with
@@ -19,13 +42,28 @@ const gettingStartedHelp = `Getting started
   or pass --session-profile NAME. Doctor and account connect without --online
   run locally and never prompt. Add --online to connect only when allowed.
   After verifying the owner, use profile add to save the account, config and ID.
+
+Network and data
+  collect, folders collect/edit, messages, membership and archive fetch/backfill/
+  update/update-folder connect to Telegram (update-folder --plan stays local).
+  Local inventories, archive import/search/context/extract/export and PDF indexing
+  work on files. Help, version, account list, doctor and profile commands stay local.
+  Channel support is limited to the documented reads, archives and membership actions.
+  There is no dedicated display of sponsored messages. Takeout is not implemented.
+  tgsh-open itself sends no messages or files to AI providers. An external agent
+  may send parameters, results, context, metadata, PDF excerpts, files or errors
+  to its provider.
+  Local search does not make the agent local. Retrieve only what the task needs.
+  Your request authorizes an action, not other participants' data use for AI.
+  Telegram API terms, sections 1.5 and 2.1-2.4: https://core.telegram.org/api/terms
+  Content licensing: https://telegram.org/tos/content-licensing
 `
 
 var commandHelp = []struct {
 	name, usage, details string
 }{
 	{"help", "  tgsh-open help [COMMAND [SUBCOMMAND]]", "Show the complete command list or the help for one group or command."},
-	{"--version", "  tgsh-open --version", "Print the module version from Go build metadata as JSON, or dev when no module version is available."},
+	{"--version", "  tgsh-open --version", "Print the release builder version as JSON, otherwise the Go module version, otherwise dev."},
 	{"account list", "  tgsh-open account list [--config FILE]", `List gotd/cli labels and check their user sessions using only local reads.
 With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
 JSON lists default first, followed by safe named labels in lexical order.

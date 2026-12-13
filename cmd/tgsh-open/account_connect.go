@@ -20,6 +20,8 @@ skips TG_PROXY and uses the YAML setting. A malformed selected URL returns
 proxy_invalid. Accepted schemes are socks5:// and socks5h://, with a host and port.`
 
 const accountConnectDetails = `Check one existing file-backed gotd/cli user session with a single Telegram identity read.
+With --online, this uses the Telegram API and reuses the selected session without sign-in.
+` + telegramIdentityHelp + `
 Without --online, the command only checks local prerequisites and returns
 online_required when they pass. With --online, it can connect for up to 1m.
 Both modes are noninteractive. --expect-owner takes a positive decimal
