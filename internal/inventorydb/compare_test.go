@@ -163,8 +163,8 @@ func TestSnapshotMembershipMigrations(t *testing.T) {
 				importStatus(t, path, "A", "", sample("a-next"), "replay")
 			}
 			if err := readSnapshots(ctx, path, func(_ *sql.Tx, version int32) error {
-				if version != schemaVersion {
-					return fmt.Errorf("schema version = %d, want %d", version, schemaVersion)
+				if version != folderHistorySchemaVersion {
+					return fmt.Errorf("schema version = %d, want %d", version, folderHistorySchemaVersion)
 				}
 				return nil
 			}); err != nil {

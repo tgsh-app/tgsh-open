@@ -267,7 +267,7 @@ For an [inventory as of a given time](inventory-at.md), use `db show --as-of` wi
 
 `db diff` requires two complete snapshots in chronological order. In the example, `user:733` was added, `chat:733` disappeared, and two chats moved between `main` and `archive`.
 
-The first successful write upgrades v2/v3 to v4, preserving the last complete membership for each profile and any saved custom folders. Legacy summary-only entries have `membership_available: false`. Reimport the exact original file to recover its rows. New imports retain each snapshot's typed IDs and placements, including partial and older imports.
+The first successful write to an inventory database on v2, v3 or v4 upgrades it to v5. Back up the database first. Older binaries cannot open v5. Upgrading from v2/v3 keeps the last complete membership for each profile. Existing v4 history and any saved folder snapshot are preserved. Legacy summary-only entries have `membership_available: false`. Reimport the exact original file to recover its rows. New imports retain each snapshot's typed IDs and placements, including partial and older imports.
 
 ## Collect custom Telegram folders
 
@@ -285,7 +285,7 @@ Both commands return the saved observation as JSON. It includes `observed_at`, e
 
 A `complete` folder with `members: []` is confirmed empty for that observation. A `partial` folder can have an empty member list and reports its reasons. A successful account with zero custom folders has `complete: true` and `folders: []`. Collection exits with `0` for complete, `2` for saved partial, or `1` on error. `folders show` works offline and exits with `0` for either saved status.
 
-The latest observation is saved atomically in the inventory SQLite file. If a profile starts with folder collection, `db show` reports that it has no dialog inventory snapshot until the first `db import`.
+Each accepted folder snapshot is saved atomically. List [folder history](folder-history.md) with `folders snapshots` and pass the exact `observed_at` to `folders show --at`. Without the flag you get the latest snapshot, including a partial one. If a profile starts with folder collection, `db show` reports that it has no dialog inventory snapshot until the first `db import`.
 
 ### Edit one chat in a custom folder
 

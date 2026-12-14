@@ -139,6 +139,8 @@ mkdir -p var
 
 Both commands connect to Telegram. Check `remaining` and the exit code: update exits 2 when days remain unconfirmed, stops on FloodWait, and can be resumed with the same command after the reported wait. It skips confirmed days; use `fetch` explicitly to recheck later edits. Current/future days and missing or unsupported attachments cannot confirm full coverage. For a saved folder, [inspect an offline plan before updating](docs/reference/README.md#update-archives-for-a-saved-folder); use `summary.status == "complete"` to check full coverage.
 
+To inspect a past observation, open [folder snapshot history](docs/reference/folder-history.md). Back up the inventory database before the first write with this version.
+
 ## Update the executable
 
 Stop running commands and scheduled jobs. Keep the old binary and [back up SQLite databases](docs/release/README.md#back-up-and-restore-your-sqlite-databases), then try the new binary on restored copies. A write may migrate a database; executable rollback alone does not undo that migration.

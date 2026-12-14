@@ -106,6 +106,8 @@ tgsh-open archive update-folder --inventory-db "$inventory_db" --profile reading
 
 This command has no `--confirm` flag. Removing `--plan` starts the live operation. Check `mode: "update"`, `owner_verified` and `summary.status`. Full coverage is `complete`. Exit `0` can also occur with unsupported sources. Exit `2` can indicate a partial snapshot or remaining eligible days. Exit `1` indicates an error or interruption. Report any gaps and committed progress. Stop on FloodWait, which can appear as `summary.status: "flood_wait"`. Resume only within the existing request after resolving the cause and any reported wait; ask if the scope changes. Never retry a Telegram mutation with an uncertain outcome.
 
+For saved folder definitions and contents, use `folders snapshots` with the same `--db` and `--profile`. Pass an exact `observed_at` to `folders show --at`. The latest snapshot can be partial.
+
 ## Find a PDF and extract the matching version
 
 > Find `report.pdf` in the local archive for channel 725. Search for “annual reporting threshold” inside the PDF as well. Use the existing cache and show the matching observation. Describe any further indexing or extraction needed.
