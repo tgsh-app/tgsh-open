@@ -23,7 +23,9 @@ const (
 	applicationID       = 0x5447494E // TGIN
 	dialogSchemaVersion = 2
 	folderSchemaVersion = 3
-	schemaVersion       = 4
+	// schemaVersion remains the dialog membership threshold used by existing readers.
+	schemaVersion              = 4
+	folderHistorySchemaVersion = 5
 )
 
 // On Unix, closing a raw file descriptor can release SQLite locks held by this
@@ -126,7 +128,7 @@ func checkIdentity(app, version int32) error {
 	if app != applicationID {
 		return errors.New("SQLite file does not belong to tgsh-open inventory")
 	}
-	if version < dialogSchemaVersion || version > schemaVersion {
+	if version < dialogSchemaVersion || version > folderHistorySchemaVersion {
 		return fmt.Errorf("unsupported tgsh-open database schema version %d", version)
 	}
 	return nil
@@ -201,12 +203,23 @@ func writeTransaction(ctx context.Context, path string, initialize bool, write f
 	}
 	defer tx.Rollback()
 	if initialize {
-		pragmas := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, schemaVersion)
-		if _, err := tx.ExecContext(ctx, schema+folderSchema+membershipSchema+pragmas); err != nil {
+		pragmas := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, folderHistorySchemaVersion)
+		if _, err := tx.ExecContext(ctx, schema+folderHistorySchema+membershipSchema+pragmas); err != nil {
 			return err
 		}
-	} else if err := migrateMembership(ctx, tx); err != nil {
-		return err
+	} else {
+		version, err := readSchemaVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if version < schemaVersion {
+			if err := migrateMembership(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if err := migrateFolderHistory(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if err := write(tx); err != nil {
 		return err

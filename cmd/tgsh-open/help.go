@@ -127,8 +127,11 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
 		"Use db snapshots to choose two complete observations from the same profile."},
 	{"folders collect", `  tgsh-open folders collect --db FILE --profile LABEL --account LABEL
                             [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]`,
-		"Pass a local profile label. The first successful collection binds an unused profile to the session owner."},
-	{"folders show", "  tgsh-open folders show --db FILE --profile LABEL", "Run folders collect to save a folder snapshot first."},
+		"Pass a local profile label. The first successful collection binds an unused profile to the session owner.\nEach accepted observation is retained, including partial results. Failed reads do not create an empty snapshot."},
+	{"folders snapshots", "  tgsh-open folders snapshots --db FILE --profile LABEL",
+		"List retained folder observation times, acceptance order, completeness and rules version offline.\nAn empty list means no saved observation. Legacy databases expose only their single retained snapshot.\nReads never migrate the database; a successful write upgrades its schema."},
+	{"folders show", "  tgsh-open folders show --db FILE --profile LABEL [--at OBSERVED_AT]",
+		"Read the latest folder snapshot offline, including partial results.\nUse folders snapshots to find an exact --at time (RFC 3339); missing times fail without fallback.\nRules, folder order and observed members come from that snapshot without reevaluation.\nRun folders collect to save a folder snapshot first."},
 	{"folders edit", folderEditUsage, folderEditDetails},
 	{"messages recent", `  tgsh-open messages recent --account LABEL --peer-type channel|chat|user --peer-id ID --limit N
                             [--expect-owner ID] [--proxy URL] [--config FILE] [--timeout DURATION]`,

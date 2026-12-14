@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/tgsh-app/tgsh-open"
@@ -37,7 +38,7 @@ func runFoldersWithCollector(ctx context.Context, args []string, out, diagnostic
 		return writeHelp(out, "folders")
 	case "edit":
 		return runFolderEdit(ctx, args[1:], out)
-	case "collect", "show":
+	case "collect", "show", "snapshots":
 	default:
 		return finish(fmt.Errorf("unknown folders command %q. Run tgsh-open folders help", args[0]))
 	}
@@ -48,6 +49,25 @@ func runFoldersWithCollector(ctx context.Context, args []string, out, diagnostic
 	var options collector.Options
 	var sessionProfile profileFlags
 	var timeout time.Duration
+	var at time.Time
+	if args[0] == "show" {
+		flags.Func("at", "exact saved observation time (RFC 3339)", func(value string) error {
+			parsed, err := time.Parse(time.RFC3339Nano, value)
+			// time.Parse silently truncates extra fractional digits. An exact
+			// selector must refuse precision that the stored time cannot retain.
+			fractionDigits := 0
+			if separator := strings.IndexAny(value, ".,"); separator >= 0 {
+				for i := separator + 1; i < len(value) && value[i] >= '0' && value[i] <= '9'; i++ {
+					fractionDigits++
+				}
+			}
+			if err != nil || parsed.IsZero() || fractionDigits > 9 {
+				return errors.New("--at must be a non-zero RFC 3339 observation time with at most 9 fractional digits; see folders snapshots")
+			}
+			at = parsed
+			return nil
+		})
+	}
 	if args[0] == "collect" {
 		flags.StringVar(&options.Account, "account", "", "explicit gotd/cli user-session label")
 		flags.StringVar(&options.Config, "config", "", "gotd/cli YAML configuration file")
@@ -72,8 +92,21 @@ func runFoldersWithCollector(ctx context.Context, args []string, out, diagnostic
 	if flags.NArg() != 0 {
 		return finish(fmt.Errorf("folders %s accepts flags only", args[0]))
 	}
+	if args[0] == "snapshots" {
+		view, err := inventorydb.ListFolderSnapshots(ctx, *path, *profile)
+		if err != nil {
+			return finish(fmt.Errorf("folders snapshots: %w", err))
+		}
+		return finish(inventory.WriteJSON(out, view))
+	}
 	if args[0] == "show" {
-		view, err := inventorydb.ShowFolders(ctx, *path, *profile)
+		var view inventorydb.FolderView
+		var err error
+		if at.IsZero() {
+			view, err = inventorydb.ShowFolders(ctx, *path, *profile)
+		} else {
+			view, err = inventorydb.ShowFoldersAt(ctx, *path, *profile, at)
+		}
 		if err != nil {
 			return finish(fmt.Errorf("folders show: %w", err))
 		}
@@ -105,6 +138,9 @@ func runFoldersWithCollector(ctx context.Context, args []string, out, diagnostic
 		return finish(err)
 	}
 	stage = collector.StorageFailure
+	if snapshot == nil {
+		return finish(errors.New("folder collection returned no observation"))
+	}
 	view, err := inventorydb.SaveFolders(ctx, *path, *profile, owner, *snapshot)
 	if err != nil {
 		return finish(err)
