@@ -144,6 +144,7 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
 	{"folders show", "  tgsh-open folders show --db FILE --profile LABEL [--at OBSERVED_AT]",
 		"Read the latest folder snapshot offline, including partial results.\nUse folders snapshots to find an exact --at time (RFC 3339); missing times fail without fallback.\nRules, folder order and observed members come from that snapshot without reevaluation.\nRun folders collect to save a folder snapshot first."},
 	{"folders explain", folderExplainUsage, folderExplainDetails},
+	{"folders diff", folderDiffUsage, folderDiffDetails},
 	{"folders edit", folderEditUsage, folderEditDetails},
 	{"messages recent", `  tgsh-open messages recent --account LABEL --peer-type channel|chat|user --peer-id ID --limit N
                             [--expect-owner ID] [--proxy URL] [--config FILE] [--timeout DURATION]`,

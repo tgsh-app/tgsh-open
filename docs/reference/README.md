@@ -25,6 +25,7 @@ Run `./tgsh-open --help` for all commands, `./tgsh-open archive --help` for a gr
 | Store and compare snapshots | [`db import`, `show`, `snapshots`, `compare`, `diff`](#import-and-read-chat-lists-in-sqlite) |
 | Inspect and change folders | [`folders collect`, `show`, `edit`](#collect-custom-telegram-folders) |
 | Explain saved folder membership and gaps offline | [`folders explain`](folder-explain.md): rules, references, exclusions, unknown facts and exact chat selection. |
+| Compare two saved folder observations offline | [`folders diff`](folder-diff.md): exact times in one profile, definition changes, ordered pins and observed composition with partial evidence kept unknown. |
 | Read and change messages | [`messages recent`](#read-recent-messages), [`send`](#send-one-text-message), [`edit`](#edit-one-text-message) |
 | Change participation | [`membership join`, `join-invite`](#join-one-channel-or-group), [`leave`](#leave-one-channel-or-group) |
 | Populate an archive | [`archive fetch`, `backfill`, `import`](#archive-public-channel-history-offline) |
@@ -289,6 +290,8 @@ A `complete` folder with `members: []` is confirmed empty for that observation. 
 Each accepted folder snapshot is saved atomically. List [folder history](folder-history.md) with `folders snapshots` and pass the exact `observed_at` to `folders show --at`. Without the flag you get the latest snapshot, including a partial one. If a profile starts with folder collection, `db show` reports that it has no dialog inventory snapshot until the first `db import`.
 
 Explain a saved folder with `tgsh-open folders explain --db inventory.sqlite --profile example --folder 2`. Use `--peer-type user --peer-id 8` for one chat and optional `--at` for an exact snapshot. The [offline explanation reference](folder-explain.md) distinguishes exclusions, known mismatches and missing evidence.
+
+Compare two exact observations with `tgsh-open folders diff --db inventory.sqlite --profile example --from 2026-12-01T10:00:00.000000123Z --to 2026-12-02T10:00:00.000000123Z` (fictional times; select actual `observed_at` values with `folders snapshots`). The [folder diff reference](folder-diff.md) shows definition changes separately from composition: reordered pins are visible, and changing unread state under a stable rule is not a rule edit. Missing keys in partial samples remain unknown.
 
 ### Edit one chat in a custom folder
 

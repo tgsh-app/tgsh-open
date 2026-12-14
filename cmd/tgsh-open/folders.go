@@ -37,6 +37,8 @@ func runFoldersWithCollector(ctx context.Context, args []string, out, diagnostic
 		return writeHelp(out, "folders")
 	case "explain":
 		return runFolderExplain(ctx, args[1:], out)
+	case "diff":
+		return runFolderDiff(ctx, args[1:], out)
 	case "edit":
 		return runFolderEdit(ctx, args[1:], out)
 	case "collect", "show", "snapshots":

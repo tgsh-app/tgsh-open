@@ -117,6 +117,20 @@ tgsh-open folders explain --db inventory.sqlite --profile example --folder 2 --p
 
 Use the selected inventory database and profile; these labels and IDs are fictional. Add `--at OBSERVED_AT` for one exact saved snapshot. Report `member_count`, reference outcomes and the selected chat outcome. `excluded`, `not_matched` and `unknown` have different meanings. An unresolved reference is not proof of disappearance; four known members remain known in a partial result. Name the missing inputs in `reasons` and `unavailable_inputs`; do not fill them from another time or owner, or collect a new list for an offline explanation.
 
+### Compare folder observations offline
+
+> Compare two saved observations of the example profile. Show renames, positions and pin order separately from composition. Explain which differences remain unknown.
+
+See the [folder diff reference](../../../docs/reference/folder-diff.md). These times are fictional; use exact `observed_at` values from the first command:
+
+```sh
+tgsh-open folders snapshots --db inventory.sqlite --profile example
+tgsh-open folders diff --db inventory.sqlite --profile example \
+  --from 2026-12-01T10:00:00.000000123Z --to 2026-12-02T10:00:00.000000123Z
+```
+
+Read `definitions[].changes` and `membership` separately. A pin reorder changes the definition even with identical members. A stable dynamic unread rule can yield a different composition without an edit; claim a link only when `rule_links` supplies direct evidence. Report `unknown_in_from`/`unknown_in_to` as unknown, not arrivals, exclusions or disappearance. Missing observations fail; unavailable lists, unavailable member rows, partial subsets and confirmed empty sets remain distinct. Do not select another time or owner or collect replacements.
+
 ## Find a PDF and extract the matching version
 
 > Find `report.pdf` in the local archive for channel 725. Search for “annual reporting threshold” inside the PDF as well. Use the existing cache and show the matching observation. Describe any further indexing or extraction needed.

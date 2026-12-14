@@ -31,7 +31,11 @@ Exit 0 means the explanation was read, including unknown outcomes; errors exit 1
   tgsh-open folders explain --db inventory.sqlite --profile example --folder 2 --peer-type user --peer-id 8`
 
 func bindFolderObservationTime(flags *flag.FlagSet, at *time.Time) {
-	flags.Func("at", "exact saved observation time (RFC 3339)", func(value string) error {
+	bindNamedFolderObservationTime(flags, "at", at)
+}
+
+func bindNamedFolderObservationTime(flags *flag.FlagSet, name string, at *time.Time) {
+	flags.Func(name, "exact saved observation time (RFC 3339)", func(value string) error {
 		parsed, err := time.Parse(time.RFC3339Nano, value)
 		// time.Parse silently truncates extra fractional digits. An exact
 		// selector must refuse precision that the stored time cannot retain.
@@ -42,7 +46,7 @@ func bindFolderObservationTime(flags *flag.FlagSet, at *time.Time) {
 			}
 		}
 		if err != nil || parsed.IsZero() || fractionDigits > 9 {
-			return errors.New("--at must be a non-zero RFC 3339 observation time with at most 9 fractional digits; see folders snapshots")
+			return fmt.Errorf("--%s must be a non-zero RFC 3339 observation time with at most 9 fractional digits; see folders snapshots", name)
 		}
 		*at = parsed
 		return nil
