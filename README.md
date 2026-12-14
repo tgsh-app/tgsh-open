@@ -125,6 +125,16 @@ After verifying the owner, save a private inventory. Replace `101` and, if neede
 
 Already imported several lists into SQLite? [View a chat list at a given time](docs/reference/inventory-at.md) offline.
 
+For saved custom folders as well, use the [offline account overview](docs/reference/account-overview.md). Start with a short summary, select a folder by ID, or write a complete reconciliation file directly:
+
+```bash
+./tgsh-open db overview --db var/inventory.sqlite --profile demo
+./tgsh-open db overview --db var/inventory.sqlite --profile demo --output compact --folder 2 --limit 5
+./tgsh-open db overview --db var/inventory.sqlite --profile demo --output full > var/overview.json
+```
+
+The examples are fictional. Reads leave the database unchanged. Inventory and folders can have different observation times; unavailable evidence stays unknown. Full output forbids filters and limits.
+
 ## Keep an archive up to date
 
 After account setup, [fetch history](docs/reference/README.md#archive-public-channel-history-offline) to create a separate archive. Then use [`archive update`](docs/reference/README.md#update-an-existing-archive-after-a-pause) to fill unconfirmed days in an existing archive. For example, replace the public broadcast username and owner below and add `--config FILE` when needed:

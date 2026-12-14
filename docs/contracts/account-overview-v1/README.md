@@ -2,7 +2,7 @@
 
 **English** · [Русский](README.ru.md)
 
-A local reader can use one file to inspect a single account at a chosen time, including the main list, archive and custom folders. This document proposes an **output** for a future offline overview. The current CLI does not emit it. Existing [Inventory v1 input](../inventory-v1/README.md) and [two-profile comparison](../../reference/inventory-summary.md) remain unchanged.
+A local reader can use one file to inspect a single account at a chosen time, including the main list, archive and custom folders. This **output** is available through the [offline account overview](../../reference/account-overview.md): `tgsh-open db overview --db inventory.sqlite --profile demo --output full`. Add `--as-of TIME` for an inclusive UTC cutoff. Full output rejects filters and limits. Existing [Inventory v1 input](../inventory-v1/README.md) and [two-profile comparison](../../reference/inventory-summary.md) remain unchanged.
 
 [JSON Schema](schema.json) checks the structure. Apply the semantic rules below as well. Use only a complete, unfiltered export for reconciliation. Counts, paginated output and filtered views are separate presentations. The file contains private identifiers even without titles. It does not contain messages, names, credentials, invitation links or local paths.
 

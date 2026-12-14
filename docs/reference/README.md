@@ -14,7 +14,7 @@ Channel support covers the documented reads, archiving and membership actions; t
 
 ## Find a command
 
-Run `./tgsh-open --help` for all commands, `./tgsh-open archive --help` for a group, or `./tgsh-open archive search --help` for one command. Put flags before positional filenames. Results are JSON except help and `archive extract` (raw bytes); errors normally go to stderr. Account preflight and connect return JSON status reports. Exit codes are command-specific below.
+Run `./tgsh-open --help` for all commands, `./tgsh-open archive --help` for a group, or `./tgsh-open archive search --help` for one command. Put flags before positional filenames. Results are JSON except help, the default `db overview` text summary and `archive extract` (raw bytes); errors normally go to stderr. Account preflight and connect return JSON status reports. Exit codes are command-specific below.
 
 | Task | Commands and details |
 | --- | --- |
@@ -263,6 +263,16 @@ After the imports above, compare the two profiles, select a partial attempt, or 
 ```
 
 For an [inventory as of a given time](inventory-at.md), use `db show --as-of` with a UTC cutoff or `--at` with an exact finish time.
+
+For an [offline account overview with custom folders](account-overview.md), inspect the summary, choose a numeric folder ID, or produce the whole reconciliation file:
+
+```bash
+./tgsh-open db overview --db var/inventory.sqlite --profile sample-a
+./tgsh-open db overview --db var/inventory.sqlite --profile sample-a --output compact --folder 2 --limit 5
+./tgsh-open db overview --db var/inventory.sqlite --profile sample-a --as-of 2026-12-10T12:00:00Z --output full > var/overview.json
+```
+
+Use an existing saved folder ID for the second command; the inventory input examples alone do not contain custom folders. The blocks share one read-only transaction but retain their independent observation times. Unknown and outside counts are separate. Full output rejects filters and limits; check exit 0 before reconciling.
 
 `db snapshots` lists observations newest first. Copy their exact `finished_at` values into `--first-at` or `--second-at` to select either side of `db compare`. Each side defaults to its latest complete snapshot. The output shows each snapshot's profile, owner, source, times and folder completeness. Peers match by type and ID. `common` contains peers observed on both sides, and `only_first` and `only_second` require confirmed absence from the opposite side. Unobserved peers on a partial side appear in `unknown_in_first` or `unknown_in_second`.
 
