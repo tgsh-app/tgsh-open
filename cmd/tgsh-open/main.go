@@ -25,7 +25,14 @@ func main() {
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, error) {
+func run(ctx context.Context, args []string, out, diagnostics io.Writer) (code int, err error) {
+	if outputRequested(args) {
+		defer func() {
+			if err != nil {
+				err = errors.New("output request failed; check flags and local source")
+			}
+		}()
+	}
 	if len(args) == 0 {
 		writeHelp(diagnostics, "")
 		return 1, errors.New("provide a command")
@@ -59,6 +66,10 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var title, id string
+	var output *outputFlags
+	if args[0] == "list" || args[0] == "search" {
+		output = bindOutputFlags(flags, nil)
+	}
 	switch args[0] {
 	case "list", "compare":
 	case "search":
@@ -74,6 +85,11 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 		return finish(withHelp(args[0], err))
 	}
 
+	if output != nil {
+		if err := output.validate(0); err != nil {
+			return finish(err)
+		}
+	}
 	switch args[0] {
 	case "list", "search":
 		if flags.NArg() != 1 {
@@ -84,11 +100,30 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (int, e
 			return 1, err
 		}
 		if args[0] == "list" {
+			if output.Mode != "" {
+				rows := make([]inventory.LocatedDialog, 0, len(o.Folders.Main.Dialogs)+len(o.Folders.Archive.Dialogs))
+				for _, folder := range []struct {
+					name string
+					rows []inventory.Dialog
+				}{
+					{"main", o.Folders.Main.Dialogs}, {"archive", o.Folders.Archive.Dialogs},
+				} {
+					for _, row := range folder.rows {
+						rows = append(rows, inventory.LocatedDialog{Folder: folder.name, Dialog: row})
+					}
+				}
+				scope, status := inventoryScope(o.Summary(), o.Source)
+				return finish(inventory.WriteJSON(out, inventoryOutput(rows, output.Options, scope, status)))
+			}
 			return finish(inventory.WriteJSON(out, o))
 		}
 		result, err := o.Search(title, id)
 		if err != nil {
 			return 1, err
+		}
+		if output.Mode != "" {
+			scope, status := inventoryScope(result.Observation, o.Source)
+			return finish(inventory.WriteJSON(out, inventoryOutput(result.Matches, output.Options, scope, status)))
 		}
 		return finish(inventory.WriteJSON(out, result))
 	case "compare":

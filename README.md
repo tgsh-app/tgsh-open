@@ -12,6 +12,8 @@ Channel support covers the documented reads, archiving and membership actions; t
 
 [First offline result](#try-it-with-sample-data) · [Connect an account](#connect-your-own-account) · [Use an agent](#use-with-codex-or-claude-code) · [Command reference](docs/reference/README.md)
 
+For scripts and agents: optional [count, exact keys and compact JSON](docs/reference/output.md) for offline inventory and archive searches. Existing output stays unchanged without the new flags.
+
 ## Install or build
 
 **Have a candidate package?** Use the [platform, verification and installation guide](docs/release/README.md). Candidate targets are Linux amd64, Windows amd64 and macOS arm64/amd64. Packages need neither Go nor the SQLite CLI. Public release downloads are not guaranteed; the guide describes local candidate archives and their trusted checksums. Extracted packages contain a binary and `examples/`; their README is the release guide. Installer scripts, source examples and agent skills belong to the source checkout.

@@ -10,6 +10,22 @@
 
 Пути к готовым примерам указаны относительно корня репозитория. При отдельной установке инструкции используйте ту же справку CLI и сценарии с выбранными локальными файлами.
 
+## Данные только для следующего шага
+
+> Сначала посчитай совпадения в вымышленных локальных данных, затем верни не больше трёх точных ключей. Короткий текст покажи только если он нужен для выбора источника. Работай офлайн.
+
+```bash
+tgsh-open search --title 'Клуб' --output count docs/contracts/inventory-v1/examples/a-complete.json
+tgsh-open search --title 'Клуб' --output keys --limit 3 docs/contracts/inventory-v1/examples/a-complete.json
+tgsh-open search --title 'Клуб' --output compact --limit 3 --snippet-chars 40 docs/contracts/inventory-v1/examples/a-complete.json
+# Для уже существующего локального архива:
+tgsh-open archive search --db history.sqlite --query 'Пример' --output count
+tgsh-open archive search --db history.sqlite --query 'Пример' --output keys --limit 3
+tgsh-open archive search-pdf --db history.sqlite --query 'Пример' --output compact --limit 3 --snippet-chars 40
+```
+
+Все три режима возвращают JSON. Проверяйте `total`, `returned`, `has_more`, `source_status`, PDF `scope.index_status` и `truncated` каждого фрагмента. Count не возвращает строк. Сохраняйте владельца инвентаря, тип, строковый ID и папку; точный `observation_key` совпадения архива копируйте в `archive context/extract --observation` с той же базой. Числовые ID архива остаются целыми; используйте точный JSON-парсер. Keys исключает содержимое, имена файлов, пути и метки, но ID и факт совпадения могут раскрывать сведения. Неполный/неизвестный источник и отсутствие PDF-индекса не доказывают отсутствия в Telegram. Подробности ошибок таких запросов скрыты; доступ к файлам не меняется. Для живого `messages recent` остаётся прежний явный `--limit 1..100`; нового режима и общего итога истории нет. Для прежнего формата уберите новые опции.
+
 ## Первый запуск на готовых данных
 
 > Из корня репозитория найди «Клуб» в примере списка чатов. Затем импортируй готовую выгрузку канала в новый временный каталог вне репозитория, найди вложение по имени файла и извлеки его туда. Не открывай соседние сообщения, пока я не попрошу контекст. Работай офлайн.

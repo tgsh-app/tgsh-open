@@ -40,6 +40,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	var dialog archivedb.DialogID
 	var observation *string
 	var search archivedb.SearchOptions
+	var output *outputFlags
 	var imported archivedb.ImportOptions
 	var coverage archivedb.CoverageOptions
 	var before, after int
@@ -83,6 +84,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		flags.StringVar(&search.Timezone, "timezone", "", "IANA time zone for date bounds (default UTC)")
 		flags.StringVar(&search.Kind, "kind", "", "attachment kind (photo or document)")
 		flags.IntVar(&search.Limit, "limit", archivedb.DefaultSearchLimit, "maximum number of posts")
+		output = bindOutputFlags(flags, &search.Limit)
 	default:
 		return finish(fmt.Errorf("unknown archive command %q. Run tgsh-open archive help", args[0]))
 	}
@@ -121,6 +123,16 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	}
 	if args[0] == "search" {
 		search.DialogID = dialog
+		if err := output.validate(search.Limit); err != nil {
+			return finish(err)
+		}
+		if output.Mode != "" {
+			result, err := archivedb.SearchReduced(ctx, *path, search, output.Options)
+			if err != nil {
+				return finish(err)
+			}
+			return finish(inventory.WriteJSON(out, result))
+		}
 		result, err := archivedb.Search(ctx, *path, search)
 		if err != nil {
 			return finish(withHelp(flags.Name(), err))

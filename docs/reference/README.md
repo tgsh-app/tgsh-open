@@ -1,5 +1,7 @@
 # Command reference
 
+Optional [output volume controls](output.md): `--output count|keys|compact`, `--limit`, `--snippet-chars` for offline inventory and archive searches.
+
 **English** · [Русский](README.ru.md) · [Getting started](../../README.md)
 
 Detailed behavior, examples, output fields and recovery steps for the current CLI. Run checkout examples from the repository root with an existing `./tgsh-open` binary. Paths such as `docs/contracts/` and `skills/` belong to the checkout; an extracted release package has `examples/` instead and does not include the skill. For an installed executable, substitute its path or `tgsh-open` on `PATH`. Bash examples use a POSIX environment unless a narrower requirement is stated.
@@ -9,7 +11,6 @@ tgsh-open is developed independently by the [project contributors](https://githu
 Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram; `archive update-folder --plan` stays local. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
 
 Channel support covers the documented reads, archiving and membership actions; this is not a full channel viewer. There is no dedicated display of sponsored messages. Takeout is not implemented.
-
 
 ## Find a command
 

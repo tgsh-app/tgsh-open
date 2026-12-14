@@ -16,6 +16,7 @@ func runArchivePDF(ctx context.Context, command string, args []string, out io.Wr
 	flags.SetOutput(io.Discard)
 	path := flags.String("db", "", "local archive SQLite file")
 	var search archivedb.PDFSearchOptions
+	var output *outputFlags
 	if command == "search-pdf" {
 		flags.StringVar(&search.Query, "query", "", "case-insensitive substring in PDF text")
 		flags.Func("channel", "optional signed decimal archive ID", func(value string) error {
@@ -29,6 +30,7 @@ func runArchivePDF(ctx context.Context, command string, args []string, out io.Wr
 			return err
 		})
 		flags.IntVar(&search.Limit, "limit", archivedb.DefaultSearchLimit, "maximum number of matching observations")
+		output = bindOutputFlags(flags, &search.Limit)
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -41,6 +43,16 @@ func runArchivePDF(ctx context.Context, command string, args []string, out io.Wr
 	}
 	if command == "index-pdf" {
 		result, err := archivedb.IndexPDFs(ctx, *path)
+		if err != nil {
+			return finish(err)
+		}
+		return finish(inventory.WriteJSON(out, result))
+	}
+	if err := output.validate(search.Limit); err != nil {
+		return finish(err)
+	}
+	if output.Mode != "" {
+		result, err := archivedb.SearchPDFsReduced(ctx, *path, search, output.Options)
 		if err != nil {
 			return finish(err)
 		}

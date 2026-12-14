@@ -10,6 +10,22 @@ Use an existing `tgsh-open` binary on `PATH` or substitute `./tgsh-open` in the 
 
 Bundled example paths are relative to the repository root. A separately installed skill uses the same CLI help and workflows with locally chosen files.
 
+## Request only the next step's data
+
+> Count the fictional local matches first, then return at most three exact keys. Only show short text if I need it to choose a source. Work offline.
+
+```bash
+tgsh-open search --title 'Клуб' --output count docs/contracts/inventory-v1/examples/a-complete.json
+tgsh-open search --title 'Клуб' --output keys --limit 3 docs/contracts/inventory-v1/examples/a-complete.json
+tgsh-open search --title 'Клуб' --output compact --limit 3 --snippet-chars 40 docs/contracts/inventory-v1/examples/a-complete.json
+# With an existing local archive:
+tgsh-open archive search --db history.sqlite --query 'Example' --output count
+tgsh-open archive search --db history.sqlite --query 'Example' --output keys --limit 3
+tgsh-open archive search-pdf --db history.sqlite --query 'Example' --output compact --limit 3 --snippet-chars 40
+```
+
+All three modes return JSON. Inspect `total`, `returned`, `has_more`, `source_status`, PDF `scope.index_status` and each fragment's `truncated`. Count returns no rows. Preserve inventory owner, peer type, string ID and folder; copy an archive match's exact `observation_key` to `archive context/extract --observation`, using the same database. Numeric archive IDs remain integers; use an exact JSON parser. Keys omit source content, filenames, paths and labels, but IDs and match existence can disclose information. A partial/unknown source or absent PDF index cannot establish absence from Telegram. Error detail is suppressed for these output requests; file access is unchanged. For live `messages recent`, retain its existing explicit `--limit 1..100`; it has no new output mode or total-history count. Omit new options for the old output format.
+
 ## First run with bundled data
 
 > From the repository root, search the bundled inventory for «Клуб». Use only local reads. Then import the bundled channel export into a fresh temporary directory outside the checkout, find its attachment by filename and extract it there. Do not fetch neighboring messages unless I request context. Work offline.

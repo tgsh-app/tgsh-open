@@ -110,12 +110,12 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
 	{"collect", `  tgsh-open collect --account LABEL [--config FILE] [--expect-owner ID]
                     [--proxy URL] [--limit N] [--timeout DURATION]`,
 		"Use tgsh-open doctor --account LABEL to check the session files first. Collect connects to Telegram."},
-	{"list", "  tgsh-open list FILE", "Read one inventory snapshot JSON file offline."},
-	{"search", "  tgsh-open search (--title SUBSTRING | --id ID) FILE", "Search one inventory snapshot JSON file offline."},
+	{"list", "  tgsh-open list [--output count|keys|compact] [--limit N] [--snippet-chars N] FILE", "Read one inventory snapshot JSON file offline.\n" + outputHelp},
+	{"search", "  tgsh-open search (--title SUBSTRING | --id ID) [--output count|keys|compact] [--limit N] [--snippet-chars N] FILE", "Search one inventory snapshot JSON file offline.\n" + outputHelp},
 	{"compare", "  tgsh-open compare FIRST_FILE SECOND_FILE", "Compare two inventory snapshot JSON files offline."},
 	{"db import", "  tgsh-open db import --db FILE --profile LABEL [--bind-owner ID] SNAPSHOT.json",
 		"For an unbound profile, pass the snapshot's owner_user_id as --bind-owner."},
-	{"db show", "  tgsh-open db show --db FILE --profile LABEL", "Use db import to add a snapshot before showing a profile."},
+	{"db show", "  tgsh-open db show --db FILE --profile LABEL [--output count|keys|compact] [--limit N] [--snippet-chars N]", "Use db import to add a snapshot before showing a profile.\n" + outputHelp},
 	{"db snapshots", "  tgsh-open db snapshots --db FILE --profile LABEL", "List saved observations and their finished_at values."},
 	{"db compare", `  tgsh-open db compare --db FILE --first LABEL --second LABEL
                        [--first-at FINISHED_AT] [--second-at FINISHED_AT]`,
@@ -129,7 +129,7 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
 	{"folders edit", folderEditUsage, folderEditDetails},
 	{"messages recent", `  tgsh-open messages recent --account LABEL --peer-type channel|chat|user --peer-id ID --limit N
                             [--expect-owner ID] [--proxy URL] [--config FILE] [--timeout DURATION]`,
-		"Use collect with the same account to find a peer_type and peer_id. Choose a limit from 1 to 100."},
+		"Use collect with the same account to find a peer_type and peer_id. Choose a limit from 1 to 100. This live read has no --output mode or total-history count."},
 	{"messages send", messagesSendUsage, messagesSendDetails},
 	{"messages edit", messagesEditUsage, messagesEditDetails},
 	{"membership join", `  tgsh-open membership join --account LABEL --expect-owner ID --username USERNAME --plan DIR
@@ -177,18 +177,19 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
 		"Use the archive ID returned by import or fetch to list messages and attachment metadata."},
 	{"archive search", `  tgsh-open archive search --db FILE --query TEXT [--channel ID | --dialog user:OWNER:PEER]
                            [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--timezone IANA]
-                           [--kind photo|document] [--limit N]`, `Search a local SQLite archive for a case-insensitive substring in message text or attachment names.
+                           [--kind photo|document] [--limit N] [--output count|keys|compact] [--snippet-chars N]`, `Search a local SQLite archive for a case-insensitive substring in message text or attachment names.
 Use archive import or fetch to populate the database. Date bounds are inclusive in the selected time zone (default UTC).
 Use --channel with a positive channel ID or a negative basic group ID.
 ` + archiveSearchScopeHelp + `
 
   tgsh-open archive search --db history.sqlite --query 'Offline example' --channel 725
 
-Use the matching message and archive IDs with archive context or archive extract.`},
+Use the matching message and archive IDs with archive context or archive extract.
+` + outputHelp},
 	{"archive index-pdf", "  tgsh-open archive index-pdf --db FILE",
 		"Index stored PDF attachments in the local archive, then use archive search-pdf."},
-	{"archive search-pdf", "  tgsh-open archive search-pdf --db FILE --query TEXT [--channel ID | --dialog user:OWNER:PEER] [--limit N]",
-		"Run archive index-pdf --db FILE first to index stored PDF attachments.\n" + archiveSearchScopeHelp},
+	{"archive search-pdf", "  tgsh-open archive search-pdf --db FILE --query TEXT [--channel ID | --dialog user:OWNER:PEER] [--limit N] [--output count|keys|compact] [--snippet-chars N]",
+		"Run archive index-pdf --db FILE first to index stored PDF attachments.\n" + archiveSearchScopeHelp + "\n" + outputHelp},
 	{"archive context", `  tgsh-open archive context --db FILE (--channel ID | --dialog user:OWNER:PEER) --message ID [--before N] [--after N]
   tgsh-open archive context --db FILE --observation KEY [--before N] [--after N]`,
 		"Find a message with archive search, or copy a key from archive export to read that exact observation."},
@@ -196,6 +197,17 @@ Use the matching message and archive IDs with archive context or archive extract
   tgsh-open archive extract --db FILE --observation KEY`,
 		"Choose a stored attachment with archive show or archive export. Redirect stdout to a file to save the raw bytes."},
 }
+
+const outputHelp = `Optional --output count|keys|compact returns versioned JSON with total, returned,
+has_more, source_status and items. No flag preserves the existing JSON and limits.
+count returns no rows; keys omits content; compact adds bounded text fragments.
+--limit 1..500 (default 50) applies to keys/compact; explicit --limit with count is invalid.
+--snippet-chars 1..1000 (default 80) applies only to compact, counts Unicode code points,
+and includes ellipses. Fragments report truncated separately from has_more.
+Reduced-output errors are fixed and omit source values and paths. IDs can disclose
+information; file access remains available. Archive totals cover local matches only,
+not complete Telegram history; PDF totals cover indexed text only. Narrow the scope
+or increase --limit to inspect more rows; has_more is not a continuation cursor.`
 
 const archiveHelpNotes = `Archive fetch reports missing_files and includes unsupported_files when nonzero.
 Typed archive fetch returns 3 when the requested dialog is unavailable to the session.
