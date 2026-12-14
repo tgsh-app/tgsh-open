@@ -127,6 +127,35 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
 			"Historical keys may be null (unknown), distinct from a complete empty array.\n" +
 			"Slice flags cannot be combined with --output, --limit or --snippet-chars.\n" +
 			"Example: tgsh-open db show --db inventory.sqlite --profile demo --as-of 2026-01-01T12:00:00Z\n" + outputHelp},
+	{"db overview", `  tgsh-open db overview --db FILE --profile LABEL [--as-of UTC_TIME]
+                        [--output text|count|compact|full] [--limit N]
+                        [--kind KIND] [--folder ID] [--placement PLACEMENT]
+                        [--problem PROBLEM] [--peer-type TYPE --peer-id ID]`,
+		`Read one owner's inventory and custom folders offline in one read-only transaction.
+No session, network, import, migration or external executable is required.
+Select the last complete inventory at the inclusive cutoff, otherwise the last attempt.
+Select the latest folder snapshot independently, including a partial snapshot.
+Times must be RFC 3339 UTC ending in Z, not later than generation time.
+Missing blocks, historical keys and subtype evidence remain unknown, distinct from empty sets.
+Default text is a short summary; count and compact return summary JSON, not reconciliation files.
+Counts describe whole selected observations before filters. Details use the union of inventory
+keys, folder members and unresolved keys. Outside groups cover inventory keys only; unknowns are separate.
+--output full emits the entire account-overview v1 file without titles or profile labels.
+Full output rejects every filter and --limit, even --limit 0. No data means exit 1, no document.
+--limit bounds dialog and folder rows independently (default 20, range 0..1000).
+Count output omits details and rejects --limit. Truncation and scope are explicit.
+--kind: dm, bot, group, broadcast, supergroup, unknown (recorded), unavailable (no evidence).
+--folder: positive numeric ID, never a title; selects members and unresolved keys.
+Missing or ambiguous IDs fail.
+--placement: main, archive, conflict, unknown. --peer-type/--peer-id select an exact typed key.
+--problem: unknown-kind, placement-conflict, folder-partial, unresolved, outside-folders,
+outside-explicit, unknown-folders, unknown-explicit. Filters combine with AND.
+Outside explicit inclusions means outside pinned/include definitions after known exclusions.
+An incomplete folder evaluation cannot prove an absent member is outside every folder.
+
+  tgsh-open db overview --db inventory.sqlite --profile demo
+  tgsh-open db overview --db inventory.sqlite --profile demo --output compact --folder 2 --limit 5
+  tgsh-open db overview --db inventory.sqlite --profile demo --as-of 2026-01-01T12:00:00Z --output full > overview.json`},
 	{"db snapshots", "  tgsh-open db snapshots --db FILE --profile LABEL", "List saved observations and their finished_at values."},
 	{"db compare", `  tgsh-open db compare --db FILE --first LABEL --second LABEL
                        [--first-at FINISHED_AT] [--second-at FINISHED_AT] [--summary]`,

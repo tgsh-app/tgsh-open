@@ -20,6 +20,8 @@ func runDB(ctx context.Context, args []string, out io.Writer) (int, error) {
 		return writeHelp(out, "db")
 	}
 	switch args[0] {
+	case "overview":
+		return runDBOverview(ctx, args[1:], out)
 	case "snapshots", "compare", "diff":
 		return runDBComparison(ctx, args, out)
 	}

@@ -125,6 +125,16 @@ cfg="$HOME/.tgsh-open-personal/account.yaml"
 
 Уже импортировали несколько списков в SQLite? [Посмотрите список на выбранную дату](docs/reference/inventory-at.ru.md) без подключения к Telegram.
 
+Для списка вместе с сохранёнными пользовательскими папками есть [офлайн-обзор аккаунта](docs/reference/account-overview.ru.md). Начните с короткого итога, выберите папку по ID или сразу получите полный файл сверки:
+
+```bash
+./tgsh-open db overview --db var/inventory.sqlite --profile demo
+./tgsh-open db overview --db var/inventory.sqlite --profile demo --output compact --folder 2 --limit 5
+./tgsh-open db overview --db var/inventory.sqlite --profile demo --output full > var/overview.json
+```
+
+Примеры вымышленные. Чтение не изменяет базу. У списка и папок могут различаться времена наблюдения; недоступные сведения остаются неизвестными. В полном файле запрещены фильтры и лимиты.
+
 ## Поддерживать архив в актуальном состоянии
 
 После настройки аккаунта [загрузите историю](docs/reference/README.ru.md#архив-истории-публичного-канала-офлайн) в отдельный архив. Затем используйте [`archive update`](docs/reference/README.ru.md#обновить-существующий-архив-после-паузы), чтобы заполнить неподтверждённые дни в существующем архиве. Например, замените имя публичного вещательного канала и владельца ниже, при необходимости добавьте `--config FILE`:

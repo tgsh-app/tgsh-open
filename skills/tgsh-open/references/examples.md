@@ -70,7 +70,22 @@ tgsh-open archive context --db "$demo/history.sqlite" --channel 725 --message 2 
 
 Expect `target.id: 2`, `target.text: "Offline example"` and empty `before`/`after`. If the user later asks for neighbors, choose explicit `--before` and `--after` counts within that request. Search by filename selects a message; PDF search below returns an `observation_key` for an exact version. An empty PDF search does not prove that the document lacks the phrase: the index may be incomplete.
 
-Use `db show --db FILE --profile NAME --as-of UTC` to inspect a past inventory. Check selected and last_attempt. For an exact snapshot pass `--at` with a finished_at from `db snapshots`. Omit output volume flags.
+## Inspect saved inventory and folders offline
+
+Use `db show --db FILE --profile NAME --as-of UTC` to inspect a [past inventory](../../../docs/reference/inventory-at.md). Check selected and last_attempt. For an exact snapshot pass `--at` with a finished_at from `db snapshots`. Omit output volume flags.
+
+> Summarize the fictional demo profile and its saved folders offline. Show at most five uncertain keys. Save the complete reconciliation file without assembling pages.
+
+With an existing local inventory database, use the [account overview](../../../docs/reference/account-overview.md):
+
+```bash
+tgsh-open db overview --db inventory.sqlite --profile demo
+tgsh-open db overview --db inventory.sqlite --profile demo --output compact --problem unknown-folders --limit 5
+tgsh-open db overview --db inventory.sqlite --profile demo --output compact --folder 2 --limit 5
+tgsh-open db overview --db inventory.sqlite --profile demo --output full > overview.json
+```
+
+Choose a saved numeric folder ID for inspection; duplicate titles do not identify a folder. A key can occur in several folders but counts once in the unique total. Missing evidence is separate from known absence. Check each block's time, completeness and summary truncation. Full output follows account-overview v1, forbids filters and limits, and requires exit 0 before use. Summary counts cover the full selected observations even when detail is filtered. No network, session or database write is needed; folder snapshots must already exist.
 
 ## Archive the history of a custom Telegram folder
 

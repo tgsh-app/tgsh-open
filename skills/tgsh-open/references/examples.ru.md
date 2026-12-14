@@ -70,7 +70,22 @@ tgsh-open archive context --db "$demo/history.sqlite" --channel 725 --message 2 
 
 Ожидаются `target.id: 2`, `target.text: "Offline example"` и пустые `before`/`after`. Если пользователь затем попросит соседей, выберите явные числа `--before` и `--after` в пределах поручения. Поиск по имени файла выбирает сообщение; поиск PDF ниже возвращает `observation_key` для точной версии. Пустая выдача PDF не доказывает отсутствия фразы в документе: индекс может быть неполным.
 
-Для инвентаря на момент времени используйте `db show --db FILE --profile NAME --as-of UTC`. Сверьте selected и last_attempt. Для точного выбора передайте `--at` с finished_at из `db snapshots`. Не добавляйте флаги сокращения вывода.
+## Проверить сохранённый список и папки офлайн
+
+Для [инвентаря на момент времени](../../../docs/reference/inventory-at.ru.md) используйте `db show --db FILE --profile NAME --as-of UTC`. Сверьте selected и last_attempt. Для точного выбора передайте `--at` с finished_at из `db snapshots`. Не добавляйте флаги сокращения вывода.
+
+> Покажи итог вымышленного профиля demo и сохранённых папок офлайн. Выдай не больше пяти ключей с неизвестностью. Сохрани полный файл сверки без сборки страниц.
+
+С существующей локальной базой инвентаря используйте [обзор аккаунта](../../../docs/reference/account-overview.ru.md):
+
+```bash
+tgsh-open db overview --db inventory.sqlite --profile demo
+tgsh-open db overview --db inventory.sqlite --profile demo --output compact --problem unknown-folders --limit 5
+tgsh-open db overview --db inventory.sqlite --profile demo --output compact --folder 2 --limit 5
+tgsh-open db overview --db inventory.sqlite --profile demo --output full > overview.json
+```
+
+Для просмотра выберите числовой ID сохранённой папки: одинаковые названия не определяют папку. Ключ может входить в несколько папок, но в уникальном итоге считается один раз. Недостаток сведений отделён от известного отсутствия. Проверьте время и полноту каждого блока, а также усечение сводки. Полная выдача следует account-overview v1, запрещает фильтры и лимиты и требует кода 0 перед использованием. Счётчики сводки относятся к целым выбранным наблюдениям даже при фильтрах детализации. Сеть, сеанс и запись в базу не нужны; снимки папок должны уже существовать.
 
 ## Сохранить историю пользовательской папки Telegram
 
