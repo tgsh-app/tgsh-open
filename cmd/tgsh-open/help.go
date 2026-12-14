@@ -118,8 +118,11 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
 	{"db show", "  tgsh-open db show --db FILE --profile LABEL [--output count|keys|compact] [--limit N] [--snippet-chars N]", "Use db import to add a snapshot before showing a profile.\n" + outputHelp},
 	{"db snapshots", "  tgsh-open db snapshots --db FILE --profile LABEL", "List saved observations and their finished_at values."},
 	{"db compare", `  tgsh-open db compare --db FILE --first LABEL --second LABEL
-                       [--first-at FINISHED_AT] [--second-at FINISHED_AT]`,
-		"Use db snapshots to find the finished_at values for specific observations."},
+                       [--first-at FINISHED_AT] [--second-at FINISHED_AT] [--summary]`,
+		"Use db snapshots to find the finished_at values for specific observations.\n" +
+			"--summary returns versioned JSON without labels or content, including latest attempts.\n" +
+			"It selects the latest complete snapshot, or the latest attempt if no complete exists.\n" +
+			"Presence is historical local visibility; current Telegram membership remains unknown."},
 	{"db diff", "  tgsh-open db diff --db FILE --profile LABEL --from FINISHED_AT --to FINISHED_AT",
 		"Use db snapshots to choose two complete observations from the same profile."},
 	{"folders collect", `  tgsh-open folders collect --db FILE --profile LABEL --account LABEL
