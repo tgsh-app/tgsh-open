@@ -108,6 +108,15 @@ tgsh-open archive update-folder --inventory-db "$inventory_db" --profile reading
 
 Для истории самих папок вызовите `folders snapshots` с теми же `--db` и `--profile`. Передайте точное `observed_at` в `folders show --at`. Последний снимок может быть частичным.
 
+Чтобы офлайн [объяснить сохранённую папку и пробелы](../../../docs/reference/folder-explain.ru.md):
+
+```sh
+tgsh-open folders explain --db inventory.sqlite --profile example --folder 2
+tgsh-open folders explain --db inventory.sqlite --profile example --folder 2 --peer-type user --peer-id 8
+```
+
+Используйте выбранные базу инвентаря и профиль; метки и ID здесь вымышленные. Для точного сохранённого снимка добавьте `--at OBSERVED_AT`. Сообщите `member_count`, судьбу ссылок и результат выбранного чата. `excluded`, `not_matched` и `unknown` имеют разный смысл. Неразрешённая ссылка не доказывает исчезновение; четыре известных участника остаются известными при частичном результате. Назовите недостающие признаки из `reasons` и `unavailable_inputs`; не дополняйте их данными другого времени или владельца и не собирайте новый список для офлайн-объяснения.
+
 ## Найти PDF и извлечь совпавшую версию
 
 > Найди `report.pdf` в локальном архиве канала 725. Поищи внутри PDF фразу “annual reporting threshold” по существующему кешу и покажи совпавшее наблюдение. Опиши, нужны ли дополнительная индексация или извлечение.

@@ -141,6 +141,8 @@ Both commands connect to Telegram. Check `remaining` and the exit code: update e
 
 To inspect a past observation, open [folder snapshot history](docs/reference/folder-history.md). Back up the inventory database before the first write with this version.
 
+Explain saved membership and gaps offline with `tgsh-open folders explain --db inventory.sqlite --profile example --folder 2`. Add `--peer-type user --peer-id 8` for one exact chat, or `--at` for a saved instant. See [folder explanations](docs/reference/folder-explain.md) for exclusions and unknown evidence.
+
 ## Update the executable
 
 Stop running commands and scheduled jobs. Keep the old binary and [back up SQLite databases](docs/release/README.md#back-up-and-restore-your-sqlite-databases), then try the new binary on restored copies. A write may migrate a database; executable rollback alone does not undo that migration.

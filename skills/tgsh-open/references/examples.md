@@ -108,6 +108,15 @@ This command has no `--confirm` flag. Removing `--plan` starts the live operatio
 
 For saved folder definitions and contents, use `folders snapshots` with the same `--db` and `--profile`. Pass an exact `observed_at` to `folders show --at`. The latest snapshot can be partial.
 
+To [explain the saved folder and gaps](../../../docs/reference/folder-explain.md) offline:
+
+```sh
+tgsh-open folders explain --db inventory.sqlite --profile example --folder 2
+tgsh-open folders explain --db inventory.sqlite --profile example --folder 2 --peer-type user --peer-id 8
+```
+
+Use the selected inventory database and profile; these labels and IDs are fictional. Add `--at OBSERVED_AT` for one exact saved snapshot. Report `member_count`, reference outcomes and the selected chat outcome. `excluded`, `not_matched` and `unknown` have different meanings. An unresolved reference is not proof of disappearance; four known members remain known in a partial result. Name the missing inputs in `reasons` and `unavailable_inputs`; do not fill them from another time or owner, or collect a new list for an offline explanation.
+
 ## Find a PDF and extract the matching version
 
 > Find `report.pdf` in the local archive for channel 725. Search for “annual reporting threshold” inside the PDF as well. Use the existing cache and show the matching observation. Describe any further indexing or extraction needed.

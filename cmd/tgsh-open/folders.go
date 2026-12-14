@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/tgsh-app/tgsh-open"
@@ -36,6 +35,8 @@ func runFoldersWithCollector(ctx context.Context, args []string, out, diagnostic
 	switch args[0] {
 	case "help", "--help", "-h":
 		return writeHelp(out, "folders")
+	case "explain":
+		return runFolderExplain(ctx, args[1:], out)
 	case "edit":
 		return runFolderEdit(ctx, args[1:], out)
 	case "collect", "show", "snapshots":
@@ -51,22 +52,7 @@ func runFoldersWithCollector(ctx context.Context, args []string, out, diagnostic
 	var timeout time.Duration
 	var at time.Time
 	if args[0] == "show" {
-		flags.Func("at", "exact saved observation time (RFC 3339)", func(value string) error {
-			parsed, err := time.Parse(time.RFC3339Nano, value)
-			// time.Parse silently truncates extra fractional digits. An exact
-			// selector must refuse precision that the stored time cannot retain.
-			fractionDigits := 0
-			if separator := strings.IndexAny(value, ".,"); separator >= 0 {
-				for i := separator + 1; i < len(value) && value[i] >= '0' && value[i] <= '9'; i++ {
-					fractionDigits++
-				}
-			}
-			if err != nil || parsed.IsZero() || fractionDigits > 9 {
-				return errors.New("--at must be a non-zero RFC 3339 observation time with at most 9 fractional digits; see folders snapshots")
-			}
-			at = parsed
-			return nil
-		})
+		bindFolderObservationTime(flags, &at)
 	}
 	if args[0] == "collect" {
 		flags.StringVar(&options.Account, "account", "", "explicit gotd/cli user-session label")
