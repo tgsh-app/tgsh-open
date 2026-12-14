@@ -43,6 +43,8 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	var output *outputFlags
 	var imported archivedb.ImportOptions
 	var coverage archivedb.CoverageOptions
+	var summary bool
+	var summaryPeerType, summaryPeerID string
 	var before, after int
 	switch args[0] {
 	case "import":
@@ -51,6 +53,9 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		flags.BoolVar(&imported.ConfirmComplete, "confirm-complete", false, "attest that the export covers the declared dates")
 		archiveWindowFlags(flags, &imported.Window)
 	case "coverage":
+		flags.BoolVar(&summary, "summary", false, "content-free local summary (versioned JSON)")
+		flags.StringVar(&summaryPeerType, "peer-type", "", "summary peer type (channel)")
+		flags.StringVar(&summaryPeerID, "peer-id", "", "summary positive decimal channel ID")
 		flags.StringVar(&channel, "channel", "", "signed decimal archive ID")
 		flags.StringVar(&coverage.Account, "account", "", "filter by account label")
 		flags.Func("owner", "filter by verified Telegram user ID", func(value string) error {
@@ -113,6 +118,31 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	}
 	if flags.NArg() != 0 {
 		return finish(withHelp(flags.Name(), fmt.Errorf("archive %s accepts flags only", args[0])))
+	}
+	if args[0] == "coverage" {
+		var typed, mixed bool
+		flags.Visit(func(f *flag.Flag) {
+			typed = typed || f.Name == "peer-type" || f.Name == "peer-id"
+			mixed = mixed || f.Name == "channel" || f.Name == "dialog"
+		})
+		if !summary && typed {
+			return finish(errors.New("archive coverage --peer-type and --peer-id require --summary"))
+		}
+		if summary {
+			if mixed || summaryPeerType != "channel" {
+				return finish(errors.New("archive coverage --summary requires --peer-type channel --peer-id ID; --channel and --dialog are not accepted"))
+			}
+			id, err := archiveID(summaryPeerID, "--peer-id")
+			if err != nil {
+				return finish(err)
+			}
+			coverage.ChannelID = id
+			result, err := archivedb.CoverageSummary(ctx, *path, coverage)
+			if err != nil {
+				return finish(err)
+			}
+			return finish(inventory.WriteJSON(out, result))
+		}
 	}
 	if dialog != "" {
 		var channelSet bool

@@ -167,8 +167,10 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
                            [--from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA] [--confirm-complete] EXPORT.json`,
 		"Keep attachments alongside the local export at the relative paths in its JSON, then use archive search."},
 	{"archive coverage", `  tgsh-open archive coverage --db FILE (--channel ID | --dialog user:OWNER:PEER) --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
-                             [--account LABEL] [--owner ID]`,
-		"Use the archive ID from import or fetch and specify inclusive local dates."},
+                             [--account LABEL] [--owner ID]
+  tgsh-open archive coverage --summary --db FILE --peer-type channel --peer-id ID
+                             --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA [--account LABEL --owner ID]`,
+		"Use the archive ID from import or fetch and specify inclusive local dates.\n--summary reads local metadata only and returns archive-summary v1 JSON. Local counts are archive-wide;\n--account and --owner together filter coverage only. No Telegram requests or database upgrades.\nSee docs/reference/archive-summary.md for keys, statuses and limits."},
 	{"archive export", "  tgsh-open archive export --db FILE --channel ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA",
 		"Export observations offline for inclusive local dates. Pass an observation's key to archive context or extract with --observation."},
 	{"archive export-incremental", `  tgsh-open archive export-incremental --db FILE --channel ID (--owner ID | --unattributed)
