@@ -261,6 +261,8 @@ After the imports above, compare the two profiles, select a partial attempt, or 
   --from 2026-12-10T09:00:10Z --to 2026-12-10T09:30:10Z
 ```
 
+For an [inventory as of a given time](inventory-at.md), use `db show --as-of` with a UTC cutoff or `--at` with an exact finish time.
+
 `db snapshots` lists observations newest first. Copy their exact `finished_at` values into `--first-at` or `--second-at` to select either side of `db compare`. Each side defaults to its latest complete snapshot. The output shows each snapshot's profile, owner, source, times and folder completeness. Peers match by type and ID. `common` contains peers observed on both sides, and `only_first` and `only_second` require confirmed absence from the opposite side. Unobserved peers on a partial side appear in `unknown_in_first` or `unknown_in_second`.
 
 `db diff` requires two complete snapshots in chronological order. In the example, `user:733` was added, `chat:733` disappeared, and two chats moved between `main` and `archive`.

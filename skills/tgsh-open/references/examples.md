@@ -70,6 +70,8 @@ tgsh-open archive context --db "$demo/history.sqlite" --channel 725 --message 2 
 
 Expect `target.id: 2`, `target.text: "Offline example"` and empty `before`/`after`. If the user later asks for neighbors, choose explicit `--before` and `--after` counts within that request. Search by filename selects a message; PDF search below returns an `observation_key` for an exact version. An empty PDF search does not prove that the document lacks the phrase: the index may be incomplete.
 
+Use `db show --db FILE --profile NAME --as-of UTC` to inspect a past inventory. Check selected and last_attempt. For an exact snapshot pass `--at` with a finished_at from `db snapshots`. Omit output volume flags.
+
 ## Archive the history of a custom Telegram folder
 
 > Preview saving history from the custom folder «Reading», ID 4, for April 14–15, 2026 UTC. Show the saved owner, member types and coverage gaps before asking to read Telegram and update the local archive.

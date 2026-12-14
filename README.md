@@ -123,6 +123,8 @@ After verifying the owner, save a private inventory. Replace `101` and, if neede
 
 `collect` connects to Telegram. Exit 0 means the main and archived lists are complete, 2 means a saved partial list, and 1 means failure. Partial lists can omit accessible chats. Keep separate files for different accounts; [search and compare](docs/reference/README.md#read-saved-inventories) them offline.
 
+Already imported several lists into SQLite? [View a chat list at a given time](docs/reference/inventory-at.md) offline.
+
 ## Keep an archive up to date
 
 After account setup, [fetch history](docs/reference/README.md#archive-public-channel-history-offline) to create a separate archive. Then use [`archive update`](docs/reference/README.md#update-an-existing-archive-after-a-pause) to fill unconfirmed days in an existing archive. For example, replace the public broadcast username and owner below and add `--config FILE` when needed:

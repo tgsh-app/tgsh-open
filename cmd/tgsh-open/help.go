@@ -115,7 +115,18 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
 	{"compare", "  tgsh-open compare FIRST_FILE SECOND_FILE", "Compare two inventory snapshot JSON files offline."},
 	{"db import", "  tgsh-open db import --db FILE --profile LABEL [--bind-owner ID] SNAPSHOT.json",
 		"For an unbound profile, pass the snapshot's owner_user_id as --bind-owner."},
-	{"db show", "  tgsh-open db show --db FILE --profile LABEL [--output count|keys|compact] [--limit N] [--snippet-chars N]", "Use db import to add a snapshot before showing a profile.\n" + outputHelp},
+	{"db show", `  tgsh-open db show --db FILE --profile LABEL [--output count|keys|compact] [--limit N] [--snippet-chars N]
+  tgsh-open db show --db FILE --profile LABEL [--as-of UTC_TIME] [--at FINISHED_AT]`,
+		"Use db import to add a snapshot before showing a profile.\n" +
+			"--as-of selects the latest complete observation finished at or before the UTC cutoff (inclusive).\n" +
+			"If none is complete, return the latest attempt with a warning; missing keys remain unknown.\n" +
+			"--at selects exactly one finish instant from db snapshots, without fallback.\n" +
+			"Times must be RFC 3339 UTC ending in Z. With --at alone, the cutoff is the generation time.\n" +
+			"With both flags, --at must be at or before --as-of; the cutoff cannot be in the future.\n" +
+			"Either flag returns account-overview v1 with inventory and folders=null, without titles.\n" +
+			"Historical keys may be null (unknown), distinct from a complete empty array.\n" +
+			"Slice flags cannot be combined with --output, --limit or --snippet-chars.\n" +
+			"Example: tgsh-open db show --db inventory.sqlite --profile demo --as-of 2026-01-01T12:00:00Z\n" + outputHelp},
 	{"db snapshots", "  tgsh-open db snapshots --db FILE --profile LABEL", "List saved observations and their finished_at values."},
 	{"db compare", `  tgsh-open db compare --db FILE --first LABEL --second LABEL
                        [--first-at FINISHED_AT] [--second-at FINISHED_AT] [--summary]`,
