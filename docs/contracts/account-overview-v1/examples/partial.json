@@ -1,0 +1,55 @@
+{
+  "format": "account-overview",
+  "version": 1,
+  "source": "gotd",
+  "owner_user_id": "101",
+  "as_of": "2026-01-01T12:00:00Z",
+  "generated_at": "2026-01-01T13:00:00Z",
+  "truncated": false,
+  "inventory": {
+    "selected": {
+      "started_at": "2026-01-01T11:00:00Z",
+      "finished_at": "2026-01-01T11:00:10Z",
+      "complete": false,
+      "placement": {
+        "main": {
+          "status": "complete",
+          "reason": null
+        },
+        "archive": {
+          "status": "partial",
+          "reason": "read_error"
+        }
+      }
+    },
+    "last_attempt": {
+      "started_at": "2026-01-01T11:00:00Z",
+      "finished_at": "2026-01-01T11:00:10Z",
+      "complete": false,
+      "placement": {
+        "main": {
+          "status": "complete",
+          "reason": null
+        },
+        "archive": {
+          "status": "partial",
+          "reason": "read_error"
+        }
+      }
+    },
+    "last_complete": null,
+    "dialogs": [
+      {
+        "key": {
+          "peer_type": "user",
+          "peer_id": "7"
+        },
+        "lists": [
+          "main"
+        ],
+        "kind": null
+      }
+    ]
+  },
+  "folders": null
+}

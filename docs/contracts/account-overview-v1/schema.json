@@ -1,0 +1,556 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Account overview v1 (draft)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "source",
+    "owner_user_id",
+    "as_of",
+    "generated_at",
+    "truncated",
+    "inventory",
+    "folders"
+  ],
+  "properties": {
+    "format": {
+      "const": "account-overview"
+    },
+    "version": {
+      "const": 1
+    },
+    "source": {
+      "const": "gotd"
+    },
+    "owner_user_id": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,18}$"
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "truncated": {
+      "const": false
+    },
+    "inventory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/inventory"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "folders": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/folders"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peer_type",
+        "peer_id"
+      ],
+      "properties": {
+        "peer_type": {
+          "enum": [
+            "user",
+            "chat",
+            "channel"
+          ]
+        },
+        "peer_id": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        }
+      }
+    },
+    "scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "limit",
+                "read_error",
+                "not_started",
+                "inconsistent"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "const": "complete"
+            },
+            "reason": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "partial"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "main",
+        "archive"
+      ],
+      "properties": {
+        "main": {
+          "$ref": "#/$defs/scan"
+        },
+        "archive": {
+          "$ref": "#/$defs/scan"
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "started_at",
+        "finished_at",
+        "complete",
+        "placement"
+      ],
+      "properties": {
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "placement": {
+          "$ref": "#/$defs/placement"
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "lists",
+        "kind"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "lists": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "main",
+              "archive"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "unknown",
+                "broadcast",
+                "supergroup",
+                "dm",
+                "bot",
+                "group"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "key": {
+                "properties": {
+                  "peer_type": {
+                    "const": "channel"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  null,
+                  "unknown",
+                  "broadcast",
+                  "supergroup"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "key": {
+                "properties": {
+                  "peer_type": {
+                    "const": "chat"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  null,
+                  "unknown",
+                  "group"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "key": {
+                "properties": {
+                  "peer_type": {
+                    "const": "user"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  null,
+                  "unknown",
+                  "dm",
+                  "bot"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "inventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selected",
+        "last_attempt",
+        "last_complete",
+        "dialogs"
+      ],
+      "properties": {
+        "selected": {
+          "$ref": "#/$defs/observation"
+        },
+        "last_attempt": {
+          "$ref": "#/$defs/observation"
+        },
+        "last_complete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/observation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dialogs": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/entry"
+              },
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pinned",
+        "include",
+        "exclude",
+        "flags"
+      ],
+      "properties": {
+        "pinned": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "uniqueItems": true
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "uniqueItems": true
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "uniqueItems": true
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "contacts",
+              "non_contacts",
+              "groups",
+              "broadcasts",
+              "bots",
+              "exclude_muted",
+              "exclude_read",
+              "exclude_archived"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "folder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "folder_id",
+        "position",
+        "kind",
+        "rules",
+        "status",
+        "reasons",
+        "members",
+        "unresolved"
+      ],
+      "properties": {
+        "folder_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "enum": [
+            "ordinary",
+            "shared"
+          ]
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "uniqueItems": true
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "evidence"
+            ],
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/key"
+              },
+              "evidence": {
+                "enum": [
+                  "pinned",
+                  "include",
+                  "category"
+                ]
+              }
+            }
+          },
+          "uniqueItems": true
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "uniqueItems": true
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "const": "complete"
+            },
+            "reasons": {
+              "maxItems": 0
+            },
+            "unresolved": {
+              "maxItems": 0
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "partial"
+            },
+            "reasons": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "folders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observed_at",
+        "scan",
+        "complete",
+        "items",
+        "unmapped_count"
+      ],
+      "properties": {
+        "observed_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "scan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/placement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/folder"
+          },
+          "uniqueItems": true
+        },
+        "unmapped_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "properties": {
+        "inventory": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "properties": {
+        "folders": {
+          "type": "object"
+        }
+      }
+    }
+  ]
+}
