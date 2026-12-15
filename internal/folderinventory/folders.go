@@ -14,6 +14,9 @@ type Snapshot struct {
 	Complete   bool        `json:"complete"`
 	DialogScan *DialogScan `json:"dialog_scan,omitempty"`
 	Folders    []Folder    `json:"folders"`
+	// Evidence is internal storage metadata, never part of a public v1 output.
+	// Nil means that scan inputs were not retained, including legacy snapshots.
+	Evidence *Evidence `json:"-"`
 }
 
 type DialogScan struct {
@@ -88,6 +91,8 @@ type Dialog struct {
 	Unread   *bool
 	Mention  *bool
 	Muted    *bool
+	// Facts preserves raw O1 inputs independently of the v1 evaluator above.
+	Facts Fact
 }
 
 func Evaluate(folders []Folder, scan *DialogScan, dialogs map[inventory.Key]Dialog, observedAt time.Time) Snapshot {

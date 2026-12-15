@@ -39,6 +39,7 @@ func observeFolders(ctx context.Context, client connection, expected string, dia
 		if err != nil {
 			return SafeError(err, ReadFailure)
 		}
+		ruleAt := time.Now().UTC()
 		folders := make([]folderinventory.Folder, 0, len(wire.Filters))
 		needDialogs := false
 		for _, raw := range wire.Filters {
@@ -54,8 +55,8 @@ func observeFolders(ctx context.Context, client connection, expected string, dia
 		var scan *folderinventory.DialogScan
 		observed := make(map[inventory.Key]folderinventory.Dialog)
 		if needDialogs {
-			add := func(elem dialogs.Elem, row inventory.Dialog, archived *bool) {
-				facts := dialogFacts(elem, row, archived)
+			add := func(elem dialogs.Elem, row inventory.Dialog, archived *bool, observedAt time.Time) {
+				facts := dialogFacts(elem, row, archived, observedAt)
 				if earlier, duplicate := observed[row.Key]; duplicate {
 					facts = mergeDialogFacts(earlier, facts)
 				}
@@ -78,10 +79,11 @@ func observeFolders(ctx context.Context, client connection, expected string, dia
 			}
 		}
 		finished := time.Now().UTC()
-		if finished.Before(started) {
+		if ruleAt.Before(started) || finished.Before(ruleAt) {
 			return SafeError(errors.New("clock changed"), ClockFailure)
 		}
 		result := folderinventory.Evaluate(folders, scan, observed, finished)
+		result.Evidence = folderinventory.RetainEvidence(owner, started, ruleAt, result, observed)
 		snapshot = &result
 		return nil
 	})
@@ -149,7 +151,7 @@ func mapRulePeers(raw []tg.InputPeerClass, owner string) []folderinventory.RuleP
 	return peers
 }
 
-func dialogFacts(elem dialogs.Elem, row inventory.Dialog, archived *bool) folderinventory.Dialog {
+func dialogFacts(elem dialogs.Elem, row inventory.Dialog, archived *bool, observedAt time.Time) folderinventory.Dialog {
 	wire := elem.Dialog.(*tg.Dialog)
 	facts := folderinventory.Dialog{
 		Member: folderinventory.Member{
@@ -191,6 +193,36 @@ func dialogFacts(elem dialogs.Elem, row inventory.Dialog, archived *bool) folder
 			facts.Username = publicUsername(facts.Username, channel.Usernames)
 		}
 	}
+	// Retain the raw inputs separately: v1's Unread combines count and mark,
+	// and v1's basic-group category is more permissive than retained evidence.
+	observedAt = observedAt.UTC()
+	facts.Facts = folderinventory.Fact{Key: row.Key, ListedAt: observedAt, ObservedAt: observedAt, Archived: archived, Muted: row.Muted,
+		UnreadMark: new(wire.UnreadMark), Mention: facts.Mention, Conflicts: []string{}}
+	if wire.UnreadCount >= 0 {
+		facts.Facts.UnreadCount = new(wire.UnreadCount)
+	}
+	if _, present := wire.GetFolderID(); present && archived == nil {
+		facts.Facts.Conflicts = append(facts.Facts.Conflicts, "archived")
+	}
+	switch facts.Category {
+	case folderinventory.Contact:
+		facts.Facts.Category = new("contact")
+	case folderinventory.NonContact:
+		facts.Facts.Category = new("non_contact")
+	case folderinventory.Bot:
+		facts.Facts.Category = new("bot")
+	case folderinventory.Broadcast:
+		facts.Facts.Category = new("broadcast")
+	case folderinventory.Group:
+		if p, basic := wire.Peer.(*tg.PeerChat); basic {
+			_, hasMetadata := elem.Entities.Chat(p.ChatID)
+			if hasMetadata || (row.Forbidden != nil && *row.Forbidden) {
+				facts.Facts.Category = new("group")
+			}
+		} else {
+			facts.Facts.Category = new("group")
+		}
+	}
 	return facts
 }
 
@@ -207,6 +239,7 @@ func publicUsername(primary *string, aliases []tg.Username) *string {
 }
 
 func mergeDialogFacts(a, b folderinventory.Dialog) folderinventory.Dialog {
+	a.Facts = folderinventory.MergeFacts(a.Facts, b.Facts)
 	if a.Category != b.Category {
 		a.Category = folderinventory.UnknownCategory
 	}

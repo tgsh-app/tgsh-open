@@ -37,8 +37,8 @@ func observeEdit(ctx context.Context, api *tg.Client, id int, target inventory.K
 	}
 	observation := &editObservation{state: state, dialogs: make(map[inventory.Key]folderinventory.Dialog)}
 	targetCount := 0
-	add := func(elem dialogs.Elem, row inventory.Dialog, archived *bool) {
-		facts := dialogFacts(elem, row, archived)
+	add := func(elem dialogs.Elem, row inventory.Dialog, archived *bool, observedAt time.Time) {
+		facts := dialogFacts(elem, row, archived, observedAt)
 		if previous, ok := observation.dialogs[row.Key]; ok {
 			facts = mergeDialogFacts(previous, facts)
 		}

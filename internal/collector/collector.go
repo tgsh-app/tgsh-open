@@ -106,7 +106,7 @@ func readFolder(ctx context.Context, api *tg.Client, folderID, limit int) folder
 }
 
 func readFolderWithFacts(ctx context.Context, api *tg.Client, folderID, limit int,
-	observe func(dialogs.Elem, inventory.Dialog, *bool),
+	observe func(dialogs.Elem, inventory.Dialog, *bool, time.Time),
 ) folderResult {
 	result := folderResult{folder: inventory.Folder{
 		Status: inventory.Partial, Reason: inventory.NotStarted, Count: "0", Dialogs: []inventory.Dialog{},
@@ -131,7 +131,8 @@ func readFolderWithFacts(ctx context.Context, api *tg.Client, folderID, limit in
 			result.seen[key] = struct{}{}
 			return false
 		}
-		row, valid := mapDialog(elem, forbidden, time.Now())
+		observedAt := time.Now().UTC()
+		row, valid := mapDialog(elem, forbidden, observedAt)
 		if !valid {
 			inconsistent = true
 			return false
@@ -148,7 +149,7 @@ func readFolderWithFacts(ctx context.Context, api *tg.Client, folderID, limit in
 			inconsistent = true
 		}
 		if observe != nil {
-			observe(elem, row, archived)
+			observe(elem, row, archived, observedAt)
 		}
 		if _, duplicate := result.seen[row.Key]; duplicate {
 			inconsistent = true

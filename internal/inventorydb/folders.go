@@ -3,7 +3,6 @@ package inventorydb
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -64,7 +63,7 @@ func SaveFolders(ctx context.Context, path, profile, owner string, snapshot fold
 	if !inventory.ValidID(owner) || snapshot.ObservedAt.IsZero() {
 		return FolderView{}, errors.New("folder snapshot requires a verified owner and observation time")
 	}
-	payload, err := json.Marshal(snapshot)
+	payload, err := marshalFolderSnapshot(owner, snapshot)
 	if err != nil {
 		return FolderView{}, err
 	}
@@ -140,7 +139,7 @@ func readFolderView(ctx context.Context, path, profile, selection string, before
 		if version >= folderHistorySchemaVersion {
 			table = "folder_snapshot_history"
 		}
-		query := "SELECT snapshot_json FROM " + table + " WHERE profile = ?"
+		query := "SELECT observed_key, snapshot_json FROM " + table + " WHERE profile = ?"
 		args := []any{profile}
 		if selection != "" && selection != "complete" {
 			query += " AND observed_key = ?"
@@ -155,15 +154,18 @@ func readFolderView(ctx context.Context, path, profile, selection string, before
 		}
 		query += " ORDER BY observed_key DESC LIMIT 1"
 		var payload []byte
-		if err := tx.QueryRowContext(ctx, query, args...).Scan(&payload); err != nil {
+		var observedKey string
+		if err := tx.QueryRowContext(ctx, query, args...).Scan(&observedKey, &payload); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return missing
 			}
 			return err
 		}
-		if err := json.Unmarshal(payload, &view.Snapshot); err != nil {
+		snapshot, err := unmarshalFolderSnapshot(payload, view.OwnerUserID, observedKey)
+		if err != nil {
 			return err
 		}
+		view.Snapshot = snapshot
 		if selection == "complete" && !view.Complete {
 			return missing
 		}
