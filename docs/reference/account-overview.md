@@ -2,6 +2,8 @@
 
 **English** · [Русский](account-overview.ru.md)
 
+This page describes the default v1 overview and summaries. Explicit `--output full --format-version 2` exports the full v1 in `base` plus C1 evidence; see [offline folder evidence](folder-evidence.md) for selection, schema validation and limitations.
+
 `db overview` reads one saved owner's dialog inventory and custom folders from an existing SQLite file. It uses one read-only transaction, without a session, Telegram connection, external executable, migration or database changes. Existing `db show`, [inventory-at](inventory-at.md), comparison, import and folder commands keep their behavior.
 
 ## Commands

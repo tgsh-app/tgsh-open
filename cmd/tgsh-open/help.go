@@ -128,7 +128,7 @@ account login --help or account setup-tg --help for the terminal setup steps.`},
 			"Slice flags cannot be combined with --output, --limit or --snippet-chars.\n" +
 			"Example: tgsh-open db show --db inventory.sqlite --profile demo --as-of 2026-01-01T12:00:00Z\n" + outputHelp},
 	{"db overview", `  tgsh-open db overview --db FILE --profile LABEL [--as-of UTC_TIME]
-                        [--output text|count|compact|full] [--limit N]
+                        [--output text|count|compact|full] [--limit N] [--format-version 1|2]
                         [--kind KIND] [--folder ID] [--placement PLACEMENT]
                         [--problem PROBLEM] [--peer-type TYPE --peer-id ID]`,
 		`Read one owner's inventory and custom folders offline in one read-only transaction.
@@ -141,6 +141,12 @@ Default text is a short summary; count and compact return summary JSON, not reco
 Counts describe whole selected observations before filters. Details use the union of inventory
 keys, folder members and unresolved keys. Outside groups cover inventory keys only; unknowns are separate.
 --output full emits the entire account-overview v1 file without titles or profile labels.
+Only full output accepts --format-version (1 by default). Explicit version 2 emits
+folder-evidence-v2/overview.schema.json: unchanged full v1 in base, scoped evidence
+in evidence. Facts belong to the selected folder scan, including nonmembers, never
+to another date or account. Legacy inputs are not_retained, not inferred from members.
+Missing folder observations emit unavailable scope and empty collections.
+Ambiguous folder IDs or contradictory retained results fail v2; v1 remains available.
 Full output rejects every filter and --limit, even --limit 0. No data means exit 1, no document.
 --limit bounds dialog and folder rows independently (default 20, range 0..1000).
 Count output omits details and rejects --limit. Truncation and scope are explicit.
@@ -155,7 +161,8 @@ An incomplete folder evaluation cannot prove an absent member is outside every f
 
   tgsh-open db overview --db inventory.sqlite --profile demo
   tgsh-open db overview --db inventory.sqlite --profile demo --output compact --folder 2 --limit 5
-  tgsh-open db overview --db inventory.sqlite --profile demo --as-of 2026-01-01T12:00:00Z --output full > overview.json`},
+  tgsh-open db overview --db inventory.sqlite --profile demo --as-of 2026-01-01T12:00:00Z --output full > overview.json
+  tgsh-open db overview --db inventory.sqlite --profile demo --as-of 2026-01-01T12:00:00Z --output full --format-version 2 > overview-v2.json`},
 	{"db snapshots", "  tgsh-open db snapshots --db FILE --profile LABEL", "List saved observations and their finished_at values."},
 	{"db compare", `  tgsh-open db compare --db FILE --first LABEL --second LABEL
                        [--first-at FINISHED_AT] [--second-at FINISHED_AT] [--summary]`,

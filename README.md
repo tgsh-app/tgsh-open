@@ -153,6 +153,8 @@ To inspect a past observation, open [folder snapshot history](docs/reference/fol
 
 Explain saved membership and gaps offline with `tgsh-open folders explain --db inventory.sqlite --profile example --folder 2`. Add `--peer-type user --peer-id 8` for one exact chat, or `--at` for a saved instant. See [folder explanations](docs/reference/folder-explain.md) for exclusions and unknown evidence.
 
+Explicit `--format-version 2` enables [C1 explanation from retained O1 facts](docs/reference/folder-evidence.md); overview also requires `--output full`. Existing output remains the default.
+
 Compare two saved folder observations with `tgsh-open folders diff --db inventory.sqlite --profile example --from 2026-12-01T10:00:00.000000123Z --to 2026-12-02T10:00:00.000000123Z`. These times are fictional: choose exact `observed_at` values from `folders snapshots`. The [folder diff reference](docs/reference/folder-diff.md) separates renames, positions, ordered pins and rules from observed composition. Stable unread rules can change composition; partial samples do not prove arrival or disappearance.
 
 ## Update the executable

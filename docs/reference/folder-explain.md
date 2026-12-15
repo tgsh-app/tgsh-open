@@ -2,6 +2,8 @@
 
 **English** · [Русский](folder-explain.ru.md)
 
+This page describes the default v1 output. For C1 decisions from O1 facts, explicitly select `--format-version 2`; see [offline folder evidence](folder-evidence.md) for commands, fields and limitations.
+
 `folders explain` reads local folder evidence offline. It never contacts Telegram, resolves a session profile, collects a replacement list, migrates the database or changes saved data. All examples below are fictional.
 
 ```sh

@@ -19,6 +19,7 @@ func runDBOverview(ctx context.Context, args []string, out io.Writer) (int, erro
 	path := flags.String("db", "", "local SQLite file")
 	profile := flags.String("profile", "", "local profile label")
 	mode := flags.String("output", "text", "text, count, compact or full")
+	formatVersion := bindEvidenceFormatVersion(flags)
 	var asOf string
 	flags.Func("as-of", "inclusive RFC 3339 UTC cutoff ending in Z", func(value string) error {
 		if asOf != "" || value == "" {
@@ -45,19 +46,23 @@ func runDBOverview(ctx context.Context, args []string, out io.Writer) (int, erro
 	if flags.NArg() != 0 {
 		return finish(errors.New("db overview accepts flags only"))
 	}
-	var fullConflict, folderSet, limitSet, peerTypeSet, peerIDSet bool
+	var fullConflict, folderSet, limitSet, peerTypeSet, peerIDSet, versionSet bool
 	flags.Visit(func(f *flag.Flag) {
+		versionSet = versionSet || f.Name == "format-version"
 		folderSet = folderSet || f.Name == "folder"
 		limitSet = limitSet || f.Name == "limit"
 		peerTypeSet = peerTypeSet || f.Name == "peer-type"
 		peerIDSet = peerIDSet || f.Name == "peer-id"
-		fullConflict = fullConflict || (f.Name != "db" && f.Name != "profile" && f.Name != "as-of" && f.Name != "output")
+		fullConflict = fullConflict || (f.Name != "db" && f.Name != "profile" && f.Name != "as-of" && f.Name != "output" && f.Name != "format-version")
 	})
 	if peerTypeSet || peerIDSet {
 		options.Peer = &peer
 	}
 	if *mode != "text" && *mode != "count" && *mode != "compact" && *mode != "full" {
 		return finish(errors.New("--output must be text, count, compact or full"))
+	}
+	if versionSet && *mode != "full" {
+		return finish(errors.New("--format-version requires --output full"))
 	}
 	if (*mode == "full" && fullConflict) || (*mode == "count" && limitSet) {
 		return finish(errors.New("full output forbids filters and --limit; count output forbids --limit"))
@@ -67,6 +72,13 @@ func runDBOverview(ctx context.Context, args []string, out io.Writer) (int, erro
 	}
 	if err := options.Validate(); err != nil {
 		return finish(err)
+	}
+	if *formatVersion == 2 {
+		view, err := inventorydb.ReadOverviewV2(ctx, *path, *profile, asOf)
+		if err != nil {
+			return finish(err)
+		}
+		return finish(inventory.WriteJSON(out, view))
 	}
 	view, err := inventorydb.ReadOverview(ctx, *path, *profile, asOf)
 	if err != nil {

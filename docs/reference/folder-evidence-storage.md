@@ -2,6 +2,8 @@
 
 [Русский](folder-evidence-storage.ru.md)
 
+The O1 storage contract below is unchanged. [O2 offline explanation and explicit v2 export](folder-evidence.md) now consume these inputs without changing collection, storage or public v1.
+
 O1 retains inputs for future offline explanation and export (O2), following the
 [accepted contract](../contracts/folder-evidence-v2/README.md). It adds no CLI,
 exchange document or evaluator. Public v1 JSON, C1 and existing rule calculation

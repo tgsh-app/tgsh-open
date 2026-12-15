@@ -301,6 +301,8 @@ Each accepted folder snapshot is saved atomically. List [folder history](folder-
 
 Explain a saved folder with `tgsh-open folders explain --db inventory.sqlite --profile example --folder 2`. Use `--peer-type user --peer-id 8` for one chat and optional `--at` for an exact snapshot. The [offline explanation reference](folder-explain.md) distinguishes exclusions, known mismatches and missing evidence.
 
+Explicit `--format-version 2` enables [C1 explanation from retained O1 facts](folder-evidence.md); overview also requires `--output full`. Existing output remains the default.
+
 Compare two exact observations with `tgsh-open folders diff --db inventory.sqlite --profile example --from 2026-12-01T10:00:00.000000123Z --to 2026-12-02T10:00:00.000000123Z` (fictional times; select actual `observed_at` values with `folders snapshots`). The [folder diff reference](folder-diff.md) shows definition changes separately from composition: reordered pins are visible, and changing unread state under a stable rule is not a rule edit. Missing keys in partial samples remain unknown.
 
 ### Edit one chat in a custom folder
