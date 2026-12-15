@@ -1,0 +1,280 @@
+{
+  "format": "account-overview",
+  "version": 2,
+  "base": {
+    "format": "account-overview",
+    "version": 1,
+    "source": "gotd",
+    "owner_user_id": "202",
+    "as_of": "2026-01-01T12:00:00Z",
+    "generated_at": "2026-01-01T13:00:00Z",
+    "truncated": false,
+    "inventory": {
+      "selected": {
+        "started_at": "2026-01-01T09:00:00Z",
+        "finished_at": "2026-01-01T09:00:10Z",
+        "complete": true,
+        "placement": {
+          "main": {
+            "status": "complete",
+            "reason": null
+          },
+          "archive": {
+            "status": "complete",
+            "reason": null
+          }
+        }
+      },
+      "last_attempt": {
+        "started_at": "2026-01-01T09:00:00Z",
+        "finished_at": "2026-01-01T09:00:10Z",
+        "complete": true,
+        "placement": {
+          "main": {
+            "status": "complete",
+            "reason": null
+          },
+          "archive": {
+            "status": "complete",
+            "reason": null
+          }
+        }
+      },
+      "last_complete": {
+        "started_at": "2026-01-01T09:00:00Z",
+        "finished_at": "2026-01-01T09:00:10Z",
+        "complete": true,
+        "placement": {
+          "main": {
+            "status": "complete",
+            "reason": null
+          },
+          "archive": {
+            "status": "complete",
+            "reason": null
+          }
+        }
+      },
+      "dialogs": [
+        {
+          "key": {
+            "peer_type": "user",
+            "peer_id": "7"
+          },
+          "lists": [
+            "main"
+          ],
+          "kind": "dm"
+        },
+        {
+          "key": {
+            "peer_type": "chat",
+            "peer_id": "7"
+          },
+          "lists": [
+            "main"
+          ],
+          "kind": "group"
+        },
+        {
+          "key": {
+            "peer_type": "channel",
+            "peer_id": "43"
+          },
+          "lists": [
+            "main"
+          ],
+          "kind": "broadcast"
+        }
+      ]
+    },
+    "folders": {
+      "observed_at": "2026-01-01T10:00:00Z",
+      "scan": {
+        "main": {
+          "status": "complete",
+          "reason": null
+        },
+        "archive": {
+          "status": "complete",
+          "reason": null
+        }
+      },
+      "complete": true,
+      "items": [
+        {
+          "folder_id": 2,
+          "position": 0,
+          "kind": "ordinary",
+          "rules": {
+            "pinned": [],
+            "include": [
+              {
+                "peer_type": "user",
+                "peer_id": "7"
+              }
+            ],
+            "exclude": [],
+            "flags": []
+          },
+          "status": "complete",
+          "reasons": [],
+          "members": [
+            {
+              "key": {
+                "peer_type": "user",
+                "peer_id": "7"
+              },
+              "evidence": "include"
+            }
+          ],
+          "unresolved": []
+        },
+        {
+          "folder_id": 3,
+          "position": 1,
+          "kind": "ordinary",
+          "rules": {
+            "pinned": [],
+            "include": [],
+            "exclude": [],
+            "flags": [
+              "groups",
+              "exclude_read"
+            ]
+          },
+          "status": "complete",
+          "reasons": [],
+          "members": [
+            {
+              "key": {
+                "peer_type": "chat",
+                "peer_id": "7"
+              },
+              "evidence": "category"
+            }
+          ],
+          "unresolved": []
+        },
+        {
+          "folder_id": 4,
+          "position": 2,
+          "kind": "ordinary",
+          "rules": {
+            "pinned": [],
+            "include": [
+              {
+                "peer_type": "channel",
+                "peer_id": "43"
+              }
+            ],
+            "exclude": [],
+            "flags": []
+          },
+          "status": "complete",
+          "reasons": [],
+          "members": [
+            {
+              "key": {
+                "peer_type": "channel",
+                "peer_id": "43"
+              },
+              "evidence": "include"
+            }
+          ],
+          "unresolved": []
+        }
+      ],
+      "unmapped_count": 0
+    }
+  },
+  "evidence": {
+    "owner_user_id": "202",
+    "scope": "complete",
+    "scope_at": "2026-01-01T10:00:00Z",
+    "link": "same_scan",
+    "facts": [
+      {
+        "key": "user/7",
+        "overrides": [],
+        "not_retained": [],
+        "listed_at": "2026-01-01T10:00:00Z",
+        "observed_at": "2026-01-01T10:00:00Z",
+        "origin": "scan",
+        "category": "direct",
+        "archived": false,
+        "muted": null,
+        "unread_count": 0,
+        "unread_mark": false,
+        "mention": false,
+        "conflicts": []
+      },
+      {
+        "key": "chat/7",
+        "overrides": [],
+        "not_retained": [],
+        "listed_at": "2026-01-01T10:00:00Z",
+        "observed_at": "2026-01-01T10:00:00Z",
+        "origin": "scan",
+        "category": "group",
+        "archived": false,
+        "muted": null,
+        "unread_count": 2,
+        "unread_mark": false,
+        "mention": false,
+        "conflicts": []
+      },
+      {
+        "key": "channel/43",
+        "overrides": [],
+        "not_retained": [],
+        "listed_at": "2026-01-01T10:00:00Z",
+        "observed_at": "2026-01-01T10:00:00Z",
+        "origin": "scan",
+        "category": "broadcast",
+        "archived": false,
+        "muted": null,
+        "unread_count": 0,
+        "unread_mark": false,
+        "mention": false,
+        "conflicts": []
+      }
+    ],
+    "history": [],
+    "folders": [
+      {
+        "folder_id": 2,
+        "rule_at": "2026-01-01T10:00:00Z",
+        "rule_known": true,
+        "members": [
+          "user/7"
+        ],
+        "unknown": [],
+        "complete": true,
+        "reasons": []
+      },
+      {
+        "folder_id": 3,
+        "rule_at": "2026-01-01T10:00:00Z",
+        "rule_known": true,
+        "members": [
+          "chat/7"
+        ],
+        "unknown": [],
+        "complete": true,
+        "reasons": []
+      },
+      {
+        "folder_id": 4,
+        "rule_at": "2026-01-01T10:00:00Z",
+        "rule_known": true,
+        "members": [
+          "channel/43"
+        ],
+        "unknown": [],
+        "complete": true,
+        "reasons": []
+      }
+    ]
+  }
+}

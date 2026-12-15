@@ -1,0 +1,515 @@
+{
+  "defaults": {
+    "scope": "complete",
+    "listed": true,
+    "history": false,
+    "pinned": false,
+    "include": false,
+    "exclude": false,
+    "origin": "scan",
+    "observed_at": "2026-01-01T10:00:00Z",
+    "category": "group",
+    "archived": null,
+    "muted": null,
+    "unread_count": null,
+    "unread_mark": null,
+    "mention": null,
+    "conflicts": [],
+    "not_retained": []
+  },
+  "cases": [
+    {
+      "case": "count",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {
+        "unread_count": 1
+      },
+      "outcome": "member",
+      "reasons": [
+        "count"
+      ]
+    },
+    {
+      "case": "mark",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {
+        "unread_count": 0,
+        "unread_mark": true
+      },
+      "outcome": "member",
+      "reasons": [
+        "mark"
+      ]
+    },
+    {
+      "case": "mention",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {
+        "mention": true
+      },
+      "outcome": "member",
+      "reasons": [
+        "mention"
+      ]
+    },
+    {
+      "case": "zero",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {
+        "unread_count": 0
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "missing_read"
+      ]
+    },
+    {
+      "case": "absent",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {},
+      "outcome": "unknown",
+      "reasons": [
+        "missing_read"
+      ]
+    },
+    {
+      "case": "read",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {
+        "unread_count": 0,
+        "unread_mark": false,
+        "mention": false
+      },
+      "outcome": "excluded",
+      "reasons": [
+        "read"
+      ]
+    },
+    {
+      "case": "disputed",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {
+        "conflicts": [
+          "unread_count"
+        ]
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "conflict",
+        "missing_read"
+      ]
+    },
+    {
+      "case": "old",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {
+        "not_retained": [
+          "mention"
+        ],
+        "unread_count": 0,
+        "unread_mark": false
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "not_retained",
+        "missing_read"
+      ]
+    },
+    {
+      "case": "unmuted",
+      "flags": [
+        "groups",
+        "exclude_muted"
+      ],
+      "input": {
+        "muted": false
+      },
+      "outcome": "member",
+      "reasons": [
+        "category"
+      ]
+    },
+    {
+      "case": "mention_exception",
+      "flags": [
+        "groups",
+        "exclude_muted"
+      ],
+      "input": {
+        "muted": true,
+        "mention": true,
+        "archived": false
+      },
+      "outcome": "member",
+      "reasons": [
+        "mention_exception"
+      ]
+    },
+    {
+      "case": "archive",
+      "flags": [
+        "groups",
+        "exclude_muted"
+      ],
+      "input": {
+        "muted": true,
+        "mention": true,
+        "archived": true
+      },
+      "outcome": "excluded",
+      "reasons": [
+        "muted"
+      ]
+    },
+    {
+      "case": "archive_unknown",
+      "flags": [
+        "groups",
+        "exclude_muted"
+      ],
+      "input": {
+        "muted": true,
+        "mention": true
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "missing_archived"
+      ]
+    },
+    {
+      "case": "muted",
+      "flags": [
+        "groups",
+        "exclude_muted"
+      ],
+      "input": {
+        "muted": true,
+        "mention": false
+      },
+      "outcome": "excluded",
+      "reasons": [
+        "muted"
+      ]
+    },
+    {
+      "case": "muted_unknown",
+      "flags": [
+        "groups",
+        "exclude_muted"
+      ],
+      "input": {
+        "muted": true,
+        "archived": false
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "missing_mention"
+      ]
+    },
+    {
+      "case": "mute_unknown",
+      "flags": [
+        "groups",
+        "exclude_muted"
+      ],
+      "input": {
+        "mention": false
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "missing_muted"
+      ]
+    },
+    {
+      "case": "hard_archive",
+      "flags": [
+        "groups",
+        "exclude_archived",
+        "exclude_read"
+      ],
+      "input": {
+        "archived": true
+      },
+      "outcome": "excluded",
+      "reasons": [
+        "archived"
+      ]
+    },
+    {
+      "case": "two_gaps",
+      "flags": [
+        "groups",
+        "exclude_archived",
+        "exclude_read"
+      ],
+      "input": {},
+      "outcome": "unknown",
+      "reasons": [
+        "missing_archived",
+        "missing_read"
+      ]
+    },
+    {
+      "case": "direct",
+      "flags": [
+        "contacts",
+        "non_contacts"
+      ],
+      "input": {
+        "category": "direct"
+      },
+      "outcome": "member",
+      "reasons": [
+        "category"
+      ]
+    },
+    {
+      "case": "direct_split",
+      "flags": [
+        "contacts"
+      ],
+      "input": {
+        "category": "direct"
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "missing_category"
+      ]
+    },
+    {
+      "case": "contact",
+      "flags": [
+        "contacts"
+      ],
+      "input": {
+        "category": "contact"
+      },
+      "outcome": "member",
+      "reasons": [
+        "category"
+      ]
+    },
+    {
+      "case": "other",
+      "flags": [
+        "non_contacts"
+      ],
+      "input": {
+        "category": "non_contact"
+      },
+      "outcome": "member",
+      "reasons": [
+        "category"
+      ]
+    },
+    {
+      "case": "bot",
+      "flags": [
+        "contacts",
+        "non_contacts"
+      ],
+      "input": {
+        "category": "bot"
+      },
+      "outcome": "not_matched",
+      "reasons": [
+        "category"
+      ]
+    },
+    {
+      "case": "bots",
+      "flags": [
+        "bots"
+      ],
+      "input": {
+        "category": "bot"
+      },
+      "outcome": "member",
+      "reasons": [
+        "category"
+      ]
+    },
+    {
+      "case": "broadcast",
+      "flags": [
+        "broadcasts"
+      ],
+      "input": {
+        "category": "broadcast"
+      },
+      "outcome": "member",
+      "reasons": [
+        "category"
+      ]
+    },
+    {
+      "case": "pin",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {
+        "pinned": true,
+        "category": null
+      },
+      "outcome": "member",
+      "reasons": [
+        "pinned"
+      ]
+    },
+    {
+      "case": "explicit",
+      "flags": [],
+      "input": {
+        "include": true,
+        "category": null,
+        "origin": "key_only"
+      },
+      "outcome": "member",
+      "reasons": [
+        "include"
+      ]
+    },
+    {
+      "case": "priority",
+      "flags": [
+        "groups"
+      ],
+      "input": {
+        "include": true,
+        "pinned": true,
+        "exclude": true
+      },
+      "outcome": "excluded",
+      "reasons": [
+        "exclude",
+        "conflict"
+      ]
+    },
+    {
+      "case": "outside",
+      "flags": [],
+      "input": {
+        "include": true,
+        "listed": false,
+        "history": true
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "explicit_outside_scope"
+      ]
+    },
+    {
+      "case": "key",
+      "flags": [
+        "groups"
+      ],
+      "input": {
+        "category": null,
+        "origin": "key_only"
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "missing_card",
+        "missing_category"
+      ]
+    },
+    {
+      "case": "unsupported",
+      "flags": [
+        "future"
+      ],
+      "input": {},
+      "outcome": "unknown",
+      "reasons": [
+        "unknown_rule"
+      ]
+    },
+    {
+      "case": "unavailable",
+      "flags": [],
+      "input": {
+        "scope": "unavailable",
+        "listed": false,
+        "include": true
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "scope_unavailable"
+      ]
+    },
+    {
+      "case": "no_rule",
+      "flags": [],
+      "input": {},
+      "outcome": "not_matched",
+      "reasons": [
+        "category"
+      ]
+    },
+    {
+      "case": "partial_exact",
+      "flags": [],
+      "input": {
+        "include": true,
+        "scope": "partial"
+      },
+      "outcome": "member",
+      "reasons": [
+        "include"
+      ]
+    },
+    {
+      "case": "partial_dynamic",
+      "flags": [
+        "groups"
+      ],
+      "input": {
+        "scope": "partial"
+      },
+      "outcome": "member",
+      "reasons": [
+        "category"
+      ]
+    },
+    {
+      "case": "time",
+      "flags": [
+        "groups",
+        "exclude_read"
+      ],
+      "input": {
+        "observed_at": null,
+        "unread_count": 1
+      },
+      "outcome": "unknown",
+      "reasons": [
+        "missing_time"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,392 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Folder evidence v2 · one scoped observation",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "owner_user_id": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,18}$"
+    },
+    "scope": {
+      "enum": [
+        "complete",
+        "partial",
+        "unavailable"
+      ]
+    },
+    "scope_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "link": {
+      "enum": [
+        "same_scan",
+        "separate",
+        "unknown"
+      ]
+    },
+    "facts": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/fact"
+      }
+    },
+    "history": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "$ref": "#/$defs/key"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "observed_at"
+        ]
+      }
+    },
+    "folders": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/result"
+      }
+    }
+  },
+  "required": [
+    "owner_user_id",
+    "scope",
+    "scope_at",
+    "link",
+    "facts",
+    "history",
+    "folders"
+  ],
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^(user|chat|channel)/[1-9][0-9]{0,18}$|^native/-?[1-9][0-9]{0,18}$"
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "listed_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observed_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "enum": [
+            "scan",
+            "card",
+            "key_only"
+          ]
+        },
+        "overrides": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "enum": [
+                  "category",
+                  "archived",
+                  "muted",
+                  "unread_count",
+                  "unread_mark",
+                  "mention"
+                ]
+              },
+              "source": {
+                "enum": [
+                  "scan",
+                  "card",
+                  "inventory",
+                  "settings"
+                ]
+              },
+              "at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "Z$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "field",
+              "source",
+              "at"
+            ]
+          }
+        },
+        "not_retained": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "category",
+              "archived",
+              "muted",
+              "unread_count",
+              "unread_mark",
+              "mention"
+            ]
+          }
+        },
+        "category": {
+          "anyOf": [
+            {
+              "enum": [
+                "contact",
+                "non_contact",
+                "direct",
+                "group",
+                "broadcast",
+                "bot"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "muted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unread_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unread_mark": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mention": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conflicts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "category",
+              "archived",
+              "muted",
+              "unread_count",
+              "unread_mark",
+              "mention"
+            ]
+          }
+        }
+      },
+      "required": [
+        "key",
+        "listed_at",
+        "observed_at",
+        "origin",
+        "overrides",
+        "not_retained",
+        "category",
+        "archived",
+        "muted",
+        "unread_count",
+        "unread_mark",
+        "mention",
+        "conflicts"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rule_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule_known": {
+          "type": "boolean"
+        },
+        "members": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/key"
+          }
+        },
+        "unknown": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/key"
+              },
+              "reasons": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "missing_category",
+                    "missing_archived",
+                    "missing_muted",
+                    "missing_read",
+                    "missing_mention",
+                    "missing_card",
+                    "unknown_rule",
+                    "invalid_reference",
+                    "explicit_outside_scope",
+                    "scope_unavailable",
+                    "conflict",
+                    "missing_time",
+                    "not_retained"
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "key",
+              "reasons"
+            ]
+          }
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "scope_partial",
+              "scope_unavailable",
+              "rule_unknown",
+              "undecided",
+              "missing_time",
+              "conflict",
+              "unresolved_reference",
+              "unmapped_reference",
+              "not_retained"
+            ]
+          }
+        }
+      },
+      "required": [
+        "folder_id",
+        "rule_at",
+        "rule_known",
+        "members",
+        "unknown",
+        "complete",
+        "reasons"
+      ]
+    }
+  }
+}
