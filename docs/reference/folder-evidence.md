@@ -87,6 +87,19 @@ C1 decisions can coexist with reported v1 members. Collection times are not
 atomic server state, and the evidence proves no person's action or current rights.
 No cross-product comparison or identity mapping is performed.
 
+## How a folder can be complete when the scan is partial
+
+Consider a folder with a pinned channel `channel/7` and an explicitly included user `user/7`. The archive scan is partial. Select a single observation by time and folder ID as in the commands above. Inspect `details` in the explanation, then `evidence.folders` and the rules in `base.folders.items` in the overview.
+
+| Observation | Interpretation |
+|---|---|
+| Both keys are present and there are no other conditions | A folder can have `complete=true` with `scope=partial`. This proves the local explicit list. Account coverage and agreement with another source require separate checks |
+| Seven seconds later only the channel is observed | The user has `listing=unobserved` and `outcome=unknown`. Look for `explicit_outside_scope` on the key and `unresolved_reference` on the folder. Neither the earlier listing nor the channel with the same number resolves the user |
+| A pinned channel is also excluded | Exclusion wins and the `conflict` reason remains. Check pin order separately from the member set |
+| A folder selects unread channels | A zero count without mark and mention evidence cannot establish exclusion. A later unread mention can establish inclusion with an unknown count. The dynamic folder remains incomplete when the scan is partial |
+
+[The two-snapshot check](../../cmd/tgsh-open/folder_evidence_scope_test.go) reads the observations out of order and checks that the file stays unchanged. In the [paired cases](../contracts/folder-evidence-cases/README.md) the consumer of both documents must check the owner, folder identity and cross-source mapping. Neither a single key's state nor a matching number establishes this mapping.
+
 ## Local stand checks
 
 No dependencies are added. Go tests load the three existing local schemas with
