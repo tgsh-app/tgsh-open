@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,15 +127,30 @@ func TestArchivePlanFilesCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(input, []byte(`{"channel":"PRIVATE","channel_id":9007199254740993,"from":"2020-01-01","to":"2020-01-01","timezone":"UTC","messages":[
-		{"id":12345,"date":1577836800,"text":"PRIVATE","media":"document","original_name":"PRIVATE","media_id":"9007199254740997","file_status":"missing"},
-		{"id":12346,"date":1577836801,"text":"PRIVATE","media":"photo","file":"PRIVATE.jpg","media_id":"9007199254740998","rendition":"y"}]}`), 0600); err != nil {
+	history, err := attempt.ChannelHistory(scope.ChannelID, 1577836800, 1577923200, func() time.Time { return time.Unix(1578000001, 0) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(len("PRIVATE"))
+	photo := archivedb.Observation{Date: 1577836801, Text: "PRIVATE", Media: "photo", Attachment: &archivedb.Attachment{Kind: "photo", MediaID: "9007199254740998", Rendition: "y", Size: &size}}
+	if err := history.Observe(t.Context(), 12346, 0, photo); err != nil {
+		t.Fatal(err)
+	}
+	history.Downloaded(12346, fmt.Sprintf("%x", sha256.Sum256([]byte("PRIVATE"))))
+	doc := archivedb.Observation{Date: 1577836800, Text: "PRIVATE", Media: "document", Attachment: &archivedb.Attachment{Kind: "document", OriginalName: "PRIVATE", MediaID: "9007199254740997", Status: "missing"}}
+	if err := history.Observe(t.Context(), 12345, 0, doc); err != nil {
+		t.Fatal(err)
+	}
+	rawInput := []byte(`{"channel":"PRIVATE","channel_id":9007199254740993,"from":"2020-01-01","to":"2020-01-01","timezone":"UTC","messages":[
+		{"id":12346,"date":1577836801,"text":"PRIVATE","media":"photo","file":"PRIVATE.jpg","size":7,"media_id":"9007199254740998","rendition":"y"},
+		{"id":12345,"date":1577836800,"text":"PRIVATE","media":"document","original_name":"PRIVATE","media_id":"9007199254740997","file_status":"missing"}]}`)
+	if err := os.WriteFile(input, rawInput, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "PRIVATE.jpg"), []byte("PRIVATE"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := attempt.Publish(t.Context(), input); err != nil {
+	if _, err := history.Publish(t.Context(), input, fmt.Sprintf("%x", sha256.Sum256(rawInput))); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(path)
@@ -169,12 +186,12 @@ func TestArchivePlanFilesCLI(t *testing.T) {
 	raw := call()
 	p := read(raw)
 	if raw != call() || p.History != "unknown" || p.Decision != "work" || p.PriorEquivalent || !slices.Equal(p.Request.Types, []string{"photo", "document"}) ||
-		len(p.Files) != 2 || p.Files[0].Verified != 1 || p.Files[1].Missing != 1 || p.Files[1].ExpectedKnown ||
+		len(p.Files) != 2 || p.Files[0].Verified != 1 || p.Files[1].Missing != 1 || !p.Files[0].ExpectedKnown || !p.Files[1].ExpectedKnown ||
 		len(p.Actions) != 2 || p.Actions[0].Kind != "verify" || p.Actions[1].Kind != "fetch" || len(p.Actions[1].Files) != 1 || len(p.Actions[1].Windows) != 0 {
 		t.Fatal(raw)
 	}
 	report := call("--output", "text")
-	for _, part := range []string{"photo  expected_known false  verified 1", "document  expected_known false  verified 0  missing 1", "fetch file " + p.Actions[1].Files[0]} {
+	for _, part := range []string{"photo  expected_known true  verified 1", "document  expected_known true  verified 0  missing 1", "fetch file " + p.Actions[1].Files[0]} {
 		if !strings.Contains(report, part) {
 			t.Fatal(report)
 		}

@@ -140,19 +140,25 @@ func (t AttachmentTarget) Match(fresh Observation) error {
 // StoreBackfilledAttachment rechecks the target in the write transaction.
 // The old observations and coverage remain intact.
 func StoreBackfilledAttachment(ctx context.Context, path string, channel, message int64, fresh Observation, data []byte) (AttachmentTarget, error) {
-	return storeBackfilledAttachment(ctx, path, channel, message, 0, fresh, data)
+	return storeBackfilledAttachment(ctx, path, channel, message, 0, fresh, data, BackfillRead{})
 }
 
 // StoreBackfilledAttachmentForOwner records a fresh message and bytes read by
 // the verified owner. A matching archived blob still needs that fresh evidence.
 func StoreBackfilledAttachmentForOwner(ctx context.Context, path string, channel, message, owner int64, fresh Observation, data []byte) (AttachmentTarget, error) {
+	return StoreBackfilledRead(ctx, path, channel, message, owner, fresh, data, BackfillRead{})
+}
+
+// StoreBackfilledRead additionally binds a fresh channel read to the
+// account that performed it. An owner alone does not identify a profile.
+func StoreBackfilledRead(ctx context.Context, path string, channel, message, owner int64, fresh Observation, data []byte, read BackfillRead) (AttachmentTarget, error) {
 	if channel <= 0 || owner <= 0 {
 		return AttachmentTarget{}, errors.New("owner-scoped backfill requires a positive channel and verified owner")
 	}
-	return storeBackfilledAttachment(ctx, path, channel, message, owner, fresh, data)
+	return storeBackfilledAttachment(ctx, path, channel, message, owner, fresh, data, read)
 }
 
-func storeBackfilledAttachment(ctx context.Context, path string, channel, message, owner int64, fresh Observation, data []byte) (AttachmentTarget, error) {
+func storeBackfilledAttachment(ctx context.Context, path string, channel, message, owner int64, fresh Observation, data []byte, read BackfillRead) (AttachmentTarget, error) {
 	if fresh.Attachment == nil {
 		return AttachmentTarget{}, errors.New("backfill requires an attachment")
 	}
@@ -191,6 +197,9 @@ func storeBackfilledAttachment(ctx context.Context, path string, channel, messag
 			return err
 		}
 		if err := verifyBlob(ctx, tx, a.SHA256); err != nil {
+			return err
+		}
+		if err := read.record(ctx, tx, path, channel, message, owner, fresh); err != nil {
 			return err
 		}
 		result = AttachmentTarget{Status: status, SHA256: a.SHA256}

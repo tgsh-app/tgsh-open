@@ -21,7 +21,8 @@ const (
 	mediaVersion       = 3
 	dialogVersion      = 5
 	incrementalVersion = 6
-	schemaVersion      = incrementalVersion
+	manifestVersion    = 7
+	schemaVersion      = manifestVersion
 )
 
 // Archive IDs retain the original positive channel IDs and use -id for basic chats.
@@ -216,7 +217,7 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 	defer tx.Rollback()
 	if initialize {
 		identity := fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, schemaVersion)
-		if _, err := tx.ExecContext(ctx, dialogSchema+incrementalSchema+identity); err != nil {
+		if _, err := tx.ExecContext(ctx, dialogSchema+incrementalSchema+manifestSchema+identity); err != nil {
 			return err
 		}
 	} else {
@@ -240,8 +241,13 @@ func transaction(ctx context.Context, path, mode string, initialize bool, work f
 			}
 		}
 		if mode == "rw" && version < incrementalVersion {
+			if _, err := tx.ExecContext(ctx, incrementalSchema+incrementalBootstrap); err != nil {
+				return err
+			}
+		}
+		if mode == "rw" && version < manifestVersion {
 			identity := fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)
-			if _, err := tx.ExecContext(ctx, incrementalSchema+incrementalBootstrap+identity); err != nil {
+			if _, err := tx.ExecContext(ctx, manifestSchema+identity); err != nil {
 				return err
 			}
 		}

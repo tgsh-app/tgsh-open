@@ -86,7 +86,7 @@ func (a *FetchAttempt) StartedAt() int64 { return a.observation.StartedAt }
 
 // Publish commits the attempt with the staged rows and their attachment states.
 func (a *FetchAttempt) Publish(ctx context.Context, exportPath string) (ImportResult, error) {
-	return importExport(ctx, a.path, exportPath, a.observation, true)
+	return importExport(ctx, a.path, exportPath, a.observation, true, nil)
 }
 
 // Abort records the outcome of an unsuccessful run without publishing staged rows.
@@ -109,23 +109,31 @@ func (a *FetchAttempt) Unavailable(ctx context.Context, absent bool) error {
 
 func (a *FetchAttempt) finish(ctx context.Context, outcome string) error {
 	return importTransaction(ctx, a.path, func(tx *sql.Tx) error {
-		return finishFetch(ctx, tx, a.observation.ID, outcome)
+		return finishFetch(ctx, tx, a.observation, outcome, time.Now().Unix())
 	})
 }
 
-func finishFetch(ctx context.Context, tx *sql.Tx, id, outcome string) error {
+func finishFetch(ctx context.Context, tx *sql.Tx, o CoverageObservation, outcome string, finished int64) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE coverage_observations SET outcome = ?, finished_at = ?
-		WHERE id = ? AND outcome = 'running'`, outcome, time.Now().Unix(), id)
+		WHERE id = ? AND outcome = 'running' AND finished_at = 0 AND origin = 'live'
+		  AND channel_id = ? AND account = ? AND owner_id = ? AND started_at = ?
+		  AND start_utc = ? AND end_utc = ? AND date_from = ? AND date_to = ? AND timezone = ?`,
+		outcome, finished, o.ID, (archiveTarget{channel: o.ChannelID, dialog: o.DialogID}).key(), o.Account, o.OwnerID,
+		o.StartedAt, o.Interval.Start, o.Interval.End, o.From, o.To, o.Timezone)
 	if err != nil {
 		return err
 	}
+	return requireOne(res)
+}
+
+func requireOne(res sql.Result) error {
 	count, err := res.RowsAffected()
 	if err != nil {
 		return err
 	}
 	if count != 1 {
-		return errors.New("fetch attempt is no longer pending")
+		return errors.New("fetch attempt or staged observation changed")
 	}
 	return nil
 }

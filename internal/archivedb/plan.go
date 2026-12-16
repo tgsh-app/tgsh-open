@@ -60,7 +60,7 @@ func PlanHistory(ctx context.Context, path string, opts PlanOptions) archiveplan
 			}
 		}
 		if len(opts.Types) > 0 {
-			facts.Catalogs, err = readPlanFiles(ctx, tx, opts, bounds, rows)
+			facts.Catalogs, err = readPlanFiles(ctx, tx, path, opts, bounds, rows)
 			if err != nil {
 				return err
 			}

@@ -240,6 +240,9 @@ func TestArchiveSummaryLegacyReadOnly(t *testing.T) {
 			if version >= incrementalVersion {
 				schema += incrementalSchema
 			}
+			if version >= manifestVersion {
+				schema += manifestSchema
+			}
 			if _, err := db.Exec(schema + fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d;", applicationID, version) + `
 				INSERT INTO channels VALUES (725);
 				INSERT INTO channel_sources VALUES (725, 'desktop', 'NAME_SENTINEL', '', '', '');

@@ -144,7 +144,7 @@ func executeUpdate(ctx, commandCtx context.Context, api *tg.Client, peer tg.Inpu
 				result.UnavailableFiles = make(map[string]UpdateUnavailableFiles)
 			}
 			result.UnavailableFiles[window.From] = UpdateUnavailableFiles{
-				MissingFiles: published.MissingFiles, UnsupportedFiles: published.UnsupportedFiles,
+				MissingFiles: published.MissingFiles + published.OmittedFiles, UnsupportedFiles: published.UnsupportedFiles,
 			}
 		}
 		if !closed || unavailable {

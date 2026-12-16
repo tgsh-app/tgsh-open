@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type ImportResult struct {
@@ -28,7 +29,7 @@ type ImportResult struct {
 }
 
 func (r ImportResult) HasUnavailableFiles() bool {
-	return r.MissingFiles != 0 || r.UnsupportedFiles != 0
+	return r.MissingFiles != 0 || r.OmittedFiles != 0 || r.UnsupportedFiles != 0
 }
 
 type Message struct {
@@ -84,10 +85,10 @@ func ImportWithOptions(ctx context.Context, path, source, exportPath string, opt
 	if opts.ConfirmComplete && (o.Interval == nil || strings.TrimSpace(opts.Account) == "") {
 		return ImportResult{}, errors.New("--confirm-complete requires --account, --from, --to and --timezone")
 	}
-	return importExport(ctx, path, exportPath, o, opts.ConfirmComplete)
+	return importExport(ctx, path, exportPath, o, opts.ConfirmComplete, nil)
 }
 
-func importExport(ctx context.Context, path, exportPath string, coverage CoverageObservation, confirm bool) (ImportResult, error) {
+func importExport(ctx context.Context, path, exportPath string, coverage CoverageObservation, confirm bool, history *ChannelHistory) (ImportResult, error) {
 	if strings.TrimSpace(path) == "" || strings.TrimSpace(exportPath) == "" {
 		return ImportResult{}, errors.New("archive import requires --db FILE and one export JSON file")
 	}
@@ -112,6 +113,9 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 	e, err := readExport(root, filepath.Base(exportPath), coverage.Source, live)
 	if err != nil {
 		return ImportResult{}, err
+	}
+	if history != nil && (history.exportDigest != e.digest || len(history.items) != len(e.rows)) {
+		return ImportResult{}, errors.New("staged export differs from completed history")
 	}
 	header := Window{From: e.channel.From, To: e.channel.To, Timezone: e.channel.Timezone}
 	if live && (coverage.ChannelID != e.id || coverage.DialogID != e.dialog || coverage.Window != header) {
@@ -158,7 +162,7 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 			a := observation.Attachment
 			// A live staging row may explicitly report unavailable media.
 			// A file that disappears from staging still invalidates the run.
-			unavailable := a != nil && (a.Status == missing || a.Status == unsupported)
+			unavailable := a != nil && (a.Status == missing || a.Status == unsupported || history != nil && a.Path == "")
 			data, err := readAttachment(root, a)
 			if err != nil {
 				return fmt.Errorf("messages row %d: %w", i+1, err)
@@ -168,6 +172,11 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 			}
 			if err := writeMessage(ctx, tx, target, owner, id, observation, data); err != nil {
 				return fmt.Errorf("store messages row %d: %w", i+1, err)
+			}
+			if history != nil {
+				if err := history.bind(ctx, tx, i, id, observation); err != nil {
+					return err
+				}
 			}
 			result.Messages++
 			if a != nil {
@@ -194,7 +203,10 @@ func importExport(ctx context.Context, path, exportPath string, coverage Coverag
 			if result.HasUnavailableFiles() {
 				o.Outcome = "saved"
 			}
-			return finishFetch(ctx, tx, o.ID, o.Outcome)
+			if history != nil {
+				return history.publish(ctx, tx, o, e.channel.Name)
+			}
+			return finishFetch(ctx, tx, o, o.Outcome, time.Now().Unix())
 		}
 		if err := setSavedID(&o); err != nil {
 			return err

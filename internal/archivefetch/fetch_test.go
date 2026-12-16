@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
@@ -59,6 +60,9 @@ func TestFetchPublication(t *testing.T) {
 	scope := archivedb.CoverageOptions{ChannelID: channelID,
 		CoverageScope: archivedb.CoverageScope{Account: opts.Account, OwnerID: 101},
 		Window:        archivedb.Window{From: opts.From, To: opts.To, Timezone: opts.Timezone}}
+	plan := func() archivedb.PlanOptions {
+		return archivedb.PlanOptions{CoverageOptions: scope, Mode: "strict", AsOf: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC), Types: []string{"photo", "document"}}
+	}
 	api := tg.NewClient(telegram.InvokeFunc(func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
 		switch req := in.(type) {
 		case *tg.ContactsResolveUsernameRequest:
@@ -111,6 +115,23 @@ func TestFetchPublication(t *testing.T) {
 			out.(*tg.MessagesMessagesBox).Messages = page
 		case *tg.UploadGetFileRequest:
 			fileCalls++
+			if scenario == "page failure" {
+				conn, err := sql.Open("sqlite", db)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				var pending int
+				err = conn.QueryRow(`SELECT count(*) FROM channel_items i JOIN coverage_observations c ON i.pass_id=c.id
+					WHERE c.outcome='running' AND i.kind='document' AND i.message_id=10 AND i.media_id='1'
+					AND i.digest IS NULL AND i.feed_token IS NULL AND i.expected_size=4`).Scan(&pending)
+				if err != nil || pending != 1 {
+					t.Fatalf("before download: %d expectations, %v", pending, err)
+				}
+				if p := archivedb.PlanHistory(ctx, db, plan()); p.Details == nil || p.Files[1].ExpectedKnown || p.Files[1].Missing != 0 || p.Decision == "satisfied" {
+					t.Fatal(p)
+				}
+			}
 			loc, ok := req.Location.(*tg.InputDocumentFileLocation)
 			if !ok || loc.ID != 1 || loc.ThumbSize != "" || req.Offset != 0 || req.CDNSupported {
 				t.Fatalf("unexpected test download request: %v", req)
@@ -140,12 +161,19 @@ func TestFetchPublication(t *testing.T) {
 			// A fully staged export still needs confirmed network completion.
 			return failed
 		}
-		if scenario == "missing staged file" {
+		if scenario == "missing staged file" || scenario == "swapped bytes" || scenario == "replaced export" {
 			dirs, err := os.ReadDir(temp)
 			if err != nil || len(dirs) != 1 {
 				t.Fatalf("unexpected stage directories: %v %v", dirs, err)
 			}
-			return os.Remove(filepath.Join(temp, dirs[0].Name(), "10.pdf"))
+			dir := filepath.Join(temp, dirs[0].Name())
+			if scenario == "swapped bytes" {
+				return os.WriteFile(filepath.Join(dir, "10.pdf"), []byte("fake"), 0600)
+			}
+			if scenario == "replaced export" {
+				return os.WriteFile(filepath.Join(dir, "export.json"), []byte(`{"channel":"sample","channel_id":725,"from":"2026-01-01","to":"2026-01-01","timezone":"UTC","messages":[]}`), 0600)
+			}
+			return os.Remove(filepath.Join(dir, "10.pdf"))
 		}
 		return nil
 	}
@@ -181,6 +209,8 @@ func TestFetchPublication(t *testing.T) {
 		{"page failure", "synthetic connection failure", 1},
 		{"late failure", "synthetic connection failure", 1},
 		{"missing staged file", "staged attachment is unavailable", 1},
+		{"swapped bytes", "differs from channel history", 1},
+		{"replaced export", "differs from completed history", 1},
 		{"short attachment", "shorter than its advertised size", 1},
 		{"oversized attachment", "exceeds 64 MiB", 0},
 	} {
@@ -203,6 +233,9 @@ func TestFetchPublication(t *testing.T) {
 					t.Fatalf("failed fetch coverage: %+v, %v", report, err)
 				}
 				checkCounts(t, 0, 0)
+				if p := archivedb.PlanHistory(t.Context(), db, plan()); p.Details == nil || p.Files[1].ExpectedKnown || p.Files[1].Verified != 0 || p.Decision == "satisfied" {
+					t.Fatal(p)
+				}
 			}
 			checkCleanup(t)
 		})
@@ -220,6 +253,9 @@ func TestFetchPublication(t *testing.T) {
 	}
 	checkCounts(t, 0, 0)
 
+	if p := archivedb.PlanHistory(t.Context(), db, plan()); p.Decision != "satisfied" || !p.Files[1].ExpectedKnown || p.Files[1].Verified != 0 {
+		t.Fatal(p)
+	}
 	scenario = "complete"
 	for range 2 {
 		res, err := fetch(t.Context(), opts, run)
@@ -227,6 +263,9 @@ func TestFetchPublication(t *testing.T) {
 			t.Fatalf("complete fetch: %+v %v", res, err)
 		}
 		checkCleanup(t)
+	}
+	if p := archivedb.PlanHistory(t.Context(), db, plan()); p.Decision != "satisfied" || !p.Files[0].ExpectedKnown || !p.Files[1].ExpectedKnown || p.Files[1].Verified != 1 {
+		t.Fatal(p)
 	}
 	view, err := archivedb.Show(t.Context(), db, channelID)
 	if err != nil || len(view.Messages) != 1 || len(view.ChannelSources) != 1 || view.ChannelSources[0].Name != "sample" {
@@ -340,7 +379,7 @@ func TestStagePhoto(t *testing.T) {
 		Sizes: []tg.PhotoSizeClass{&tg.PhotoSize{Type: "x", W: 250, H: 250, Size: len(payload)}},
 	}}
 	dir := t.TempDir()
-	row, err := stageMessage(t.Context(), api, dir, msg)
+	row, err := stageMessage(t.Context(), api, dir, msg, nil)
 	if err != nil || row.File != "72.jpg" || row.OriginalName != "photo_81.jpg" || row.Media != "photo" {
 		t.Fatalf("staged photo: %+v, %v", row, err)
 	}

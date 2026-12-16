@@ -2,9 +2,11 @@ package archivefetch
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,10 +17,12 @@ import (
 )
 
 type stagedFetch struct {
-	dir     string
-	attempt *archivedb.FetchAttempt
-	dialog  archivedb.DialogID
-	skipped int
+	dir        string
+	attempt    *archivedb.FetchAttempt
+	dialog     archivedb.DialogID
+	skipped    int
+	history    *archivedb.ChannelHistory
+	exportHash hash.Hash
 }
 
 func newStagedFetch() (*stagedFetch, error) {
@@ -43,13 +47,25 @@ func (s *stagedFetch) read(ctx context.Context, api *tg.Client, peer tg.InputPee
 			return err
 		}
 	}
+	if scope.ChannelID > 0 {
+		channel, ok := peer.(*tg.InputPeerChannel)
+		if !ok || channel == nil || channel.ChannelID != scope.ChannelID {
+			return errHistoryPeerMismatch
+		}
+		var err error
+		s.history, err = s.attempt.ChannelHistory(channel.ChannelID, int64(dates.start), int64(dates.end), now)
+		if err != nil {
+			return err
+		}
+		s.exportHash = sha256.New()
+	}
 	// Include posts stamped in the starting second. Coverage uses the more
 	// conservative exclusive boundary at the start of that second.
 	if startedAt := s.attempt.StartedAt(); startedAt < int64(dates.end) {
 		dates.end = int(startedAt + 1)
 	}
 	var err error
-	s.skipped, err = stageExport(ctx, api, peer, scope, name, dates, filepath.Join(s.dir, "export.json"))
+	s.skipped, err = s.stageExport(ctx, api, peer, scope, name, dates, filepath.Join(s.dir, "export.json"))
 	if err != nil {
 		return err
 	}
@@ -60,7 +76,14 @@ func (s *stagedFetch) publish(ctx context.Context) (archivedb.ImportResult, erro
 	if err := ctx.Err(); err != nil {
 		return archivedb.ImportResult{}, err
 	}
-	result, err := s.attempt.Publish(ctx, filepath.Join(s.dir, "export.json"))
+	var result archivedb.ImportResult
+	var err error
+	path := filepath.Join(s.dir, "export.json")
+	if s.history != nil {
+		result, err = s.history.Publish(ctx, path, fmt.Sprintf("%x", s.exportHash.Sum(nil)))
+	} else {
+		result, err = s.attempt.Publish(ctx, path)
+	}
 	if err != nil {
 		return archivedb.ImportResult{}, err
 	}
@@ -113,7 +136,7 @@ type exportMessage struct {
 	Direction       string `json:"direction,omitempty"`
 }
 
-func stageExport(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, scope archivedb.CoverageOptions, name string,
+func (s *stagedFetch) stageExport(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, scope archivedb.CoverageOptions, name string,
 	dates dateRange, path string) (skipped int, err error) {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -121,7 +144,11 @@ func stageExport(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, sc
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
 
-	w := &limitWriter{w: file, remaining: archivedb.MaxExportBytes, tooLarge: "archive JSON exceeds 32 MiB"}
+	var out io.Writer = file
+	if s.history != nil {
+		out = io.MultiWriter(file, s.exportHash)
+	}
+	w := &limitWriter{w: out, remaining: archivedb.MaxExportBytes, tooLarge: "archive JSON exceeds 32 MiB"}
 	header, err := json.Marshal(exportHeader{Channel: name, ChannelID: scope.ChannelID, DialogID: scope.DialogID,
 		From: scope.From, To: scope.To, Timezone: scope.Timezone})
 	if err != nil {
@@ -138,7 +165,7 @@ func stageExport(ctx context.Context, api *tg.Client, peer tg.InputPeerClass, sc
 	dir := filepath.Dir(path)
 	first := true
 	skipped, err = readHistory(ctx, api, peer, scope.OwnerID, scope.DialogID, dates, func(msg *tg.Message, direction string) error {
-		row, err := stageMessage(ctx, api, dir, msg)
+		row, err := stageMessage(ctx, api, dir, msg, s.history)
 		if err != nil {
 			return err
 		}
