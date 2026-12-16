@@ -111,13 +111,16 @@ func writeCoverage(ctx context.Context, tx *sql.Tx, o CoverageObservation) error
 	if o.Interval != nil {
 		start, end = o.Interval.Start, o.Interval.End
 	}
-	_, err := tx.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO coverage_observations
 		    (id, channel_id, source, account, owner_id, origin, range_origin, date_from, date_to, timezone,
 		     start_utc, end_utc, outcome, started_at, finished_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 		o.ID, (archiveTarget{channel: o.ChannelID, dialog: o.DialogID}).key(), o.Source, o.Account, o.OwnerID, o.Origin, o.RangeOrigin, o.From, o.To, o.Timezone,
 		start, end, o.Outcome, o.StartedAt, o.FinishedAt)
+	if err == nil && o.Origin == "live" {
+		return requireOne(res)
+	}
 	return err
 }
 

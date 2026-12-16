@@ -79,6 +79,11 @@ func TestUpdateOnlyMissingLocalDay(t *testing.T) {
 	if !slices.Equal(offsets, []int{boundary, end}) || !slices.Equal(downloads, []int{20, 32}) {
 		t.Fatalf("history offsets = %v, downloads = %v", offsets, downloads)
 	}
+	p := archivedb.PlanHistory(t.Context(), opts.DB, archivedb.PlanOptions{CoverageOptions: opts.coverage(channelID, owner),
+		Mode: "strict", AsOf: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC), Types: []string{"photo", "document"}})
+	if p.Decision != "satisfied" || !p.Files[0].ExpectedKnown || p.Files[0].Verified != 0 || !p.Files[1].ExpectedKnown || p.Files[1].Verified != 2 {
+		t.Fatal(p)
+	}
 	view, err := archivedb.Show(t.Context(), opts.DB, channelID)
 	if err != nil || len(view.Messages) != 3 || view.Messages[0].ID != 20 || view.Messages[1].ID != 31 ||
 		view.Messages[2].ID != 32 || view.Messages[0].Attachment == nil ||
@@ -234,6 +239,11 @@ func TestUpdateKeepsDayWithMissingPhotoRemaining(t *testing.T) {
 	result, err := update(t.Context(), opts, run, io.Discard)
 	if err != nil {
 		t.Fatal(err)
+	}
+	p := archivedb.PlanHistory(t.Context(), opts.DB, archivedb.PlanOptions{CoverageOptions: scope,
+		Mode: "strict", AsOf: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC), Types: []string{"photo", "document"}})
+	if p.Details == nil || p.Decision == "satisfied" || !p.Files[0].ExpectedKnown || p.Files[0].Missing != 1 || !p.Files[1].ExpectedKnown || p.Files[1].Verified != 0 {
+		t.Fatal(p)
 	}
 	missingDay := []string{opts.To}
 	checkUpdateWindows(t, result, missingDay, nil, missingDay)

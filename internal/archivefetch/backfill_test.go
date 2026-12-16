@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
@@ -21,7 +22,8 @@ func TestFetchAlbumAndBackfill(t *testing.T) {
 	dir := t.TempDir()
 	opts := BackfillOptions{
 		Options: Options{DB: filepath.Join(dir, "archive.sqlite"), Account: "example", ExpectedOwner: "101",
-			Channel: "@sample", From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"},
+			Channel: "@sample", From: "2026-01-01", To: "2026-01-01", Timezone: "UTC",
+			clock: func() time.Time { return time.Unix(sampleDayStart+86400, 0) }},
 		ChannelID: channelID, MessageIDs: []int64{12, 14, 14, 15, 16, 99},
 	}
 	const group = -9007199254740993
@@ -163,6 +165,14 @@ func TestFetchAlbumAndBackfill(t *testing.T) {
 		!reflect.DeepEqual(messageCalls, []int{14, 14, 16}) ||
 		!reflect.DeepEqual(offsets, []int64{0, filePartSize, 0, filePartSize}) || uploadCalls != 8 {
 		t.Fatalf("backfill: %+v, %v, messages %v, offsets %v, uploads %d", got, err, messageCalls, offsets, uploadCalls)
+	}
+	// The fresh read satisfies the original document. The contact keeps
+	// the totals open and the unrelated import adds no expectation.
+	p := archivedb.PlanHistory(t.Context(), opts.DB, archivedb.PlanOptions{CoverageOptions: scope, Mode: "strict",
+		AsOf: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC), Types: []string{"photo", "document"}})
+	if p.Details == nil || p.Files[0].ExpectedKnown || p.Files[1].ExpectedKnown || p.Files[0].Verified != 1 ||
+		p.History != "unknown" || p.Files[1].Missing != 0 || p.Files[1].Verified != 2 {
+		t.Fatal(p)
 	}
 	after, err := archivedb.Export(t.Context(), opts.DB, channelID, scope.Window)
 	if err != nil || len(after.Observations) != 7 || !reflect.DeepEqual(before.Coverage, after.Coverage) {
@@ -442,5 +452,71 @@ func backfillFixtureDocument(id int, mediaID, size int64, ref string) *tg.Messag
 func backfillFixtureSession(api *tg.Client, ownerID int64) runSession {
 	return func(ctx context.Context, read func(context.Context, *tg.Client, int64) error) error {
 		return read(ctx, api, ownerID)
+	}
+}
+
+func TestBackfillPlanUsesFreshProfileRead(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		t.Run(fmt.Sprintf("edit-on-refresh=%t", edited), func(t *testing.T) {
+			ctx := t.Context()
+			now := time.Unix(sampleDayStart+86400, 0)
+			opts := BackfillOptions{
+				Options: Options{DB: filepath.Join(t.TempDir(), "archive.sqlite"), Account: "first", ExpectedOwner: "101",
+					Channel: "sample", From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", clock: func() time.Time { return now }},
+				ChannelID: channelID, MessageIDs: []int64{14},
+			}
+			other := opts
+			other.Account = "second"
+			reads, uploads := 0, 0
+			api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+				switch req := in.(type) {
+				case *tg.ContactsResolveUsernameRequest:
+					resolveBackfillFixture(out, channelID)
+				case *tg.MessagesGetHistoryRequest:
+					msg := backfillFixtureDocument(14, 114, 2, "history")
+					msg.EditDate = sampleDayStart + 1
+					out.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: []tg.MessageClass{msg, post(13, sampleDayStart-1)}}
+				case *tg.ChannelsGetMessagesRequest:
+					reads++
+					msg := backfillFixtureDocument(checkBackfillRequest(t, req), 114, 2, "fresh")
+					msg.EditDate = sampleDayStart + 1
+					if edited && reads == 2 {
+						msg.EditDate++
+					}
+					out.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: []tg.MessageClass{msg}}
+				case *tg.UploadGetFileRequest:
+					uploads++
+					if uploads <= 3 {
+						return tgerr.New(400, "FILE_REFERENCE_EXPIRED")
+					}
+					out.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: []byte{1, 2}}
+				default:
+					t.Fatalf("unexpected RPC %T", in)
+				}
+				return nil
+			}))
+			run := backfillFixtureSession(api, 101)
+			for _, profile := range []BackfillOptions{opts, other} {
+				got, err := fetch(ctx, profile.Options, run)
+				if err != nil || got.MissingFiles != 1 {
+					t.Fatalf("fetch %+v %v", got, err)
+				}
+			}
+			now = now.Add(time.Second)
+			for i, profile := range []BackfillOptions{opts, other} {
+				got, err := backfill(ctx, profile, run)
+				if err != nil || got == nil || len(got.Files) != 1 || got.Files[0].Status != []string{"stored", "already_stored"}[i] || reads != 2 || uploads != 4 {
+					t.Fatalf("backfill %+v %v reads=%d uploads=%d", got, err, reads, uploads)
+				}
+				p := archivedb.PlanHistory(ctx, profile.DB, archivedb.PlanOptions{CoverageOptions: profile.coverage(channelID, 101), Mode: "strict", AsOf: now, Types: []string{"document"}})
+				verified := 0
+				if i == 0 && !edited {
+					verified = 1
+				}
+				if p.Details == nil || p.History != "unknown" || p.Decision != "verify" || !p.Files[0].ExpectedKnown || p.Files[0].Verified != verified || p.Files[0].Missing != 1-verified {
+					t.Fatalf("profile %s plan %+v", profile.Account, p.Details)
+				}
+			}
+		})
 	}
 }

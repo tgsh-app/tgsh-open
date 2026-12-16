@@ -37,6 +37,7 @@ type ChannelSource struct {
 }
 
 type export struct {
+	digest  string
 	id      int64
 	dialog  DialogID
 	channel ChannelSource
@@ -89,6 +90,7 @@ func readExport(root *os.Root, name, source string, live bool) (export, error) {
 		return export{}, errors.New("invalid export JSON")
 	}
 	e := export{
+		digest: digest(data),
 		id:     raw.ChannelID,
 		dialog: raw.DialogID,
 		channel: ChannelSource{

@@ -2,6 +2,7 @@ package archivefetch
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -17,8 +18,13 @@ import (
 
 var fileExtension = regexp.MustCompile(`^\.[A-Za-z0-9]{1,12}$`)
 
-func stageMessage(ctx context.Context, api *tg.Client, dir string, msg *tg.Message) (exportMessage, error) {
+func stageMessage(ctx context.Context, api *tg.Client, dir string, msg *tg.Message, history *archivedb.ChannelHistory) (exportMessage, error) {
 	o, location := messageMedia(msg)
+	if history != nil {
+		if err := history.Observe(ctx, int64(msg.ID), int64(msg.EditDate), o); err != nil {
+			return exportMessage{}, err
+		}
+	}
 	row := exportMessage{ID: msg.ID, Date: msg.Date, Text: msg.Message, Media: o.Media, GroupedID: o.GroupedID}
 	a := o.Attachment
 	if a == nil {
@@ -37,7 +43,8 @@ func stageMessage(ctx context.Context, api *tg.Client, dir string, msg *tg.Messa
 	}
 	row.File = attachmentPath(msg.ID, a.OriginalName)
 	path := filepath.Join(dir, row.File)
-	if err := stageAttachment(ctx, api, path, location, *a.Size); err != nil {
+	hash := sha256.New()
+	if err := stageAttachment(ctx, api, path, location, *a.Size, hash); err != nil {
 		if !tgerr.Is(err, "FILE_REFERENCE_EXPIRED") {
 			return row, err
 		}
@@ -45,6 +52,8 @@ func stageMessage(ctx context.Context, api *tg.Client, dir string, msg *tg.Messa
 			return row, err
 		}
 		row.File, row.FileStatus = "", "missing"
+	} else if history != nil {
+		history.Downloaded(int64(msg.ID), fmt.Sprintf("%x", hash.Sum(nil)))
 	}
 	return row, nil
 }
@@ -159,13 +168,13 @@ func largestPhoto(sizes []tg.PhotoSizeClass) (string, int64) {
 	return thumb, size
 }
 
-func stageAttachment(ctx context.Context, api *tg.Client, path string, location tg.InputFileLocationClass, expected int64) (err error) {
+func stageAttachment(ctx context.Context, api *tg.Client, path string, location tg.InputFileLocationClass, expected int64, hash io.Writer) (err error) {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	return downloadAttachment(ctx, api, file, location, expected)
+	return downloadAttachment(ctx, api, io.MultiWriter(file, hash), location, expected)
 }
 
 func downloadAttachment(ctx context.Context, api *tg.Client, out io.Writer, location tg.InputFileLocationClass, expected int64) error {

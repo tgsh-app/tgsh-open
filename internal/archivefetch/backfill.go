@@ -82,7 +82,7 @@ func backfill(ctx context.Context, opts BackfillOptions, run runSession) (*Backf
 			if err := ctx.Err(); err != nil {
 				return errors.Join(failures, err)
 			}
-			file, err := backfillFile(ctx, api, channel, opts.DB, id, ownerID)
+			file, err := backfillFile(ctx, api, channel, opts.Options, id, ownerID)
 			result.Files = append(result.Files, file)
 			if err != nil {
 				failures = errors.Join(failures, fmt.Errorf("message %d: %w", id, err))
@@ -109,7 +109,7 @@ func backfill(ctx context.Context, opts BackfillOptions, run runSession) (*Backf
 	return result, nil
 }
 
-func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, db string, id, owner int64) (file BackfillFile, err error) {
+func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, opts Options, id, owner int64) (file BackfillFile, err error) {
 	file = BackfillFile{MessageID: id, Status: "failed"}
 	defer func() {
 		if errors.Is(err, archivedb.ErrAttachmentConflict) {
@@ -119,7 +119,7 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 			file.Status = "unavailable"
 		}
 	}()
-	target, err := archivedb.ReadAttachmentTargetForOwner(ctx, db, channel.ChannelID, id, owner)
+	target, err := archivedb.ReadAttachmentTargetForOwner(ctx, opts.DB, channel.ChannelID, id, owner)
 	if err != nil {
 		return file, err
 	}
@@ -139,6 +139,7 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 	if err != nil {
 		return file, err
 	}
+	read := archivedb.BackfillRead{Account: opts.Account, EditDate: int64(message.EditDate), Now: opts.now}
 	fresh, location := messageMedia(message)
 	if fresh.Media == "unsupported" {
 		file.Status = "unsupported"
@@ -174,12 +175,17 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 			*a.Size != *b.Size {
 			return file, fmt.Errorf("%w after file reference refresh", archivedb.ErrAttachmentConflict)
 		}
+		// The existing download tolerates a caption or filename edit.
+		// Bytes from that refresh cannot attest to the first revision.
+		if read.EditDate != int64(message.EditDate) || fresh.Text != refreshed.Text || a.OriginalName != b.OriginalName {
+			read = archivedb.BackfillRead{}
+		}
 		data.Reset()
 		if err := downloadAttachment(ctx, api, &data, newLocation, *a.Size); err != nil {
 			return file, err
 		}
 	}
-	saved, err := archivedb.StoreBackfilledAttachmentForOwner(ctx, db, channel.ChannelID, id, owner, fresh, data.Bytes())
+	saved, err := archivedb.StoreBackfilledRead(ctx, opts.DB, channel.ChannelID, id, owner, fresh, data.Bytes(), read)
 	if err != nil {
 		return file, err
 	}
