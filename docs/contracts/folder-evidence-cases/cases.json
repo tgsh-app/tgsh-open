@@ -1,0 +1,495 @@
+{
+  "format": "folder-input-cases/1",
+  "defaults": {
+    "scan": "current",
+    "fresh_scan": "current",
+    "category": "broadcast",
+    "flags": {
+      "broadcasts": true
+    },
+    "exclude": [
+      "read"
+    ],
+    "fresh": {
+      "unreadCount": 2
+    },
+    "prior": {}
+  },
+  "cases": [
+    {
+      "id": "channels",
+      "input": {
+        "flags": {
+          "channels": true
+        }
+      },
+      "expect": {
+        "canonical": [
+          "broadcasts"
+        ],
+        "decision": "member"
+      }
+    },
+    {
+      "id": "broadcasts",
+      "input": {
+        "flags": {
+          "broadcasts": true
+        }
+      },
+      "expect": {
+        "canonical": [
+          "broadcasts"
+        ],
+        "decision": "member"
+      }
+    },
+    {
+      "id": "alias-agreement",
+      "input": {
+        "flags": {
+          "channels": true,
+          "broadcasts": true
+        }
+      },
+      "expect": {
+        "canonical": [
+          "broadcasts"
+        ],
+        "decision": "member"
+      }
+    },
+    {
+      "id": "conflict-channels",
+      "input": {
+        "flags": {
+          "channels": true,
+          "broadcasts": false
+        }
+      },
+      "expect": {
+        "decision": "unknown",
+        "reason": "conflict"
+      }
+    },
+    {
+      "id": "conflict-broadcasts",
+      "input": {
+        "flags": {
+          "broadcasts": false,
+          "channels": true
+        }
+      },
+      "expect": {
+        "decision": "unknown",
+        "reason": "conflict"
+      }
+    },
+    {
+      "id": "unknown_digest",
+      "input": {
+        "flags": {
+          "unknown_digest": true
+        }
+      },
+      "expect": {
+        "decision": "unknown",
+        "reason": "unknown_rule"
+      }
+    },
+    {
+      "id": "future_rule",
+      "input": {
+        "flags": {
+          "future_rule": true
+        }
+      },
+      "expect": {
+        "decision": "unknown",
+        "reason": "unknown_rule"
+      }
+    },
+    {
+      "id": "render",
+      "input": {
+        "flags": {
+          "channels": true,
+          "noTitleAnimations": true
+        }
+      },
+      "expect": {
+        "canonical": [
+          "broadcasts"
+        ],
+        "decision": "member"
+      }
+    },
+    {
+      "id": "mentions-only",
+      "input": {
+        "prior": {
+          "unreadCount": 17
+        },
+        "fresh": {
+          "unreadMentionsCount": 3
+        }
+      },
+      "expect": {
+        "count": null,
+        "mention": true,
+        "decision": "member"
+      }
+    },
+    {
+      "id": "zero-only",
+      "input": {
+        "fresh": {
+          "unreadCount": 0
+        }
+      },
+      "expect": {
+        "count": 0,
+        "decision": "unknown"
+      }
+    },
+    {
+      "id": "mark",
+      "input": {
+        "fresh": {
+          "unreadCount": 0,
+          "hasUnreadMark": true
+        }
+      },
+      "expect": {
+        "count": 0,
+        "decision": "member"
+      }
+    },
+    {
+      "id": "read",
+      "input": {
+        "fresh": {
+          "unreadCount": 0,
+          "hasUnreadMark": false,
+          "unreadMentionsCount": 0
+        }
+      },
+      "expect": {
+        "count": 0,
+        "decision": "excluded"
+      }
+    },
+    {
+      "id": "split",
+      "input": {
+        "prior": {
+          "hasUnreadMark": false,
+          "unreadMentionsCount": 0
+        },
+        "fresh": {
+          "unreadCount": 0
+        }
+      },
+      "expect": {
+        "count": 0,
+        "decision": "unknown"
+      }
+    },
+    {
+      "id": "bool-is-not-count",
+      "input": {
+        "fresh": {
+          "unreadCount": true
+        }
+      },
+      "expect": {
+        "count": null,
+        "decision": "unknown"
+      }
+    },
+    {
+      "id": "undocumented-fallback",
+      "input": {
+        "fresh": {
+          "unread": 3
+        }
+      },
+      "expect": {
+        "count": null,
+        "decision": "unknown"
+      }
+    },
+    {
+      "id": "wrong-scan",
+      "input": {
+        "fresh_scan": "older"
+      },
+      "expect": {
+        "count": null,
+        "decision": "unknown"
+      }
+    },
+    {
+      "id": "mention-in-archive",
+      "input": {
+        "exclude": [
+          "muted"
+        ],
+        "fresh": {
+          "muted": true,
+          "archived": true,
+          "unreadMentionsCount": 1
+        }
+      },
+      "expect": {
+        "decision": "excluded"
+      }
+    },
+    {
+      "id": "mention-outside",
+      "input": {
+        "exclude": [
+          "muted"
+        ],
+        "fresh": {
+          "muted": true,
+          "archived": false,
+          "unreadMentionsCount": 1
+        }
+      },
+      "expect": {
+        "decision": "member"
+      }
+    },
+    {
+      "id": "archive-unknown",
+      "input": {
+        "exclude": [
+          "muted"
+        ],
+        "fresh": {
+          "muted": true,
+          "unreadMentionsCount": 1
+        }
+      },
+      "expect": {
+        "decision": "unknown"
+      }
+    }
+  ],
+  "pair_defaults": {
+    "owner": "101",
+    "folder": 2,
+    "scope": "complete",
+    "listed": [
+      "user/7",
+      "channel/7",
+      "chat/8"
+    ],
+    "include": [
+      "user/7"
+    ],
+    "pinned": [
+      "channel/7"
+    ],
+    "exclude": [],
+    "history": [],
+    "dynamic": false,
+    "conflicts": []
+  },
+  "left_at": "2026-01-03T08:00:00Z",
+  "right_at": "2026-01-03T08:00:07Z",
+  "pairs": [
+    {
+      "id": "complete",
+      "left": {},
+      "right": {},
+      "expect": {
+        "explicit_equal": true,
+        "full_equal": true,
+        "reason": "complete"
+      }
+    },
+    {
+      "id": "partial",
+      "left": {},
+      "right": {
+        "scope": "partial",
+        "listed": [
+          "user/7",
+          "channel/7"
+        ]
+      },
+      "expect": {
+        "explicit_equal": true,
+        "full_equal": null,
+        "reason": "other_gap"
+      }
+    },
+    {
+      "id": "history-only",
+      "left": {},
+      "right": {
+        "listed": [
+          "channel/7",
+          "chat/8"
+        ],
+        "history": [
+          "user/7"
+        ]
+      },
+      "expect": {
+        "explicit_equal": null,
+        "full_equal": null,
+        "reason": "unresolved"
+      }
+    },
+    {
+      "id": "missing-both",
+      "left": {
+        "listed": [
+          "channel/7"
+        ]
+      },
+      "right": {
+        "listed": [
+          "channel/7"
+        ]
+      },
+      "expect": {
+        "explicit_equal": null,
+        "full_equal": null,
+        "reason": "unresolved"
+      }
+    },
+    {
+      "id": "same-number-wrong-type",
+      "left": {},
+      "right": {
+        "include": [
+          "channel/7"
+        ],
+        "pinned": []
+      },
+      "expect": {
+        "explicit_equal": false,
+        "full_equal": false,
+        "reason": "typed_difference"
+      }
+    },
+    {
+      "id": "disputed-key",
+      "left": {},
+      "right": {
+        "conflicts": [
+          "user/7"
+        ]
+      },
+      "expect": {
+        "explicit_equal": null,
+        "full_equal": null,
+        "reason": "conflict"
+      }
+    },
+    {
+      "id": "dynamic",
+      "left": {},
+      "right": {
+        "dynamic": true
+      },
+      "expect": {
+        "explicit_equal": null,
+        "full_equal": null,
+        "reason": "needs_dynamic_evidence"
+      }
+    },
+    {
+      "id": "exclusion",
+      "left": {},
+      "right": {
+        "include": [],
+        "exclude": [
+          "user/7"
+        ]
+      },
+      "expect": {
+        "explicit_equal": false,
+        "full_equal": false,
+        "reason": "excluded"
+      }
+    },
+    {
+      "id": "owner",
+      "left": {},
+      "right": {
+        "owner": "202"
+      },
+      "expect": {
+        "explicit_equal": null,
+        "full_equal": null,
+        "reason": "reject_owner"
+      }
+    },
+    {
+      "id": "wrong-folder",
+      "left": {},
+      "right": {
+        "folder": 3
+      },
+      "expect": {
+        "explicit_equal": null,
+        "full_equal": null,
+        "reason": "reject_folder"
+      }
+    },
+    {
+      "id": "unavailable",
+      "left": {},
+      "right": {
+        "scope": "unavailable",
+        "listed": []
+      },
+      "expect": {
+        "explicit_equal": null,
+        "full_equal": null,
+        "reason": "unavailable"
+      }
+    },
+    {
+      "id": "pins-order",
+      "left": {
+        "include": [],
+        "pinned": [
+          "user/7",
+          "channel/7"
+        ]
+      },
+      "right": {
+        "include": [],
+        "pinned": [
+          "channel/7",
+          "user/7"
+        ]
+      },
+      "expect": {
+        "explicit_equal": true,
+        "full_equal": true,
+        "reason": "pin_order_differs"
+      }
+    },
+    {
+      "id": "unmapped",
+      "left": {},
+      "right": {
+        "unmapped": [
+          "channel/7"
+        ]
+      },
+      "expect": {
+        "explicit_equal": null,
+        "full_equal": null,
+        "reason": "mapping_incomplete"
+      }
+    }
+  ]
+}
