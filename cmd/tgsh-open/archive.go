@@ -22,6 +22,8 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 	switch args[0] {
 	case "fetch", "update", "backfill":
 		return runArchiveLive(ctx, args[0], args[1:], out, diagnostics)
+	case "plan":
+		return runArchivePlan(ctx, args[1:], out)
 	case "update-folder":
 		return runArchiveUpdateFolder(ctx, args[1:], out, diagnostics)
 	case "export":

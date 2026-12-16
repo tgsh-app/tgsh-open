@@ -204,6 +204,14 @@ An incomplete folder evaluation cannot prove an absent member is outside every f
                              --channel USERNAME --channel-id ID --message ID [--message ID ...]
                              [--config FILE] [--proxy URL] [--timeout DURATION]`,
 		"Use archive show to find message IDs for missing or omitted attachments in the archived public channel."},
+	{"archive plan", `  tgsh-open archive plan --db FILE --account LABEL --owner ID --peer-type channel --peer-id ID
+                         --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA --as-of RFC3339Z
+                         [--expect-owner ID] [--mode strict|repeat] [--execution-forbidden] [--output json|text]`,
+		`Plan main-feed history offline in an existing archive. Dates are inclusive. Supply a fixed UTC time.
+--owner selects stored evidence. --expect-owner checks an independent caller expectation.
+--execution-forbidden suppresses proposed work. No session, Telegram calls, writes or attachment checks.
+Default archive-plan/1 JSON reports history and gaps. No matching operation receipt is stored for repeat.
+Exit 0 for a report (including gaps or a block), 1 for refusal or error.`},
 	{"archive update", `  tgsh-open archive update --db FILE --account LABEL --channel USERNAME
                            --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                            [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]

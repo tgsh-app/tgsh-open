@@ -6,7 +6,7 @@
 
 tgsh-open is developed independently by the [project contributors](https://github.com/tgsh-app/tgsh-open), with its own name and branding, without the official Telegram logo. It is not an official Telegram app and has no Telegram endorsement. Network commands use the **Telegram API** and are part of the Telegram ecosystem. Use is subject to the [Telegram API terms](https://core.telegram.org/api/terms), including §§2.1–2.4.
 
-Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram; `archive update-folder --plan` stays local. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
+Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram. [`archive plan`](docs/reference/README.md#plan-one-channel-offline) and `archive update-folder --plan` stay offline. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
 
 Channel support covers the documented reads, archiving and membership actions; this is not a full channel viewer. There is no dedicated display of sponsored messages. Takeout is not implemented.
 

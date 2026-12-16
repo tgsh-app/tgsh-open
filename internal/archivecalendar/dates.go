@@ -21,6 +21,15 @@ type Range struct {
 }
 
 func Parse(from, to, timezone string) (Range, error) {
+	return parse(from, to, timezone, false)
+}
+
+// ParseForPlan also accepts a range consisting only of a skipped civil date.
+func ParseForPlan(from, to, timezone string) (Range, error) {
+	return parse(from, to, timezone, true)
+}
+
+func parse(from, to, timezone string, allowSkipped bool) (Range, error) {
 	first, err := time.Parse(Layout, from)
 	if err != nil || first.Format(Layout) != from {
 		return Range{}, errors.New("--from must be a YYYY-MM-DD date")
@@ -42,7 +51,7 @@ func Parse(from, to, timezone string) (Range, error) {
 	if bounds.Start < math.MinInt32 || bounds.End > math.MaxInt32 {
 		return Range{}, errors.New("date range is outside signed 32-bit Telegram Unix seconds")
 	}
-	if bounds.Start >= bounds.End || bounds.End == 0 {
+	if bounds.Start > bounds.End || bounds.Start == bounds.End && !allowSkipped || bounds.End == 0 {
 		return Range{}, errors.New("date range must have positive duration and a nonzero Telegram end offset")
 	}
 	return r, nil

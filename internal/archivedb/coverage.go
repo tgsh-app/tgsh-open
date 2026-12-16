@@ -197,29 +197,8 @@ func confirmedInterval(o CoverageObservation) *archivecalendar.Interval {
 }
 
 func summarizeScope(scope CoverageScope, bounds archivecalendar.Interval, intervals []archivecalendar.Interval) ScopeCoverage {
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i].Start < intervals[j].Start })
-	summary := ScopeCoverage{CoverageScope: scope, ConfirmedIntervals: []archivecalendar.Interval{},
-		Gaps: []archivecalendar.Interval{}}
-	for _, interval := range intervals {
-		n := len(summary.ConfirmedIntervals)
-		if n > 0 && summary.ConfirmedIntervals[n-1].End >= interval.Start {
-			last := &summary.ConfirmedIntervals[n-1]
-			last.End = max(last.End, interval.End)
-		} else {
-			summary.ConfirmedIntervals = append(summary.ConfirmedIntervals, interval)
-		}
-	}
-	cursor := bounds.Start
-	for _, interval := range summary.ConfirmedIntervals {
-		if cursor < interval.Start {
-			summary.Gaps = append(summary.Gaps, archivecalendar.Interval{Start: cursor, End: interval.Start})
-		}
-		cursor = interval.End
-	}
-	if cursor < bounds.End {
-		summary.Gaps = append(summary.Gaps, archivecalendar.Interval{Start: cursor, End: bounds.End})
-	}
-	return summary
+	confirmed, gaps := archivecalendar.Coverage(bounds, intervals)
+	return ScopeCoverage{CoverageScope: scope, ConfirmedIntervals: confirmed, Gaps: gaps}
 }
 
 func readCoverage(ctx context.Context, tx *sql.Tx, target archiveTarget, bounds archivecalendar.Interval) ([]CoverageObservation, error) {

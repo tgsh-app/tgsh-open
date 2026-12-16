@@ -8,7 +8,7 @@ Detailed behavior, examples, output fields and recovery steps for the current CL
 
 tgsh-open is developed independently by the [project contributors](https://github.com/tgsh-app/tgsh-open), with its own name and branding, without the official Telegram logo. It is not an official Telegram app and has no Telegram endorsement. Network commands use the **Telegram API** and are part of the Telegram ecosystem. Use is subject to the [Telegram API terms](https://core.telegram.org/api/terms), including §§2.1–2.4.
 
-Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram; `archive update-folder --plan` stays local. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
+Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram. [`archive plan`](#plan-one-channel-offline) and `archive update-folder --plan` stay offline. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
 
 Channel support covers the documented reads, archiving and membership actions; this is not a full channel viewer. There is no dedicated display of sponsored messages. Takeout is not implemented.
 
@@ -29,7 +29,7 @@ Run `./tgsh-open --help` for all commands, `./tgsh-open archive --help` for a gr
 | Read and change messages | [`messages recent`](#read-recent-messages), [`send`](#send-one-text-message), [`edit`](#edit-one-text-message) |
 | Change participation | [`membership join`, `join-invite`](#join-one-channel-or-group), [`leave`](#leave-one-channel-or-group) |
 | Populate an archive | [`archive fetch`, `backfill`, `import`](#archive-public-channel-history-offline) |
-| Check and refresh history | [`archive coverage`](#check-which-dates-are-covered), [`update`](#update-an-existing-archive-after-a-pause), [`update-folder`](#update-archives-for-a-saved-folder) |
+| Check and refresh history | [`archive coverage`](#check-which-dates-are-covered), [`plan`](#plan-one-channel-offline), [`update`](#update-an-existing-archive-after-a-pause), [`update-folder`](#update-archives-for-a-saved-folder) |
 | Read local history and files | [`archive show`](#import-and-read-local-exports), [`search`, `context`, `extract`](#find-a-post-and-save-its-attachment), [`index-pdf`, `search-pdf`](#find-a-phrase-inside-a-saved-pdf) |
 | Export observations | [`archive export`, `export-incremental`](#read-archived-messages-from-a-local-knowledge-base) |
 
@@ -600,6 +600,23 @@ For live `complete` and `empty` attempts, coverage counts only time before the s
 ```
 
 Use `--confirm-complete` only when you have verified that the export covers the entire declared window for that account. The same flags work with gotd JSON. This attests to message history. Attachment availability is recorded separately, and the import has no verified owner ID. Without attestation, imports appear as `saved`. A Desktop export without date flags has an unknown range, and gotd header dates are retained as export metadata when valid. Readers open v1 and v2 archives read-only. The first committed write migrates them to v3 and preserves stored observation keys and coverage evidence.
+
+### Plan one channel offline
+
+`archive plan` reads one snapshot of an existing SQLite archive without writes, session discovery, name resolution or Telegram calls. It creates no job. Supply exact positive decimal channel and owner IDs within signed 64-bit range. The `--account` label and `--owner` select saved evidence. If you have an independent owner expectation, add `--expect-owner ID`. A mismatch returns `wrong_owner`. The current session owner remains unchecked.
+
+```bash
+./tgsh-open archive plan --db var/history.sqlite --account default --owner 101 \
+  --peer-type channel --peer-id 725 --from 2026-04-05 --to 2026-04-16 \
+  --timezone Asia/Novosibirsk --as-of 2026-05-01T00:00:00Z
+```
+
+The default is [archive-plan/1 JSON](../contracts/archive-plan-v1/README.md) for the main feed. Add `--output text` for a short report. Keep the same UTC `--as-of` ending in `Z` to repeat the calculation on the same snapshot. Both local dates are inclusive. UTC intervals in `covered` and `gaps` exclude their end. With April 10–15 confirmed, April 5–9 and 16 remain. Even a one-second gap is preserved. For closed dates, `update` and `update-folder --plan` consider whole days touched by gaps.
+
+- `history` is `complete`, `partial` or `unknown`. Live `complete` and `empty` passes for the exact label and owner prove coverage up to the start of the pass (`evidence[].at`). An attempt finishing after `as_of` is still `pending` at that instant. Interruptions preserve earlier proof. Message rows alone prove no coverage.
+- `unresolved` in `reasons` marks ownerless records, including legacy metadata and imports with unknown bounds. A matching label with `--confirm-complete` adds `unproven`. These records lack an import timestamp and verified owner, so they cannot supply dated evidence. A `saved` record cannot reconstruct the precise limitation or attachment set. The archive has no receipt establishing all filters and continued usability of a result. Thus `prior_equivalent` stays `false` in both `--mode repeat` and the default `strict`.
+- Only `satisfied` confirms all requested history. `work` proposes gap reads and `verify` calls for reconciliation. `wait` defers current and future days even though `update` can read today. Nonexistent dates are skipped. A skipped-only range or `--execution-forbidden` preventing needed actions gives `blocked`. Recheck authority and state before acting. Attachments are outside this request and remain unchecked. Both `request.types` and `files` are empty.
+- Exit `0` means a report was produced, including gaps or a block. Refusal exits `1` with only `version`, `decision: refused` and `reason` in JSON. Missing, unreadable, foreign or unsupported archives return `unavailable_store`. WAL mode is declined to avoid creating SQLite side files.
 
 ### Update an existing archive after a pause
 
