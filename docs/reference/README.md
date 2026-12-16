@@ -615,8 +615,25 @@ The default is [archive-plan/1 JSON](../contracts/archive-plan-v1/README.md) for
 
 - `history` is `complete`, `partial` or `unknown`. Live `complete` and `empty` passes for the exact label and owner prove coverage up to the start of the pass (`evidence[].at`). An attempt finishing after `as_of` is still `pending` at that instant. Interruptions preserve earlier proof. Message rows alone prove no coverage.
 - `unresolved` in `reasons` marks ownerless records, including legacy metadata and imports with unknown bounds. A matching label with `--confirm-complete` adds `unproven`. These records lack an import timestamp and verified owner, so they cannot supply dated evidence. A `saved` record cannot reconstruct the precise limitation or attachment set. The archive has no receipt establishing all filters and continued usability of a result. Thus `prior_equivalent` stays `false` in both `--mode repeat` and the default `strict`.
-- Only `satisfied` confirms all requested history. `work` proposes gap reads and `verify` calls for reconciliation. `wait` defers current and future days even though `update` can read today. Nonexistent dates are skipped. A skipped-only range or `--execution-forbidden` preventing needed actions gives `blocked`. Recheck authority and state before acting. Attachments are outside this request and remain unchecked. Both `request.types` and `files` are empty.
+- Only `satisfied` confirms the whole request, including requested files. `work` proposes gap reads or file retrieval and `verify` calls for reconciliation. `wait` defers current and future days even though `update` can read today. Nonexistent dates are skipped. A skipped-only range or `--execution-forbidden` preventing needed actions gives `blocked`. Recheck authority and state before acting. Omit `--types` to check history alone. Both `request.types` and `files` then stay empty.
 - Exit `0` means a report was produced, including gaps or a block. Refusal exits `1` with only `version`, `decision: refused` and `reason` in JSON. Missing, unreadable, foreign or unsupported archives return `unavailable_store`. WAL mode is declined to avoid creating SQLite side files.
+
+#### Check photos and documents in the same snapshot
+
+```bash
+./tgsh-open archive plan --db var/history.sqlite --account default --owner 101 \
+  --peer-type channel --peer-id 725 --from 2026-04-05 --to 2026-04-16 \
+  --timezone Asia/Novosibirsk --as-of 2026-05-01T00:00:00Z --types photo,document
+```
+
+Pass one type or a comma-separated list without duplicates. Both JSON and `--output text` give one summary per requested type. The contract also accepts `video` to report `unsupported`. The planner never infers video from a document name or MIME type.
+
+- The planner checks individual gotd observations in the schema 6 owner feed by channel, owner, message, source and digest, within the requested dates and published live passes for the account. It checks each primary attachment separately, even for identical bytes. An old revision cannot fill a later gap. Imports and older schemas supply no verified per-item owner.
+- The feed has no account label, pass ID or observation time. Overlaps with another label for the same owner or a publication after `--as-of` can make rows ambiguous. The planner excludes those rows. Checks describe bytes in this snapshot. It cannot reconstruct earlier bytes or date a backfill.
+- Only proven empty history across the window with no competing nonempty pass for this scope establishes an empty list. There is no exhaustive attachment manifest for nonempty passes. `expected_known: false` and `incomplete_catalog` mean the totals remain open even if every observed file verifies. A missing description alone adds no missing file.
+- `verified` requires intact observation metadata and a match on actual byte length and SHA-256. `missing` covers omitted or missing files and lost blobs. `damaged` indicates a size or hash mismatch. `unverified` includes insufficient metadata and unsupported variants of the requested media. The archive does not persist proof of source unavailability, so `unavailable` stays zero. File issues preserve proven history and prevent `satisfied` and reuse.
+
+A `fetch` action contains opaque local references, with no history windows. It proposes backfill only for an unambiguous `missing` or `omitted` message with a media ID, a public username candidate, a positive 32-bit message ID and no known size above 64 MiB. Current backfill cannot repair a lost or corrupt `stored` blob. When no other action remains, such a loss returns `blocked` with reason `unresolved`. An ambiguous backfill target still requires reconciliation (`verify`). Recheck the public broadcast, owner, access and exact media before acting. The references are local to the plan and cannot be passed as message IDs. The planner never runs backfill.
 
 ### Update an existing archive after a pause
 

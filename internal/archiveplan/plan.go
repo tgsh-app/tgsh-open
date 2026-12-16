@@ -1,4 +1,4 @@
-// Package archiveplan evaluates history evidence without executing a plan.
+// Package archiveplan evaluates history and attachment evidence without executing a plan.
 package archiveplan
 
 import (
@@ -57,17 +57,17 @@ type Plan struct {
 }
 
 type Details struct {
-	Source          string      `json:"source"`
-	Request         Request     `json:"request"`
-	History         string      `json:"history"`
-	Covered         []Window    `json:"covered"`
-	Gaps            []Window    `json:"gaps"`
-	Evidence        []Evidence  `json:"evidence"`
-	Files           [0]struct{} `json:"files"`
-	PriorEquivalent bool        `json:"prior_equivalent"`
-	Reasons         []string    `json:"reasons"`
-	Actions         []Action    `json:"actions"`
-	More            bool        `json:"more"`
+	Source          string        `json:"source"`
+	Request         Request       `json:"request"`
+	History         string        `json:"history"`
+	Covered         []Window      `json:"covered"`
+	Gaps            []Window      `json:"gaps"`
+	Evidence        []Evidence    `json:"evidence"`
+	Files           []FileSummary `json:"files"`
+	PriorEquivalent bool          `json:"prior_equivalent"`
+	Reasons         []string      `json:"reasons"`
+	Actions         []Action      `json:"actions"`
+	More            bool          `json:"more"`
 }
 
 func Refuse(reason string) Plan {
@@ -77,6 +77,7 @@ func Refuse(reason string) Plan {
 // Facts contains only evidence for the requested scope. Ownerless declarations
 // have no observation time in the archive and can only prompt reconciliation.
 type Facts struct {
+	Catalogs           map[string]*Catalog
 	Evidence           []Evidence
 	Claims             []archivecalendar.Interval
 	Unattributed       bool
@@ -94,16 +95,27 @@ func (p Plan) note(reason string) {
 	}
 }
 
-// History evaluates a validated history-only request against one snapshot.
+// History evaluates one request against a single snapshot. Check preservation
+// before deciding whether a previous operation can replace a history read.
 func History(req Request, dates archivecalendar.Range, facts Facts) Plan {
-	if len(req.Types) != 0 {
+	if !ValidTypes(req.Types) {
 		return Refuse("invalid_input")
 	}
-	req.Types = []string{}
+	req.Types = append([]string{}, req.Types...)
 	p := Plan{Version: version, Details: &Details{
 		Source: "open", Request: req, History: "unknown", PriorEquivalent: facts.PriorEquivalent,
-		Evidence: []Evidence{}, Reasons: []string{}, Actions: []Action{},
+		Evidence: []Evidence{}, Files: []FileSummary{}, Reasons: []string{}, Actions: []Action{},
 	}}
+	files := p.checkFiles(facts.Catalogs)
+	p = p.history(dates, facts)
+	if p.Details != nil {
+		p.applyFiles(files, facts.ExecutionForbidden)
+	}
+	return p
+}
+
+func (p Plan) history(dates archivecalendar.Range, facts Facts) Plan {
+	req := p.Request
 	bounds := dates.Bounds()
 	var proof []archivecalendar.Interval
 	check := slices.Clone(facts.Claims)

@@ -56,6 +56,11 @@ func runArchivePlan(ctx context.Context, args []string, out io.Writer) (int, err
 	bind("timezone", &opts.Timezone)
 	bind("as-of", &asOf)
 	bind("mode", &opts.Mode)
+	flags.Func("types", "comma-separated attachment types", func(value string) error {
+		ambiguous = ambiguous || opts.Types != nil
+		opts.Types = strings.Split(value, ",")
+		return nil
+	})
 	bind("output", &output)
 	var policySet bool
 	flags.BoolFunc("execution-forbidden", "suppress proposed actions", func(v string) error {
@@ -100,8 +105,24 @@ func planText(plan archiveplan.Plan) string {
 	if len(plan.Reasons) > 0 {
 		fmt.Fprintln(&b, "reasons", strings.Join(plan.Reasons, ", "))
 	}
+	for _, f := range plan.Files {
+		fmt.Fprintf(&b, "%s  expected_known %t  verified %d  missing %d  damaged %d  unavailable %d  unverified %d\n",
+			f.Type, f.ExpectedKnown, f.Verified, f.Missing, f.Damaged, f.Unavailable, f.Unverified)
+	}
+	if slices.Contains(r.Types, "video") {
+		fmt.Fprintln(&b, "Video is unsupported. Only photos and documents can be checked or backfilled.")
+	} else if slices.Contains(plan.Reasons, "unsupported") {
+		fmt.Fprintln(&b, "The archive records an unsupported media variant. Backfill cannot retrieve it.")
+	}
+	if slices.Contains(plan.Reasons, "incomplete_catalog") {
+		fmt.Fprintln(&b, "The archive does not prove a complete list of requested attachments.")
+	}
 	if slices.Contains(plan.Reasons, "unresolved") {
-		fmt.Fprintln(&b, "Ownerless records cannot confirm this history.")
+		if len(plan.Files) == 0 {
+			fmt.Fprintln(&b, "Ownerless records cannot confirm this history.")
+		} else {
+			fmt.Fprintln(&b, "Check ownership and backfill eligibility. Backfill cannot repair stored blobs.")
+		}
 	}
 	if slices.Contains(plan.Reasons, "unproven") {
 		fmt.Fprintln(&b, "Import completeness was declared without independent proof.")
@@ -118,6 +139,9 @@ func planText(plan archiveplan.Plan) string {
 	write("gap", plan.Gaps)
 	for _, a := range plan.Actions {
 		write(a.Kind, a.Windows)
+		for _, ref := range a.Files {
+			fmt.Fprintln(&b, a.Kind, "file", ref)
+		}
 	}
 	return b.String()
 }

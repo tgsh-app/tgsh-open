@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -11,8 +12,7 @@ import (
 	"github.com/tgsh-app/tgsh-open/internal/archivecalendar"
 )
 
-// Project the C2 vectors onto history. Skip file decisions, access checks
-// and scope selection, which are outside this calculation.
+// Refusals and scope selection belong to the SQLite and CLI adapters.
 func TestHistoryC2(t *testing.T) {
 	var vectors struct {
 		Scope    Scope
@@ -51,12 +51,11 @@ func TestHistoryC2(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if in.Attachment != "verified" || in.ScopeMatch != "same" || (in.Access != "allowed" && in.Access != "deny_execution") {
+		if in.Access != "allowed" && in.Access != "deny_execution" {
 			continue
 		}
 		t.Run(tc.ID, func(t *testing.T) {
 			in.Scope = vectors.Scope
-			in.Types = nil
 			dates, err := archivecalendar.ParseForPlan(in.First, in.Last, in.Timezone)
 			if err != nil {
 				t.Fatal(err)
@@ -96,7 +95,36 @@ func TestHistoryC2(t *testing.T) {
 			default:
 				t.Fatal(in.History)
 			}
+			document := &Catalog{ExpectedKnown: true, Items: map[string]FileCheck{}}
+			switch in.Attachment {
+			case "unknown_total":
+				document.ExpectedKnown = false
+			case "video_unsupported":
+				in.Types = append(in.Types, "video")
+				document.Items["item"] = FileCheck{State: "verified"}
+			case "verified", "missing", "damaged", "unavailable", "unverified":
+				document.Items["item"] = FileCheck{State: in.Attachment, Fetchable: true}
+			default:
+				t.Fatal(in.Attachment)
+			}
+			facts.Catalogs = map[string]*Catalog{"document": document}
+			if in.ScopeMatch != "same" {
+				facts = Facts{}
+			}
 			p := History(in.Request, dates, facts)
+			if p.Details == nil || len(p.Files) != len(in.Types) {
+				t.Fatal(p)
+			}
+			if in.Attachment == "verified" {
+				historyOnly := in.Request
+				historyOnly.Types = nil
+				old := History(historyOnly, dates, facts)
+				if old.Decision != p.Decision || old.History != p.History || old.PriorEquivalent != p.PriorEquivalent ||
+					!slices.Equal(old.Covered, p.Covered) || !slices.Equal(old.Gaps, p.Gaps) ||
+					old.Files == nil || len(old.Files) != 0 || old.Request.Types == nil || len(old.Request.Types) != 0 {
+					t.Fatalf("history-only plan %s %+v", old.Decision, old.Details)
+				}
+			}
 			want := tc.Expect
 			var missing []string
 			days := 0
@@ -187,6 +215,83 @@ func TestHistoryRefusalAndCalendarCompatibility(t *testing.T) {
 		data, err := json.Marshal(p)
 		if err != nil || string(data) != `{"version":"archive-plan/1","decision":"refused","reason":"unavailable_store"}` {
 			t.Fatalf("refusal %s %v", data, err)
+		}
+	}
+}
+
+func TestPlanFileExamplesC2(t *testing.T) {
+	for _, name := range []string{"satisfied", "gaps", "missing-file"} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := os.ReadFile("../../docs/contracts/archive-plan-v1/" + name + ".json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want Plan
+			if err := json.Unmarshal(raw, &want); err != nil {
+				t.Fatal(err)
+			}
+			r := want.Request
+			dates, err := archivecalendar.ParseForPlan(r.First, r.Last, r.Timezone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := FileCheck{State: "verified"}
+			if name == "missing-file" {
+				doc = FileCheck{State: "missing", Fetchable: true}
+			}
+			facts := Facts{Evidence: slices.Clone(want.Evidence), Catalogs: map[string]*Catalog{
+				"photo":    {ExpectedKnown: name != "gaps", Items: map[string]FileCheck{"photo": {State: "verified"}}},
+				"document": {ExpectedKnown: name != "gaps", Items: map[string]FileCheck{"observation-3/item-4": doc}},
+			}}
+			got := History(r, dates, facts)
+			want.Source = "open"
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %s %+v, want %s %+v", got.Decision, got.Details, want.Decision, want.Details)
+			}
+		})
+	}
+}
+
+func TestPlanFilePolicyAndPreservation(t *testing.T) {
+	dates, err := archivecalendar.ParseForPlan("2026-01-01", "2026-01-01", "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := UTC(dates.Bounds())
+	req := Request{AsOf: w.End, Mode: "repeat", Types: []string{"document"}}
+	c := &Catalog{ExpectedKnown: true, Items: map[string]FileCheck{}}
+	facts := Facts{Catalogs: map[string]*Catalog{"document": c}, PriorEquivalent: true}
+	for _, state := range []string{"damaged", "missing", "unverified", "unavailable"} {
+		c.Items["same"] = FileCheck{State: state, Fetchable: true}
+		p := History(req, dates, facts)
+		if p.PriorEquivalent || p.Decision == "reused" || slices.Contains(p.Reasons, "prior_equivalent") {
+			t.Fatal(state, p)
+		}
+	}
+	facts.Evidence = []Evidence{{ID: "a", At: w.End, Window: w, Quality: "proven"}}
+	c.Items["same"] = FileCheck{State: "missing", Fetchable: true}
+	c.Items["other"] = FileCheck{State: "damaged", Fetchable: true}
+	p := History(req, dates, facts)
+	if p.Decision != "work" || len(p.Actions) != 1 || !slices.Equal(p.Actions[0].Files, []string{"other", "same"}) {
+		t.Fatal(p)
+	}
+	facts.ExecutionForbidden = true
+	p = History(req, dates, facts)
+	if p.Decision != "blocked" || p.History != "complete" || p.PriorEquivalent || len(p.Actions) != 0 || !slices.Contains(p.Reasons, "forbidden") {
+		t.Fatal(p)
+	}
+	c.Items = nil
+	if p := History(req, dates, facts); p.Decision != "satisfied" || !p.Files[0].ExpectedKnown {
+		t.Fatal(p)
+	}
+	facts.Catalogs = nil
+	if p := History(req, dates, facts); p.Decision != "blocked" || p.PriorEquivalent || p.Files[0].ExpectedKnown {
+		t.Fatal(p)
+	}
+	for _, kinds := range [][]string{{""}, {"photo", "photo"}, {"audio"}} {
+		req.Types = kinds
+		if p := History(req, dates, facts); p != Refuse("invalid_input") {
+			t.Fatal(p)
 		}
 	}
 }

@@ -16,20 +16,22 @@ import (
 
 type PlanOptions struct {
 	CoverageOptions
+	Types                              []string
 	AsOf                               time.Time
 	Mode                               string
 	ExpectedOwner                      int64
 	LocalForbidden, ExecutionForbidden bool
 }
 
-// PlanHistory reads only coverage metadata. A channel can have many owners
-// under the same label. Only an independent owner expectation can conflict.
+// PlanHistory reads coverage and any requested files in one snapshot. A channel
+// can have many owners under one label. Only an independent owner expectation
+// can conflict.
 func PlanHistory(ctx context.Context, path string, opts PlanOptions) archiveplan.Plan {
 	if opts.LocalForbidden {
 		return archiveplan.Refuse("forbidden")
 	}
 	dates, err := archivecalendar.ParseForPlan(opts.From, opts.To, opts.Timezone)
-	if err != nil || strings.TrimSpace(path) == "" || opts.ChannelID <= 0 || opts.DialogID != "" ||
+	if err != nil || !archiveplan.ValidTypes(opts.Types) || strings.TrimSpace(path) == "" || opts.ChannelID <= 0 || opts.DialogID != "" ||
 		strings.TrimSpace(opts.Account) == "" || !utf8.ValidString(opts.Account) || opts.OwnerID <= 0 ||
 		opts.ExpectedOwner < 0 || opts.AsOf.IsZero() || (opts.Mode != "strict" && opts.Mode != "repeat") {
 		return archiveplan.Refuse("invalid_input")
@@ -39,7 +41,7 @@ func PlanHistory(ctx context.Context, path string, opts PlanOptions) archiveplan
 	}
 	req := archiveplan.Request{Scope: archiveplan.Scope{Owner: strconv.FormatInt(opts.OwnerID, 10),
 		Account: opts.Account, PeerType: "channel", PeerID: strconv.FormatInt(opts.ChannelID, 10), Feed: "main"},
-		First: opts.From, Last: opts.To, Timezone: opts.Timezone, AsOf: opts.AsOf.UTC(), Mode: opts.Mode}
+		First: opts.From, Last: opts.To, Timezone: opts.Timezone, AsOf: opts.AsOf.UTC(), Mode: opts.Mode, Types: opts.Types}
 	// SQLite mode=ro can still create -wal and -shm files in WAL mode.
 	// Require the rollback-journal format used by the archive writer.
 	if !rollbackArchive(path) {
@@ -54,6 +56,12 @@ func PlanHistory(ctx context.Context, path string, opts PlanOptions) archiveplan
 		}
 		for _, o := range rows {
 			if err := addPlanObservation(&facts, opts, bounds, o); err != nil {
+				return err
+			}
+		}
+		if len(opts.Types) > 0 {
+			facts.Catalogs, err = readPlanFiles(ctx, tx, opts, bounds, rows)
+			if err != nil {
 				return err
 			}
 		}

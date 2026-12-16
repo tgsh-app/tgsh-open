@@ -42,6 +42,13 @@ func TestArchivePlanImports(t *testing.T) {
 			slices.Contains(p.Reasons, "unproven") != claim || claim && p.Decision != "verify" || !claim && p.Decision != "work" {
 			t.Fatalf("import %+v: %s %+v", imp, p.Decision, p.Details)
 		}
+		files := opts
+		files.Types = []string{"document"}
+		withFiles := PlanHistory(t.Context(), path, files)
+		if withFiles.Decision != p.Decision || withFiles.PriorEquivalent || len(withFiles.Files) != 1 ||
+			withFiles.Files[0] != (archiveplan.FileSummary{Type: "document"}) || !slices.Contains(withFiles.Reasons, "incomplete_catalog") {
+			t.Fatalf("ownerless import %+v: %s %+v", imp, withFiles.Decision, withFiles.Details)
+		}
 	}
 }
 
@@ -102,6 +109,7 @@ func TestArchivePlanLegacyAndAccess(t *testing.T) {
 	opts := historyOptions()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy.sqlite")
+	opts.Types = []string{"document"}
 	opts.LocalForbidden = true
 	if p := PlanHistory(t.Context(), path, opts); p.Reason != "forbidden" || p.Details != nil {
 		t.Fatal(p)
@@ -130,7 +138,8 @@ func TestArchivePlanLegacyAndAccess(t *testing.T) {
 	opts.ExecutionForbidden = true
 	p := PlanHistory(t.Context(), path, opts)
 	if p.Decision != "blocked" || p.History != "unknown" || !slices.Contains(p.Reasons, "unresolved") ||
-		!slices.Contains(p.Reasons, "forbidden") || len(p.Actions) != 0 || len(p.Gaps) != 1 {
+		!slices.Contains(p.Reasons, "forbidden") || len(p.Actions) != 0 || len(p.Gaps) != 1 ||
+		len(p.Files) != 1 || p.Files[0].ExpectedKnown {
 		t.Fatal(p)
 	}
 	after, err := os.ReadFile(path)
