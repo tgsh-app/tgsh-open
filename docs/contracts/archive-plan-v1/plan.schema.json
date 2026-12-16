@@ -1,0 +1,429 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:archive-plan:1",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "archive-plan/1"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "open",
+            "desktop",
+            "fixture"
+          ]
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "owner": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "account": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "peer_type": {
+                  "type": "string",
+                  "enum": [
+                    "channel"
+                  ]
+                },
+                "peer_id": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "feed": {
+                  "type": "string",
+                  "enum": [
+                    "main"
+                  ]
+                }
+              },
+              "required": [
+                "owner",
+                "account",
+                "peer_type",
+                "peer_id",
+                "feed"
+              ]
+            },
+            "first": {
+              "type": "string",
+              "format": "date"
+            },
+            "last": {
+              "type": "string",
+              "format": "date"
+            },
+            "timezone": {
+              "type": "string",
+              "minLength": 1
+            },
+            "as_of": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "types": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "photo",
+                  "document",
+                  "video"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "strict",
+                "repeat"
+              ]
+            }
+          },
+          "required": [
+            "scope",
+            "first",
+            "last",
+            "timezone",
+            "as_of",
+            "types",
+            "mode"
+          ]
+        },
+        "history": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial",
+            "unknown"
+          ]
+        },
+        "covered": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "independent",
+                  "history",
+                  "desktop",
+                  "import"
+                ]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "window": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "start": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "Z$"
+                  },
+                  "end": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "Z$"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end"
+                ]
+              },
+              "quality": {
+                "type": "string",
+                "enum": [
+                  "proven",
+                  "empty",
+                  "only_own",
+                  "claimed",
+                  "unknown",
+                  "interrupted",
+                  "pending"
+                ]
+              },
+              "imported": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "method",
+              "at",
+              "window",
+              "quality",
+              "imported"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "photo",
+                  "document",
+                  "video"
+                ]
+              },
+              "expected_known": {
+                "type": "boolean"
+              },
+              "verified": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "missing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "damaged": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unavailable": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unverified": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "type",
+              "expected_known",
+              "verified",
+              "missing",
+              "damaged",
+              "unavailable",
+              "unverified"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "prior_equivalent": {
+          "type": "boolean"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "satisfied",
+            "work",
+            "verify",
+            "wait",
+            "blocked",
+            "reused"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "not_covered",
+              "only_own",
+              "unproven",
+              "incomplete_attempt",
+              "unsettled",
+              "incomplete_day",
+              "future",
+              "skipped_day",
+              "forbidden",
+              "unsupported",
+              "unresolved",
+              "busy",
+              "missing",
+              "damaged",
+              "unavailable",
+              "unchecked",
+              "incomplete_catalog",
+              "prior_equivalent"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "fetch",
+                  "verify"
+                ]
+              },
+              "windows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "start": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "Z$"
+                    },
+                    "end": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "Z$"
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "end"
+                  ]
+                },
+                "uniqueItems": true
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "kind",
+              "windows",
+              "files"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version",
+        "source",
+        "request",
+        "history",
+        "covered",
+        "gaps",
+        "evidence",
+        "files",
+        "prior_equivalent",
+        "decision",
+        "reasons",
+        "actions",
+        "more"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "archive-plan/1"
+        },
+        "decision": {
+          "const": "refused"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "forbidden",
+            "unresolved",
+            "wrong_owner",
+            "invalid_input",
+            "unavailable_store"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "decision",
+        "reason"
+      ]
+    }
+  ]
+}

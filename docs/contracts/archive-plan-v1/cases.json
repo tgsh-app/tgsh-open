@@ -1,0 +1,488 @@
+{
+  "format": "archive-plan-cases/1",
+  "scope": {
+    "owner": "101",
+    "account": "demo",
+    "peer_type": "channel",
+    "peer_id": "725",
+    "feed": "main"
+  },
+  "defaults": {
+    "first": "2026-01-01",
+    "last": "2026-01-01",
+    "timezone": "Asia/Novosibirsk",
+    "as_of": "2026-05-01T00:00:00Z",
+    "mode": "strict",
+    "history": "proven",
+    "evidence_scope": "same",
+    "identical_receipt": false,
+    "access": "allowed",
+    "types": [
+      "document"
+    ],
+    "attachment": "verified"
+  },
+  "cases": [
+    {
+      "id": "import-strict",
+      "input": {
+        "mode": "strict",
+        "history": "imported",
+        "identical_receipt": true
+      },
+      "expect": {
+        "history": "unknown",
+        "prior_equivalent": true,
+        "decision": "verify",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "import-repeat",
+      "input": {
+        "mode": "repeat",
+        "history": "imported",
+        "identical_receipt": true
+      },
+      "expect": {
+        "history": "unknown",
+        "prior_equivalent": true,
+        "decision": "reused",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "proven_empty",
+      "input": {
+        "history": "proven_empty"
+      },
+      "expect": {
+        "history": "complete",
+        "decision": "satisfied",
+        "gap_days": 0
+      }
+    },
+    {
+      "id": "rows",
+      "input": {
+        "history": "rows"
+      },
+      "expect": {
+        "history": "unknown",
+        "decision": "work",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "no_rows",
+      "input": {
+        "history": "no_rows"
+      },
+      "expect": {
+        "history": "unknown",
+        "decision": "work",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "claimed",
+      "input": {
+        "history": "claimed"
+      },
+      "expect": {
+        "history": "unknown",
+        "decision": "verify",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "only_own",
+      "input": {
+        "history": "only_own"
+      },
+      "expect": {
+        "history": "partial",
+        "decision": "verify",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "interrupted",
+      "input": {
+        "history": "interrupted"
+      },
+      "expect": {
+        "history": "unknown",
+        "decision": "work",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "pending",
+      "input": {
+        "history": "pending"
+      },
+      "expect": {
+        "history": "unknown",
+        "decision": "verify",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "other_owner",
+      "input": {
+        "evidence_scope": "other_owner"
+      },
+      "expect": {
+        "history": "unknown",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "other_type",
+      "input": {
+        "evidence_scope": "other_type"
+      },
+      "expect": {
+        "history": "unknown",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "unattributed",
+      "input": {
+        "evidence_scope": "unattributed"
+      },
+      "expect": {
+        "history": "unknown",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "other_account",
+      "input": {
+        "evidence_scope": "other_account"
+      },
+      "expect": {
+        "history": "unknown",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "other_feed",
+      "input": {
+        "evidence_scope": "other_feed"
+      },
+      "expect": {
+        "history": "unknown",
+        "gap_days": 1
+      }
+    },
+    {
+      "id": "wrong_owner",
+      "input": {
+        "access": "wrong_owner"
+      },
+      "expect": {
+        "decision": "refused",
+        "reason": "wrong_owner"
+      }
+    },
+    {
+      "id": "missing_db",
+      "input": {
+        "access": "missing_db"
+      },
+      "expect": {
+        "decision": "refused",
+        "reason": "unavailable_store"
+      }
+    },
+    {
+      "id": "inaccessible_db",
+      "input": {
+        "access": "inaccessible_db"
+      },
+      "expect": {
+        "decision": "refused",
+        "reason": "unavailable_store"
+      }
+    },
+    {
+      "id": "ambiguous",
+      "input": {
+        "access": "ambiguous"
+      },
+      "expect": {
+        "decision": "refused",
+        "reason": "unresolved"
+      }
+    },
+    {
+      "id": "deny_local",
+      "input": {
+        "access": "deny_local"
+      },
+      "expect": {
+        "decision": "refused",
+        "reason": "forbidden"
+      }
+    },
+    {
+      "id": "online-refused",
+      "input": {
+        "history": "no_rows",
+        "access": "deny_execution"
+      },
+      "expect": {
+        "decision": "blocked",
+        "actions": []
+      }
+    },
+    {
+      "id": "file-damaged",
+      "input": {
+        "attachment": "damaged"
+      },
+      "expect": {
+        "history": "complete",
+        "decision": "work",
+        "gap_days": 0
+      }
+    },
+    {
+      "id": "file-missing",
+      "input": {
+        "attachment": "missing"
+      },
+      "expect": {
+        "history": "complete",
+        "decision": "work",
+        "gap_days": 0
+      }
+    },
+    {
+      "id": "file-unavailable",
+      "input": {
+        "attachment": "unavailable"
+      },
+      "expect": {
+        "history": "complete",
+        "decision": "blocked",
+        "gap_days": 0
+      }
+    },
+    {
+      "id": "file-unverified",
+      "input": {
+        "attachment": "unverified"
+      },
+      "expect": {
+        "history": "complete",
+        "decision": "verify",
+        "gap_days": 0
+      }
+    },
+    {
+      "id": "file-unknown_total",
+      "input": {
+        "attachment": "unknown_total"
+      },
+      "expect": {
+        "history": "complete",
+        "decision": "verify",
+        "gap_days": 0
+      }
+    },
+    {
+      "id": "file-video_unsupported",
+      "input": {
+        "attachment": "video_unsupported"
+      },
+      "expect": {
+        "history": "complete",
+        "decision": "blocked",
+        "gap_days": 0
+      }
+    },
+    {
+      "id": "range-31",
+      "input": {
+        "first": "2026-01-01",
+        "last": "2026-01-31",
+        "history": "last_day_missing"
+      },
+      "expect": {
+        "days": 31,
+        "gap_days": 1,
+        "first_gap": "2026-01-31"
+      }
+    },
+    {
+      "id": "range-32",
+      "input": {
+        "first": "2026-01-01",
+        "last": "2026-02-01",
+        "history": "last_day_missing"
+      },
+      "expect": {
+        "days": 32,
+        "gap_days": 1,
+        "first_gap": "2026-02-01"
+      }
+    },
+    {
+      "id": "range-90",
+      "input": {
+        "first": "2026-01-01",
+        "last": "2026-03-31",
+        "history": "last_day_missing"
+      },
+      "expect": {
+        "days": 90,
+        "gap_days": 1,
+        "first_gap": "2026-03-31"
+      }
+    },
+    {
+      "id": "nine",
+      "input": {
+        "history": "nine_adjacent",
+        "first": "2026-01-01",
+        "last": "2026-01-09"
+      },
+      "expect": {
+        "days": 9,
+        "gap_days": 0,
+        "decision": "satisfied"
+      }
+    },
+    {
+      "id": "overlap",
+      "input": {
+        "first": "2026-01-01",
+        "last": "2026-01-05",
+        "history": "overlap",
+        "proven_ranges": [
+          [
+            1,
+            3
+          ],
+          [
+            2,
+            4
+          ],
+          [
+            4,
+            4
+          ]
+        ]
+      },
+      "expect": {
+        "gap_days": 1,
+        "first_gap": "2026-01-05"
+      }
+    },
+    {
+      "id": "hours-23",
+      "input": {
+        "first": "2026-03-29",
+        "last": "2026-03-29",
+        "timezone": "Europe/Berlin",
+        "as_of": "2026-12-01T00:00:00Z"
+      },
+      "expect": {
+        "hours": 23,
+        "decision": "satisfied"
+      }
+    },
+    {
+      "id": "hours-25",
+      "input": {
+        "first": "2026-10-25",
+        "last": "2026-10-25",
+        "timezone": "Europe/Berlin",
+        "as_of": "2026-12-01T00:00:00Z"
+      },
+      "expect": {
+        "hours": 25,
+        "decision": "satisfied"
+      }
+    },
+    {
+      "id": "skipped",
+      "input": {
+        "first": "2011-12-30",
+        "last": "2011-12-30",
+        "timezone": "Pacific/Apia"
+      },
+      "expect": {
+        "hours": 0,
+        "reason": "skipped_day",
+        "actions": []
+      }
+    },
+    {
+      "id": "current",
+      "input": {
+        "first": "2026-05-01",
+        "last": "2026-05-01",
+        "history": "no_rows"
+      },
+      "expect": {
+        "decision": "wait",
+        "actions": []
+      }
+    },
+    {
+      "id": "future",
+      "input": {
+        "first": "2026-05-02",
+        "last": "2026-05-02",
+        "history": "no_rows"
+      },
+      "expect": {
+        "decision": "wait",
+        "actions": []
+      }
+    },
+    {
+      "id": "proved-and-failed",
+      "input": {
+        "history": "proven_then_interrupted"
+      },
+      "expect": {
+        "history": "complete",
+        "decision": "satisfied",
+        "gap_days": 0
+      }
+    },
+    {
+      "id": "changed-filter",
+      "input": {
+        "history": "imported",
+        "mode": "repeat",
+        "identical_receipt": false
+      },
+      "expect": {
+        "prior_equivalent": false,
+        "decision": "verify"
+      }
+    },
+    {
+      "id": "repeat-lost-file",
+      "input": {
+        "history": "proven",
+        "mode": "repeat",
+        "identical_receipt": true,
+        "attachment": "missing"
+      },
+      "expect": {
+        "prior_equivalent": false,
+        "history": "complete",
+        "gap_days": 0,
+        "decision": "work"
+      }
+    }
+  ]
+}

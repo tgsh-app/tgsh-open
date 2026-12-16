@@ -1,0 +1,90 @@
+{
+  "version": "archive-plan/1",
+  "source": "fixture",
+  "request": {
+    "scope": {
+      "owner": "101",
+      "account": "demo",
+      "peer_type": "channel",
+      "peer_id": "725",
+      "feed": "main"
+    },
+    "first": "2026-04-05",
+    "last": "2026-04-16",
+    "timezone": "Asia/Novosibirsk",
+    "as_of": "2026-05-01T00:00:00Z",
+    "types": [
+      "photo",
+      "document"
+    ],
+    "mode": "strict"
+  },
+  "history": "complete",
+  "covered": [
+    {
+      "start": "2026-04-04T17:00:00Z",
+      "end": "2026-04-16T17:00:00Z"
+    }
+  ],
+  "gaps": [],
+  "evidence": [
+    {
+      "id": "a",
+      "method": "independent",
+      "at": "2026-04-30T00:00:00Z",
+      "window": {
+        "start": "2026-04-09T17:00:00Z",
+        "end": "2026-04-15T17:00:00Z"
+      },
+      "quality": "proven",
+      "imported": true
+    },
+    {
+      "id": "b",
+      "method": "independent",
+      "at": "2026-04-30T00:00:00Z",
+      "window": {
+        "start": "2026-04-04T17:00:00Z",
+        "end": "2026-04-09T17:00:00Z"
+      },
+      "quality": "proven",
+      "imported": true
+    },
+    {
+      "id": "c",
+      "method": "independent",
+      "at": "2026-04-30T00:00:00Z",
+      "window": {
+        "start": "2026-04-15T17:00:00Z",
+        "end": "2026-04-16T17:00:00Z"
+      },
+      "quality": "proven",
+      "imported": true
+    }
+  ],
+  "files": [
+    {
+      "type": "photo",
+      "expected_known": true,
+      "verified": 1,
+      "missing": 0,
+      "damaged": 0,
+      "unavailable": 0,
+      "unverified": 0
+    },
+    {
+      "type": "document",
+      "expected_known": true,
+      "verified": 1,
+      "missing": 0,
+      "damaged": 0,
+      "unavailable": 0,
+      "unverified": 0
+    }
+  ],
+  "prior_equivalent": false,
+  "decision": "satisfied",
+  "reasons": [],
+  "actions": [],
+  "more": false
+}
