@@ -175,6 +175,9 @@ func storeBackfilledAttachment(ctx context.Context, path string, channel, messag
 		if err != nil {
 			return err
 		}
+		if read.Planned != nil && (read.Planned.Message != message || current.Status != missing && current.Status != omitted) {
+			return ErrAttachmentConflict
+		}
 		status := stored
 		switch current.Status {
 		case "already_stored":

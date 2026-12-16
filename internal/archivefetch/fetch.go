@@ -169,6 +169,10 @@ func fetch(ctx context.Context, opts Options, run runSession) (_ archivedb.Impor
 }
 
 func resolveChannel(ctx context.Context, api *tg.Client, username string) (*tg.InputPeerChannel, error) {
+	return resolvePublic(ctx, api, username, 0)
+}
+
+func resolvePublic(ctx context.Context, api *tg.Client, username string, expected int64) (*tg.InputPeerChannel, error) {
 	result, err := api.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
 	if err != nil {
 		return nil, fmt.Errorf("contacts.resolveUsername: %w", err)
@@ -179,6 +183,14 @@ func resolveChannel(ctx context.Context, api *tg.Client, username string) (*tg.I
 	peer, ok := result.Peer.(*tg.PeerChannel)
 	if !ok || peer == nil || peer.ChannelID <= 0 {
 		return nil, errors.New("username did not resolve to a public broadcast channel")
+	}
+	if expected != 0 {
+		if peer.ChannelID != expected {
+			return nil, errHistoryPeerMismatch
+		}
+		if err := checkBroadcast(result.Chats, expected); err != nil {
+			return nil, err
+		}
 	}
 	for _, entry := range result.Chats {
 		channel, ok := entry.(*tg.Channel)

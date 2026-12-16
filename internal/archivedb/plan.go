@@ -27,6 +27,21 @@ type PlanOptions struct {
 // can have many owners under one label. Only an independent owner expectation
 // can conflict.
 func PlanHistory(ctx context.Context, path string, opts PlanOptions) archiveplan.Plan {
+	return planHistory(ctx, path, opts, nil)
+}
+
+// PlanWithTargets keeps the private routing data in the same snapshot as
+// the opaque references. Only the plan itself is suitable for output.
+func PlanWithTargets(ctx context.Context, path string, opts PlanOptions) (archiveplan.Plan, map[string]FileTarget) {
+	targets := make(map[string]FileTarget)
+	p := planHistory(ctx, path, opts, targets)
+	if p.Decision != "work" {
+		return p, nil
+	}
+	return p, targets
+}
+
+func planHistory(ctx context.Context, path string, opts PlanOptions, targets map[string]FileTarget) archiveplan.Plan {
 	if opts.LocalForbidden {
 		return archiveplan.Refuse("forbidden")
 	}
@@ -60,7 +75,7 @@ func PlanHistory(ctx context.Context, path string, opts PlanOptions) archiveplan
 			}
 		}
 		if len(opts.Types) > 0 {
-			facts.Catalogs, err = readPlanFiles(ctx, tx, path, opts, bounds, rows)
+			facts.Catalogs, err = readPlanFiles(ctx, tx, path, opts, bounds, rows, targets)
 			if err != nil {
 				return err
 			}

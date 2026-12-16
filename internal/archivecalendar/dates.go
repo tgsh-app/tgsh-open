@@ -75,19 +75,48 @@ func (r Range) bounds(first, last time.Time) Interval {
 func dayBoundary(day time.Time, loc *time.Location) time.Time {
 	for t := day.Add(-24 * time.Hour).In(loc); ; {
 		_, offset := t.Zone()
-		_, nextZone := t.ZoneBounds()
+		nextZone := nextTransition(t)
 		midnight := day.Add(-time.Duration(offset) * time.Second)
 		if !midnight.After(t) {
 			return t
-		}
-		if !nextZone.IsZero() && !nextZone.After(t) {
-			// POSIX rules can report the end of a leap year's final zone
-			// one day early. Recheck the offset at the next UTC year.
-			nextZone = time.Date(t.UTC().Year()+1, time.January, 1, 0, 0, 0, 0, time.UTC).In(loc)
 		}
 		if nextZone.IsZero() || midnight.Before(nextZone) {
 			return midnight
 		}
 		t = nextZone
 	}
+}
+
+func nextTransition(t time.Time) time.Time {
+	_, next := t.ZoneBounds()
+	if !next.IsZero() && !next.After(t) {
+		// POSIX rules can report the end of a leap year's final zone
+		// one day early. Recheck the offset at the next UTC year.
+		return time.Date(t.UTC().Year()+1, time.January, 1, 0, 0, 0, 0, time.UTC).In(t.Location())
+	}
+	return next
+}
+
+// UniqueMidnights requires exactly one instant for each boundary a daily
+// update would use. Offline reports can still describe skipped dates.
+func (r Range) UniqueMidnights() bool {
+	for day := r.First; !day.After(r.Last.AddDate(0, 0, 1)); day = day.AddDate(0, 0, 1) {
+		matches := 0
+		for t := day.Add(-24 * time.Hour).In(r.location); !t.After(day.Add(24 * time.Hour)); {
+			_, offset := t.Zone()
+			next := nextTransition(t)
+			candidate := day.Add(-time.Duration(offset) * time.Second)
+			if !candidate.Before(t) && (next.IsZero() || candidate.Before(next)) {
+				matches++
+			}
+			if next.IsZero() {
+				break
+			}
+			t = next
+		}
+		if matches != 1 {
+			return false
+		}
+	}
+	return true
 }

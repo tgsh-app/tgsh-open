@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/gotd/td/tg"
@@ -18,7 +19,7 @@ import (
 
 var fileExtension = regexp.MustCompile(`^\.[A-Za-z0-9]{1,12}$`)
 
-func stageMessage(ctx context.Context, api *tg.Client, dir string, msg *tg.Message, history *archivedb.ChannelHistory) (exportMessage, error) {
+func stageMessage(ctx context.Context, api *tg.Client, dir string, msg *tg.Message, history *archivedb.ChannelHistory, types ...string) (exportMessage, error) {
 	o, location := messageMedia(msg)
 	if history != nil {
 		if err := history.Observe(ctx, int64(msg.ID), int64(msg.EditDate), o); err != nil {
@@ -32,6 +33,11 @@ func stageMessage(ctx context.Context, api *tg.Client, dir string, msg *tg.Messa
 	}
 	row.OriginalName, row.Size = a.OriginalName, a.Size
 	row.MediaID, row.Rendition, row.UnsupportedType = a.MediaID, a.Rendition, a.UnsupportedType
+	// Preserve the observed metadata even when the caller did not
+	// authorize this download. Publication records it as omitted.
+	if len(types) > 0 && !slices.Contains(types, a.Kind) {
+		return row, nil
+	}
 	if location == nil {
 		if a.Status == "missing" {
 			row.FileStatus = a.Status

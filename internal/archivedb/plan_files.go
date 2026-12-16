@@ -13,9 +13,26 @@ import (
 	"github.com/tgsh-app/tgsh-open/internal/archiveplan"
 )
 
+// FileTarget pins a public route and an exact revision, including the
+// edit date, caption, media ID, rendition and declared size.
+type FileTarget struct {
+	Message  int64
+	Username string
+	revision string
+	ref      string
+}
+
+func (t FileTarget) Match(edit int64, o Observation) error {
+	item, err := historyItem(t.Message, edit, o)
+	if err != nil || item.Revision != t.revision {
+		return ErrAttachmentConflict
+	}
+	return nil
+}
+
 // A pass, including one with no primary files, is the unit of proof.
 // The owner feed by itself cannot identify a pass, account or cutoff.
-func readPlanFiles(ctx context.Context, tx *sql.Tx, path string, opts PlanOptions, bounds archivecalendar.Interval, coverage []CoverageObservation) (map[string]*archiveplan.Catalog, error) {
+func readPlanFiles(ctx context.Context, tx *sql.Tx, path string, opts PlanOptions, bounds archivecalendar.Interval, coverage []CoverageObservation, targets map[string]FileTarget) (map[string]*archiveplan.Catalog, error) {
 	catalogs := make(map[string]*archiveplan.Catalog)
 	for _, kind := range opts.Types {
 		if kind != "video" {
@@ -60,7 +77,8 @@ func readPlanFiles(ctx context.Context, tx *sql.Tx, path string, opts PlanOption
 		if window == nil || window.End <= bounds.Start {
 			continue
 		}
-		items, valid, err := readManifest(ctx, tx, pass, binding)
+		var name string
+		items, valid, err := readManifest(ctx, tx, pass, binding, &name)
 		if errors.Is(err, errManifestChanged) {
 			// A damaged list could hide a newer version even when an
 			// overlapping intact pass covers every requested second.
@@ -115,8 +133,10 @@ func readPlanFiles(ctx context.Context, tx *sql.Tx, path string, opts PlanOption
 			}
 			f := files[key]
 			if f == nil {
-				f = &plannedFile{item: item}
+				f = &plannedFile{item: item, name: name}
 				files[key] = f
+			} else if f.name != name {
+				f.name = ""
 			}
 			if err := f.observe(ctx, tx, lookup, opts, item, pass.ID, pass.FinishedAt); err != nil {
 				return nil, err
@@ -138,6 +158,10 @@ func readPlanFiles(ctx context.Context, tx *sql.Tx, path string, opts PlanOption
 		if conflicts[f.item.Message] {
 			f.check.Fetchable = false
 		}
+		if targets != nil && f.check.Fetchable && f.name != "" && f.item.Size != nil &&
+			(f.item.Kind != "photo" || f.item.Rendition != "") {
+			targets[key] = FileTarget{Message: f.item.Message, Username: f.name, revision: f.item.Revision, ref: key}
+		}
 		catalogs[f.item.fileKind()].Items[key] = f.check
 	}
 	_, gaps := archivecalendar.Coverage(bounds, proof)
@@ -151,6 +175,7 @@ func readPlanFiles(ctx context.Context, tx *sql.Tx, path string, opts PlanOption
 // satisfy an earlier or later omission. Conflicting stored hashes or a
 // broken observation binding cannot be resolved by choosing a winner.
 type plannedFile struct {
+	name         string
 	item         channelItem
 	missingSince int64
 	hash         string
@@ -222,7 +247,7 @@ func (item channelItem) fileKind() string {
 
 var errManifestChanged = errors.New("channel manifest changed")
 
-func readManifest(ctx context.Context, tx *sql.Tx, pass CoverageObservation, binding string) ([]channelItem, bool, error) {
+func readManifest(ctx context.Context, tx *sql.Tx, pass CoverageObservation, binding string, sourceName *string) ([]channelItem, bool, error) {
 	var name, checksum string
 	err := tx.QueryRowContext(ctx, `SELECT source_name,checksum FROM channel_manifests
 		WHERE pass_id=? AND binding=?`, pass.ID, binding).Scan(&name, &checksum)
@@ -256,6 +281,7 @@ func readManifest(ctx context.Context, tx *sql.Tx, pass CoverageObservation, bin
 	if got != checksum {
 		return nil, false, errManifestChanged
 	}
+	*sourceName = name
 	return items, true, nil
 }
 

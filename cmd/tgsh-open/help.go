@@ -46,6 +46,7 @@ Getting started
 Network and data
   collect, folders collect/edit, messages, membership and archive fetch/backfill/
   update/update-folder connect to Telegram (update-folder --plan stays local).
+  Archive plan is offline. Archive execute --online connects only for permitted work.
   Local inventories, archive import/search/context/extract/export and PDF indexing
   work on files. Help, version, account list, doctor and profile commands stay local.
   Channel support is limited to the documented reads, archives and membership actions.
@@ -220,6 +221,23 @@ Exit 0 for a report (including gaps or a block), 1 for refusal or error.
 Без --types проверяется только история. Укажите photo, document или оба через запятую.
 Видео не поддерживается. Проверка байтов не доказывает полноту перечня файлов.
 План работает офлайн, без записи и добора. --execution-forbidden запрещает предлагать действия.`},
+	{"archive execute", `  tgsh-open archive execute --db FILE --account LABEL --owner ID --session-profile NAME
+                            --peer-type channel --peer-id ID --from YYYY-MM-DD --to YYYY-MM-DD
+                            --timezone IANA --types photo,document --online [--channel USERNAME]
+                            [--mode strict|repeat] [--execution-forbidden] [--proxy URL] [--timeout DURATION]`,
+		`Run a fresh local plan for one broadcast channel's main feed. --online grants permission.
+--account and --owner must match the named profile. The current profile is ignored.
+Request photo, document or both. Only whole closed days inside read gaps can be updated.
+Without --channel use the typed dialog for history only. Public backfill requires a matching
+username, channel ID and revision. No stored blob repair. No eligible action means no session.
+JSON includes before, steps and after. Exit 0 only for satisfied, 2 for remaining work, 1 on error.
+
+Выполнить свежий план основной ленты одного вещательного канала. Согласие задаёт --online.
+Метка --account и --owner должны совпасть с явным профилем. Текущий профиль не используется.
+Укажите photo, document или оба типа. Читаются только целые закрытые сутки внутри пробелов.
+Без --channel доступно чтение истории по ID. Для адресного добора нужны совпадающие
+публичное имя, ID канала и версия. Ремонта stored нет. Без допустимых шагов сессия не открывается.
+JSON содержит before, steps и after. Код 0 только при satisfied, 2 при остатке, 1 при ошибке.`},
 	{"archive update", `  tgsh-open archive update --db FILE --account LABEL --channel USERNAME
                            --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                            [--config FILE] [--proxy URL] [--expect-owner ID] [--timeout DURATION]
@@ -316,6 +334,9 @@ func writeHelp(out io.Writer, topic string) (int, error) {
 		"membership leave", "archive fetch", "archive update", "archive backfill", "archive update-folder":
 		help.WriteString("\nFor session selection, pass --account LABEL or --session-profile NAME, or use the current profile.\n")
 		help.WriteString("See tgsh-open profile use --help for selection rules.\n")
+	}
+	if topic == "" {
+		help.WriteString("Archive execute requires an explicit --session-profile matching --account and --owner.\n")
 	}
 	if topic == "" || topic == "archive" {
 		help.WriteString(archiveHelpNotes)

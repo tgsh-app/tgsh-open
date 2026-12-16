@@ -82,7 +82,7 @@ func backfill(ctx context.Context, opts BackfillOptions, run runSession) (*Backf
 			if err := ctx.Err(); err != nil {
 				return errors.Join(failures, err)
 			}
-			file, err := backfillFile(ctx, api, channel, opts.Options, id, ownerID)
+			file, err := backfillFile(ctx, api, channel, opts.Options, id, ownerID, nil)
 			result.Files = append(result.Files, file)
 			if err != nil {
 				failures = errors.Join(failures, fmt.Errorf("message %d: %w", id, err))
@@ -109,7 +109,7 @@ func backfill(ctx context.Context, opts BackfillOptions, run runSession) (*Backf
 	return result, nil
 }
 
-func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, opts Options, id, owner int64) (file BackfillFile, err error) {
+func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChannel, opts Options, id, owner int64, planned *archivedb.FileTarget) (file BackfillFile, err error) {
 	file = BackfillFile{MessageID: id, Status: "failed"}
 	defer func() {
 		if errors.Is(err, archivedb.ErrAttachmentConflict) {
@@ -122,6 +122,9 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 	target, err := archivedb.ReadAttachmentTargetForOwner(ctx, opts.DB, channel.ChannelID, id, owner)
 	if err != nil {
 		return file, err
+	}
+	if planned != nil && (id != planned.Message || target.Status != "missing" && target.Status != "omitted") {
+		return file, archivedb.ErrAttachmentConflict
 	}
 	switch target.Status {
 	case "already_stored":
@@ -139,7 +142,7 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 	if err != nil {
 		return file, err
 	}
-	read := archivedb.BackfillRead{Account: opts.Account, EditDate: int64(message.EditDate), Now: opts.now}
+	read := archivedb.BackfillRead{Planned: planned, Account: opts.Account, EditDate: int64(message.EditDate), Now: opts.now}
 	fresh, location := messageMedia(message)
 	if fresh.Media == "unsupported" {
 		file.Status = "unsupported"
@@ -150,6 +153,11 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 	}
 	if err := target.Match(fresh); err != nil {
 		return file, err
+	}
+	if planned != nil {
+		if err := planned.Match(read.EditDate, fresh); err != nil {
+			return file, err
+		}
 	}
 	a := fresh.Attachment
 	if *a.Size > archivedb.MaxAttachmentBytes {
@@ -168,6 +176,11 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 		refreshed, newLocation := messageMedia(message)
 		if newLocation == nil {
 			return file, errSourceUnavailable
+		}
+		if planned != nil {
+			if err := planned.Match(int64(message.EditDate), refreshed); err != nil {
+				return file, err
+			}
 		}
 		b := refreshed.Attachment
 		if fresh.Date != refreshed.Date || fresh.GroupedID != refreshed.GroupedID ||

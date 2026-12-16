@@ -17,6 +17,7 @@ import (
 )
 
 type stagedFetch struct {
+	types      []string
 	dir        string
 	attempt    *archivedb.FetchAttempt
 	dialog     archivedb.DialogID
@@ -165,7 +166,7 @@ func (s *stagedFetch) stageExport(ctx context.Context, api *tg.Client, peer tg.I
 	dir := filepath.Dir(path)
 	first := true
 	skipped, err = readHistory(ctx, api, peer, scope.OwnerID, scope.DialogID, dates, func(msg *tg.Message, direction string) error {
-		row, err := stageMessage(ctx, api, dir, msg, s.history)
+		row, err := stageMessage(ctx, api, dir, msg, s.history, s.types...)
 		if err != nil {
 			return err
 		}

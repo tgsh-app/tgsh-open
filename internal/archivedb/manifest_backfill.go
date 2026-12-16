@@ -11,6 +11,7 @@ import (
 // BackfillRead describes the source message actually downloaded. A cache
 // hit, an import or a read without this context cannot supply this proof.
 type BackfillRead struct {
+	Planned  *FileTarget
 	Account  string
 	EditDate int64
 	Now      func() time.Time
@@ -57,8 +58,14 @@ func (r BackfillRead) record(ctx context.Context, tx *sql.Tx, path string, chann
 		return err
 	}
 	binding, err := manifestBinding(ctx, tx, path, info)
-	if err != nil || binding == "" {
+	if err != nil {
 		return err
+	}
+	if binding == "" {
+		if r.Planned != nil {
+			return ErrAttachmentConflict
+		}
+		return nil
 	}
 	at := r.Now().Unix()
 	// Backfill has no pass ID. Match the exact revision in this profile,
@@ -79,8 +86,14 @@ func (r BackfillRead) record(ctx context.Context, tx *sql.Tx, path string, chann
 		  AND i.sent_at<c.end_utc AND i.sent_at<c.started_at
 		  AND o.file_status IN ('missing','omitted')
 	)`, channel, r.Account, owner, at, binding, message, item.Revision).Scan(&matched)
-	if err != nil || !matched {
+	if err != nil {
 		return err
+	}
+	if !matched {
+		if r.Planned != nil {
+			return ErrAttachmentConflict
+		}
+		return nil
 	}
 	if err := item.bindObservation(ctx, tx, channel, owner, fresh); err != nil {
 		return err
@@ -88,6 +101,9 @@ func (r BackfillRead) record(ctx context.Context, tx *sql.Tx, path string, chann
 	key, err := item.fileKey(binding, CoverageScope{Account: r.Account, OwnerID: owner}, channel)
 	if err != nil {
 		return err
+	}
+	if r.Planned != nil && key != r.Planned.ref {
+		return ErrAttachmentConflict
 	}
 	d := fileDelivery{At: at, Digest: item.Digest, Token: item.Token}
 	sum, err := d.checksum(key)

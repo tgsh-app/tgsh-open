@@ -133,7 +133,7 @@ func executeUpdate(ctx, commandCtx context.Context, api *tg.Client, peer tg.Inpu
 	defer func() { result.Remaining = append(result.Remaining, future...) }()
 	for i, window := range result.Planned {
 		scope.Window = window
-		published, closed, err := updateWindow(ctx, commandCtx, api, peer, db, scope, name, now)
+		published, closed, err := updateWindow(ctx, commandCtx, api, peer, db, scope, name, now, nil)
 		if err != nil {
 			result.Remaining = append(result.Remaining, result.Planned[i:]...)
 			return result, fmt.Errorf("archive update window %s: %w", window.From, err)
@@ -157,7 +157,7 @@ func executeUpdate(ctx, commandCtx context.Context, api *tg.Client, peer tg.Inpu
 }
 
 func updateWindow(ctx, commandCtx context.Context, api *tg.Client, peer tg.InputPeerClass,
-	db string, scope archivedb.CoverageOptions, name string, now func() time.Time) (_ archivedb.ImportResult, _ bool, err error) {
+	db string, scope archivedb.CoverageOptions, name string, now func() time.Time, day *archivedb.DayRead) (_ archivedb.ImportResult, _ bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return archivedb.ImportResult{}, false, err
 	}
@@ -170,6 +170,13 @@ func updateWindow(ctx, commandCtx context.Context, api *tg.Client, peer tg.Input
 		return archivedb.ImportResult{}, false, err
 	}
 	defer func() { err = stage.cleanup(commandCtx, err) }()
+	if day != nil {
+		stage.attempt, err = day.Begin(ctx, db, scope, now())
+		if err != nil {
+			return archivedb.ImportResult{}, false, err
+		}
+		stage.types = day.Types
+	}
 	if err := stage.read(ctx, api, peer, db, scope, name, dates, now); err != nil {
 		return archivedb.ImportResult{}, false, groupAccessError(err)
 	}

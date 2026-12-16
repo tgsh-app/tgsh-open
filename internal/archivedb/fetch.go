@@ -5,8 +5,11 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"os"
 	"strings"
 	"time"
+
+	"github.com/tgsh-app/tgsh-open/internal/archivecalendar"
 )
 
 type FetchAttempt struct {
@@ -47,6 +50,53 @@ func BeginFetch(ctx context.Context, path string, scope CoverageOptions) (*Fetch
 
 // BeginFetchAt records a fetch started at the given time.
 func BeginFetchAt(ctx context.Context, path string, scope CoverageOptions, startedAt time.Time) (*FetchAttempt, error) {
+	return beginFetchAt(ctx, path, scope, startedAt, nil)
+}
+
+// DayRead is the upper bound agreed before opening a session.
+type DayRead struct {
+	File   os.FileInfo
+	Bounds archivecalendar.Interval
+	Types  []string
+}
+
+var ErrDayChanged = errors.New("archive day no longer available for a whole-day read")
+
+// Begin rechecks the day under the same SQLite write lock as the attempt.
+// No lock is held during the history request.
+func (d DayRead) Begin(ctx context.Context, path string, scope CoverageOptions, startedAt time.Time) (*FetchAttempt, error) {
+	return beginFetchAt(ctx, path, scope, startedAt, &d)
+}
+
+func (d DayRead) check(ctx context.Context, tx *sql.Tx, path string, o CoverageObservation) error {
+	info, err := os.Stat(path)
+	if err != nil || d.File == nil || !os.SameFile(info, d.File) || o.From != o.To ||
+		o.ChannelID <= 0 || o.StartedAt < d.Bounds.End || *o.Interval != d.Bounds {
+		return ErrDayChanged
+	}
+	rows, err := readCoverageForRange(ctx, tx, o.ChannelID, d.Bounds)
+	if err != nil {
+		return err
+	}
+	for _, prev := range rows {
+		if prev.Account != "" && prev.Account != o.Account || prev.OwnerID != 0 && prev.OwnerID != o.OwnerID {
+			continue
+		}
+		switch prev.Outcome {
+		case "complete", "empty":
+			if prev.Origin != "live" || confirmedInterval(prev) != nil && prev.StartedAt > d.Bounds.Start {
+				return ErrDayChanged
+			}
+		case "running", "saved":
+			if prev.Origin == "live" {
+				return ErrDayChanged
+			}
+		}
+	}
+	return nil
+}
+
+func beginFetchAt(ctx context.Context, path string, scope CoverageOptions, startedAt time.Time, day *DayRead) (*FetchAttempt, error) {
 	target := archiveTarget{channel: scope.ChannelID, dialog: scope.DialogID}
 	if strings.TrimSpace(path) == "" || scope.Account == "" || scope.OwnerID <= 0 || !target.valid() {
 		return nil, errors.New("a fetch attempt requires a database, account, verified owner and archive ID")
@@ -64,7 +114,12 @@ func BeginFetchAt(ctx context.Context, path string, scope CoverageOptions, start
 	o := CoverageObservation{ID: rand.Text(), ChannelID: scope.ChannelID, DialogID: scope.DialogID, Source: gotd,
 		CoverageScope: scope.CoverageScope, Origin: "live", RangeOrigin: "request",
 		Window: scope.Window, Interval: &bounds, Outcome: "running", StartedAt: startedAt.Unix()}
-	err = importTransaction(ctx, path, func(tx *sql.Tx) error {
+	write := func(tx *sql.Tx) error {
+		if day != nil {
+			if err := day.check(ctx, tx, path, o); err != nil {
+				return err
+			}
+		}
 		// Basic chat message IDs are account-local. Check under the same write
 		// lock that records the new attempt, even after checking during planning.
 		if err := checkBasicChatOwner(ctx, tx, o.ChannelID, o.OwnerID, schemaVersion); err != nil {
@@ -74,7 +129,12 @@ func BeginFetchAt(ctx context.Context, path string, scope CoverageOptions, start
 			return err
 		}
 		return writeCoverage(ctx, tx, o)
-	})
+	}
+	if day != nil {
+		err = transaction(ctx, path, "rw", false, write)
+	} else {
+		err = importTransaction(ctx, path, write)
+	}
 	if err != nil {
 		return nil, err
 	}

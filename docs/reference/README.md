@@ -8,7 +8,7 @@ Detailed behavior, examples, output fields and recovery steps for the current CL
 
 tgsh-open is developed independently by the [project contributors](https://github.com/tgsh-app/tgsh-open), with its own name and branding, without the official Telegram logo. It is not an official Telegram app and has no Telegram endorsement. Network commands use the **Telegram API** and are part of the Telegram ecosystem. Use is subject to the [Telegram API terms](https://core.telegram.org/api/terms), including §§2.1–2.4.
 
-Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram. [`archive plan`](#plan-one-channel-offline) and `archive update-folder --plan` stay offline. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
+Local inventories, archive import, search, context, extraction, export and PDF indexing work with files on your computer. `collect`, `folders collect/edit`, `messages`, `membership` and `archive fetch/backfill/update/update-folder` connect to Telegram. [`archive execute --online`](#execute-a-single-channel-plan) opens a session only for eligible work. [`archive plan`](#plan-one-channel-offline) and `archive update-folder --plan` stay offline. Help, version, account list, doctor and session profile commands stay local. Local diagnostics do not verify the current Telegram owner.
 
 Channel support covers the documented reads, archiving and membership actions; this is not a full channel viewer. There is no dedicated display of sponsored messages. Takeout is not implemented.
 
@@ -221,7 +221,9 @@ These examples assume two existing gotd/cli labels and use fictional owner IDs. 
 ./tgsh-open profile disconnect second
 ```
 
-An explicit `--account LABEL` uses the original flags and bypasses the profile file, including when that file is damaged. Without `--account`, `--session-profile NAME` selects a profile for one command and takes precedence over `profile use`. Commands that open a session and `doctor` use the current profile when neither selector is given. A selected profile supplies its account and YAML together. Use `--config` with `--account` to choose a different YAML. A supplied `--expect-owner` must match the selected binding, and online commands check the actual Telegram owner before writes.
+[`archive execute --online`](#execute-a-single-channel-plan) requires a named profile and checks the archive label and owner against it.
+
+For other commands an explicit `--account LABEL` uses the original flags and bypasses the profile file, including when that file is damaged. Without `--account`, `--session-profile NAME` selects a profile for one command and takes precedence over `profile use`. Commands that open a session and `doctor` use the current profile when neither selector is given. A selected profile supplies its account and YAML together. Use `--config` with `--account` to choose a different YAML. A supplied `--expect-owner` must match the selected binding, and online commands check the actual Telegram owner before writes.
 
 Profiles are stored in `tgsh-open/profiles.yaml` under the OS user configuration directory. The file is replaced in the same directory on update. Unix uses a private directory and file, and Windows uses the ACLs inherited from the user configuration directory. A missing file starts with no profiles. A malformed file or unknown selected name stops selection with an error and no fallback. Restore a valid file to resume profile selection. If an interrupted update leaves an empty `profiles.lock` directory, remove that directory only after checking that no profile update is running.
 
@@ -636,6 +638,26 @@ Pass one type or a comma-separated list without duplicates. Both JSON and `--out
 - `verified` requires intact observation metadata and a match on actual byte length and SHA-256. `missing` covers omitted or missing files and lost blobs. `damaged` indicates a size or hash mismatch. `unverified` includes insufficient metadata and unsupported variants of the requested media. The archive does not persist proof of source unavailability, so `unavailable` stays zero. File issues preserve proven history and prevent `satisfied` and reuse.
 
 A `fetch` action contains opaque local references, with no history windows. It proposes backfill only for an unambiguous `missing` or `omitted` message with a media ID, a public username candidate, a positive 32-bit message ID and no known size above 64 MiB. Current backfill cannot repair a lost or corrupt `stored` blob. When no other action remains, such a loss returns `blocked` with reason `unresolved`. An ambiguous backfill target still requires reconciliation (`verify`). Recheck the public broadcast, owner, access and exact media before acting. The references are local to the plan and cannot be passed as message IDs. The planner never runs backfill.
+
+### Execute a single channel plan
+
+Review the request with `archive plan` first. Supply the same archive, account label, owner, broadcast channel type and ID, inclusive local dates, IANA zone and attachment types. Both `--account` and `--owner` must match the [named profile](#switch-local-session-profiles). The current profile is ignored. This example uses fictional IDs. The `--online` flag authorizes Telegram access and archive writes.
+
+```bash
+./tgsh-open archive execute --db var/history.sqlite --account default --owner 101 \
+  --session-profile first --peer-type channel --peer-id 725 --channel @PUBLIC_USERNAME \
+  --from 2026-04-05 --to 2026-04-16 --timezone Asia/Novosibirsk \
+  --types photo,document --online
+```
+
+The command builds a fresh plan at the current time. It accepts no saved plan, `--as-of`, message filters or feeds other than the main feed. The default is `strict`. The offline planner's evidence rules also apply to `--mode repeat`. Specify `photo`, `document` or both separated by a comma. No session opens with `--execution-forbidden`, a `verify`, `wait`, `blocked` or `satisfied` decision, or no eligible action.
+
+- Omit `--channel` to look up the ID in the profile's dialogs, including private broadcast channels. With a public username, the resolved type and ID must match. Each session checks its owner before reading.
+- `read` uses update only for whole closed local days entirely within authorized gaps. Partial gaps stay open to avoid rereading covered time. Missing or ambiguous midnights require clarification. History includes messages and metadata. Only selected attachment types are downloaded. Omitted attachments can leave a pass marked `saved`.
+- `fetch` uses backfill for individual `missing` or `omitted` attachments up to 64 MiB. It requires the public username from the pass, exact message revision, size and, for a photo, rendition. There is no private backfill. Lost or damaged `stored` files remain for separate review.
+- New evidence can remove steps. Missing files first discovered during update stay in the new plan. The overall `--timeout` defaults to five minutes. Proxy settings and FloodWait handling follow the respective update and backfill commands.
+
+JSON includes the original plan in `before`, attempted days and file references in `steps`, and the same request on a fresh snapshot in `after`. Check `after.gaps`, `after.files`, `after.reasons` and `stop`. Even a successful backfill leaves the history of a `saved` pass unconfirmed. Exit `0` requires `satisfied` without error. Exit `2` means gaps, a block or verification remain. Exit `1` indicates refusal or error. Completed days and files persist. A repeat with a satisfied request stays offline.
 
 ### Update an existing archive after a pause
 

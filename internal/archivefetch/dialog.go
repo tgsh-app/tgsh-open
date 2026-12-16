@@ -64,6 +64,10 @@ func groupAccessError(err error) error {
 }
 
 func resolveDialog(ctx context.Context, api *tg.Client, target dialogPeer, owner int64) (tg.InputPeerClass, error) {
+	return resolveDialogKind(ctx, api, target, owner, false)
+}
+
+func resolveDialogKind(ctx context.Context, api *tg.Client, target dialogPeer, owner int64, broadcastOnly bool) (tg.InputPeerClass, error) {
 	if target == (dialogPeer{"user", owner}) {
 		return &tg.InputPeerSelf{}, nil
 	}
@@ -78,13 +82,13 @@ func resolveDialog(ctx context.Context, api *tg.Client, target dialogPeer, owner
 		}
 		seen[folder] = make(map[dialogPeer]struct{})
 		page := dialogPage{res.Dialogs, res.Chats, res.Users}
-		if peer, err := page.find(target, owner, folder, seen[folder]); peer != nil || err != nil {
+		if peer, err := page.find(target, owner, folder, seen[folder], broadcastOnly); peer != nil || err != nil {
 			return peer, err
 		}
 	}
 	var incomplete error
 	for folder, peers := range seen {
-		peer, err := scanDialogs(ctx, api, target, owner, folder, peers)
+		peer, err := scanDialogs(ctx, api, target, owner, folder, peers, broadcastOnly)
 		if errors.Is(err, errIncompleteScan) {
 			incomplete = errors.Join(incomplete, err)
 			continue
@@ -105,7 +109,7 @@ type dialogPage struct {
 	users   []tg.UserClass
 }
 
-func (p dialogPage) find(target dialogPeer, owner int64, folder int, seen map[dialogPeer]struct{}) (tg.InputPeerClass, error) {
+func (p dialogPage) find(target dialogPeer, owner int64, folder int, seen map[dialogPeer]struct{}, broadcastOnly bool) (tg.InputPeerClass, error) {
 	var found bool
 	for _, row := range p.dialogs {
 		var key dialogPeer
@@ -143,6 +147,11 @@ func (p dialogPage) find(target dialogPeer, owner int64, folder int, seen map[di
 	if !found {
 		return nil, nil
 	}
+	if broadcastOnly {
+		if err := checkBroadcast(p.chats, target.id); err != nil {
+			return nil, err
+		}
+	}
 	peer, denied := p.input(target, owner)
 	if denied {
 		return nil, fmt.Errorf("%w: %s is forbidden", ErrAccessDenied, target)
@@ -153,7 +162,7 @@ func (p dialogPage) find(target dialogPeer, owner int64, folder int, seen map[di
 	return peer, nil
 }
 
-func scanDialogs(ctx context.Context, api *tg.Client, target dialogPeer, owner int64, folder int, seen map[dialogPeer]struct{}) (tg.InputPeerClass, error) {
+func scanDialogs(ctx context.Context, api *tg.Client, target dialogPeer, owner int64, folder int, seen map[dialogPeer]struct{}, broadcastOnly bool) (tg.InputPeerClass, error) {
 	req := &tg.MessagesGetDialogsRequest{OffsetPeer: &tg.InputPeerEmpty{}, Limit: pageSize}
 	req.SetFolderID(folder)
 	req.SetExcludePinned(true)
@@ -187,7 +196,7 @@ func scanDialogs(ctx context.Context, api *tg.Client, target dialogPeer, owner i
 		if len(page.dialogs) > req.Limit {
 			return nil, errors.New("messages.getDialogs exceeded the requested page size")
 		}
-		if peer, err := page.find(target, owner, folder, seen); peer != nil || err != nil {
+		if peer, err := page.find(target, owner, folder, seen, broadcastOnly); peer != nil || err != nil {
 			return peer, err
 		}
 		if complete {
