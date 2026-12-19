@@ -200,6 +200,10 @@ An incomplete folder evaluation cannot prove an absent member is outside every f
                           --peer-type channel|chat|user --peer-id ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                           [--config FILE] [--proxy URL] [--timeout DURATION]`,
 		"Use collect to find a typed peer ID, or pass a public channel username. Typed fetch exits 3 for an unavailable dialog."},
+	{"archive recover", `  tgsh-open archive recover --db FILE --account LABEL --expect-owner ID
+                            --channel @USERNAME --channel-id ID --message ID [--message ID ...]
+                            [--config FILE] [--proxy URL] [--timeout DURATION]`,
+		"Restore only verified stored versions. JSON results contain before, action, after and reason.\nExit 0 only when all targets are verified; 1 on failure. Validation errors produce no report;\nper-target database or source failures retain the report. Repeat runs are safe."},
 	{"archive backfill", `  tgsh-open archive backfill --db FILE --account LABEL --expect-owner ID
                              --channel USERNAME --channel-id ID --message ID [--message ID ...]
                              [--config FILE] [--proxy URL] [--timeout DURATION]`,
@@ -313,7 +317,7 @@ func writeHelp(out io.Writer, topic string) (int, error) {
 	switch topic {
 	case "", "account connect", "doctor", "collect", "folders collect", "folders edit",
 		"messages recent", "messages send", "messages edit", "membership join", "membership join-invite",
-		"membership leave", "archive fetch", "archive update", "archive backfill", "archive update-folder":
+		"membership leave", "archive fetch", "archive update", "archive backfill", "archive recover", "archive update-folder":
 		help.WriteString("\nFor session selection, pass --account LABEL or --session-profile NAME, or use the current profile.\n")
 		help.WriteString("See tgsh-open profile use --help for selection rules.\n")
 	}

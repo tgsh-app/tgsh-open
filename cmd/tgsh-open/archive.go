@@ -20,7 +20,7 @@ func runArchive(ctx context.Context, args []string, out, diagnostics io.Writer) 
 		return finish(errors.New("choose a subcommand. Run tgsh-open archive --help"))
 	}
 	switch args[0] {
-	case "fetch", "update", "backfill":
+	case "fetch", "update", "backfill", "recover":
 		return runArchiveLive(ctx, args[0], args[1:], out, diagnostics)
 	case "plan":
 		return runArchivePlan(ctx, args[1:], out)
@@ -274,7 +274,7 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 			return nil
 		})
 	}
-	if command == "backfill" {
+	if command == "backfill" || command == "recover" {
 		flags.Func("channel-id", "expected positive decimal channel ID", func(value string) error {
 			id, err := archiveID(value, "--channel-id")
 			backfill.ChannelID = id
@@ -322,8 +322,15 @@ func runArchiveLive(ctx context.Context, command string, args []string, out, dia
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
-	if command == "backfill" {
+	if command == "backfill" || command == "recover" {
 		backfill.Options = opts
+		if command == "recover" {
+			result, err := archiveRecover(ctx, backfill, diagnostics)
+			if result != nil {
+				err = errors.Join(err, inventory.WriteJSON(out, result))
+			}
+			return finish(err)
+		}
 		result, err := archivefetch.Backfill(ctx, backfill, diagnostics)
 		if result != nil {
 			err = errors.Join(err, inventory.WriteJSON(out, result))
@@ -369,3 +376,5 @@ func archiveID(value, option string) (int64, error) {
 	}
 	return id, nil
 }
+
+var archiveRecover = archivefetch.Recover
