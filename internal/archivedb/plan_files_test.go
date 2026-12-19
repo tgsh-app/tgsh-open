@@ -315,3 +315,51 @@ func TestArchivePlanUnsupportedVariants(t *testing.T) {
 		t.Fatalf("%s %+v", p.Decision, p.Details)
 	}
 }
+
+func TestArchivePlanClassifyStoredBlob(t *testing.T) {
+	data := []byte("PRIVATE")
+	bad := []byte("PRIVATX")
+	sha, size := digest(data), int64(len(data))
+	large := int64(MaxAttachmentBytes + 1)
+	for _, tc := range []struct {
+		name     string
+		sha      string
+		declared *int64
+		blobSize int64
+		data     []byte
+		want     string
+	}{
+		// A zero-byte document is a valid blob.
+		{"verified", sha, &size, size, data, "verified"},
+		{"same-length corruption", sha, &size, size, bad, "damaged"},
+		{"size mismatch", sha, &size, size - 1, data, "damaged"},
+		{"declared size missing", sha, nil, size, data, "unverified"},
+		{"declared checksum empty", "", &size, size, data, "unverified"},
+		{"blob beyond readable limit", sha, &large, large, nil, "unverified"},
+		{"blob beyond limit and size", sha, nil, large, nil, "unverified"},
+	} {
+		if got := classifyStoredBlob(tc.sha, tc.declared, tc.blobSize, tc.data); got != tc.want {
+			t.Errorf("%s: classifyStoredBlob = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A same message with two stored versions in one request leaves the
+// version unproven: the conflict is neither missing nor damaged bytes.
+func TestArchivePlanStoredHashConflict(t *testing.T) {
+	path, opts := planFileArchive(t)
+	ctx := t.Context()
+	opts.Types = []string{"document"}
+	publishPlanPass(t, path, opts, storedPost(1, "document", "PRIVATE"))
+	publishPlanPass(t, path, opts, storedPost(1, "document", "SWAPPED"))
+	p := PlanHistory(ctx, path, opts)
+	if p.Decision != "verify" || p.History != "complete" || len(p.Gaps) != 0 ||
+		p.Files[0] != (archiveplan.FileSummary{Type: "document", ExpectedKnown: true, Unverified: 1}) ||
+		slices.Contains(p.Reasons, "missing") || slices.Contains(p.Reasons, "damaged") {
+		t.Fatalf("%s %+v", p.Decision, p.Details)
+	}
+	raw, err := json.Marshal(p)
+	if err != nil || bytes.Contains(raw, []byte("SWAPPED")) || bytes.Contains(raw, []byte(digest([]byte("SWAPPED")))) {
+		t.Fatalf("%s %v", raw, err)
+	}
+}

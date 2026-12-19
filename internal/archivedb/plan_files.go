@@ -310,21 +310,37 @@ func checkPlanFile(ctx context.Context, tx *sql.Tx, opts PlanOptions, pass strin
 			check.State = missing
 		case err != nil:
 			return check, err
-		case a.Size != nil && size != *a.Size:
-			check.State = "damaged"
-		case size > MaxAttachmentBytes:
-			// The bytes were not read. Size alone cannot prove corruption.
-			return check, nil
-		case digest(data) != a.SHA256:
-			check.State = "damaged"
-		case a.Size != nil:
-			check.State = "verified"
+		default:
+			check.State = classifyStoredBlob(a.SHA256, a.Size, size, data)
 		}
 	}
 	// readAttachmentTarget verifies stored blobs before doing anything
 	// online. It cannot replace corrupt or lost stored bytes.
 	check.NoRoute = a.Status == stored && (check.State == missing || check.State == "damaged")
 	return check, nil
+}
+
+// classifyStoredBlob compares a stored checksum with local blob bytes,
+// reading nothing beyond the archive. A declared size mismatch and byte
+// corruption, including a same-length edit, are both damaged: the first
+// fails on size, the second on digest. Without a declared size, or when
+// the blob exceeds the readable limit, the version data alone cannot
+// prove the bytes intact and the state stays unverified.
+func classifyStoredBlob(sha256 string, declared *int64, blobSize int64, data []byte) string {
+	switch {
+	case sha256 == "":
+		return "unverified"
+	case declared != nil && blobSize != *declared:
+		return "damaged"
+	case blobSize > MaxAttachmentBytes:
+		// The bytes were not read. Size alone cannot prove corruption.
+		return "unverified"
+	case digest(data) != sha256:
+		return "damaged"
+	case declared != nil:
+		return "verified"
+	}
+	return "unverified"
 }
 
 func validMediaTarget(message int64, a *Attachment) bool {
