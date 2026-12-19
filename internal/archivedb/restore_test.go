@@ -1,0 +1,215 @@
+package archivedb
+
+import (
+	"bytes"
+	"database/sql"
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestRestoreStored(t *testing.T) {
+	for _, tc := range []struct{ name, damage, failure string }{
+		{"missing", "missing", ""}, {"same length damage", "damage", ""}, {"wrong revision", "damage", "version"},
+		{"wrong size", "damage", "size"}, {"wrong hash", "damage", "hash"}, {"write failure", "damage", "write"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, opts := planFileArchive(t)
+			post := storedPost(1, "document", "PRIVATE")
+			dates, err := opts.Window.parse()
+			if err != nil {
+				t.Fatal(err)
+			}
+			post.o.Date = dates.Bounds().Start
+			publishPlanPass(t, path, opts, post)
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			hash := digest([]byte(post.data))
+			if tc.damage == "missing" {
+				_, err = db.Exec(`PRAGMA foreign_keys=OFF; DELETE FROM blobs WHERE sha256=?`, hash)
+			} else {
+				_, err = db.Exec(`UPDATE blobs SET data=? WHERE sha256=?`, []byte("BROKEN!"), hash)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.failure == "write" {
+				if _, err = db.Exec(`CREATE TRIGGER stop_restore BEFORE UPDATE ON blobs BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target, err := ReadRestoreTarget(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, post.id, opts.OwnerID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if target.State != map[string]string{"missing": "missing", "damage": "damaged"}[tc.damage] {
+				t.Fatal(target)
+			}
+			var beforeObservation string
+			if err := db.QueryRow(`SELECT digest FROM message_observations`).Scan(&beforeObservation); err != nil {
+				t.Fatal(err)
+			}
+			var beforeBytes []byte
+			if tc.damage != "missing" {
+				if err := db.QueryRow(`SELECT data FROM blobs WHERE sha256=?`, hash).Scan(&beforeBytes); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fresh := post.o
+			data := []byte(post.data)
+			edit := int64(0)
+			switch tc.failure {
+			case "version":
+				edit = 1
+			case "size":
+				data = []byte("x")
+			case "hash":
+				data = []byte("WRONG!!")
+			}
+			got, err := RestoreStored(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, post.id, opts.OwnerID, target, fresh, edit, data)
+			switch tc.failure {
+			case "version":
+				if !errors.Is(err, ErrRestoreVersion) {
+					t.Fatal(err)
+				}
+			case "size":
+				if !errors.Is(err, ErrRestoreSize) {
+					t.Fatal(err)
+				}
+			case "hash":
+				if !errors.Is(err, ErrRestoreHash) {
+					t.Fatal(err)
+				}
+			case "write":
+				if err == nil {
+					t.Fatal("write succeeded")
+				}
+			default:
+				if err != nil || got.State != "verified" {
+					t.Fatalf("%+v %v", got, err)
+				}
+			}
+			var count int
+			if err := db.QueryRow(`SELECT count(*) FROM message_observations`).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("observation count %d: %v", count, err)
+			}
+			after, err := ReadRestoreTarget(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, post.id, opts.OwnerID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.failure != "" {
+				var afterObservation string
+				var afterBytes []byte
+				if err := db.QueryRow(`SELECT digest FROM message_observations`).Scan(&afterObservation); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.QueryRow(`SELECT data FROM blobs WHERE sha256=?`, hash).Scan(&afterBytes); err != nil {
+					t.Fatal(err)
+				}
+				if beforeObservation != afterObservation || !bytes.Equal(beforeBytes, afterBytes) {
+					t.Fatal("failed restore changed prior observation or bytes")
+				}
+				if after.State != target.State {
+					t.Fatalf("changed: %+v", after)
+				}
+				return
+			}
+			var out bytes.Buffer
+			if err := Extract(t.Context(), path, opts.ChannelID, post.id, &out); err != nil || out.String() != post.data {
+				t.Fatalf("extract %q: %v", out.String(), err)
+			}
+			again, err := RestoreStored(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, post.id, opts.OwnerID, target, fresh, edit, data)
+			if err != nil || again.State != "verified" {
+				t.Fatalf("repeat %+v %v", again, err)
+			}
+		})
+	}
+}
+
+func TestRestoreSharedBlobAndNewRevision(t *testing.T) {
+	path, opts := planFileArchive(t)
+	one, two := storedPost(2, "document", "PRIVATE"), storedPost(1, "document", "PRIVATE")
+	dates, err := opts.Window.parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	one.o.Date = dates.Bounds().Start
+	two.o.Date = one.o.Date
+	publishPlanPass(t, path, opts, one, two)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`UPDATE blobs SET data=?`, []byte("BROKEN!")); err != nil {
+		t.Fatal(err)
+	}
+	target, err := ReadRestoreTarget(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, one.id, opts.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := one.o
+	newer.Text = "new revision"
+	if _, err = RestoreStored(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, one.id, opts.OwnerID, target, newer, 1, []byte(one.data)); !errors.Is(err, ErrRestoreVersion) {
+		t.Fatalf("new revision: %v", err)
+	}
+	if _, err = RestoreStored(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, one.id, opts.OwnerID, target, one.o, 0, []byte(one.data)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{one.id, two.id} {
+		var out bytes.Buffer
+		if err := Extract(t.Context(), path, opts.ChannelID, id, &out); err != nil || out.String() != one.data {
+			t.Fatalf("extract %d %q %v", id, out.String(), err)
+		}
+	}
+	if _, err = RestoreStored(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, one.id, opts.OwnerID, target, one.o, 0, []byte(one.data)); err != nil {
+		t.Fatal(err)
+	}
+	var observations, blobs int
+	if err = db.QueryRow(`SELECT (SELECT count(*) FROM message_observations),(SELECT count(*) FROM blobs)`).Scan(&observations, &blobs); err != nil || observations != 2 || blobs != 1 {
+		t.Fatalf("observations=%d blobs=%d: %v", observations, blobs, err)
+	}
+	changed := storedPost(one.id, "document", "NEWFILE")
+	changed.o.Date = one.o.Date
+	changed.o.Text = "new revision"
+	changed.edit = 1
+	publishPlanPassAfter(t, path, opts, 5, changed)
+	if err = db.QueryRow(`SELECT (SELECT count(*) FROM message_observations),(SELECT count(*) FROM blobs)`).Scan(&observations, &blobs); err != nil || observations != 3 || blobs != 2 {
+		t.Fatalf("new revision: observations=%d blobs=%d: %v", observations, blobs, err)
+	}
+	var original []byte
+	if err = db.QueryRow(`SELECT data FROM blobs WHERE sha256=?`, target.SHA256).Scan(&original); err != nil || string(original) != one.data {
+		t.Fatalf("old blob %q: %v", original, err)
+	}
+}
+
+func TestRestoreBackfilledRevision(t *testing.T) {
+	path, opts := planFileArchive(t)
+	post := storedPost(1, "document", "payload")
+	post.o.Attachment.Status = missing
+	pass := publishPlanPass(t, path, opts, post)
+	post.o.Date = pass.Interval.Start
+	post.o.Attachment.Path = "backfill.bin"
+	backfillPost(t, path, opts, post, time.Unix(pass.StartedAt+3, 0))
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`UPDATE blobs SET data=?`, []byte("BROKEN!")); err != nil {
+		t.Fatal(err)
+	}
+	target, err := ReadRestoreTarget(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, post.id, opts.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.State != "damaged" {
+		t.Fatal(target)
+	}
+	if _, err = RestoreStored(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, post.id, opts.OwnerID, target, post.o, post.edit, []byte(post.data)); err != nil {
+		t.Fatal(err)
+	}
+}
