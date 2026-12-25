@@ -34,6 +34,10 @@ func ReadRestoreTarget(ctx context.Context, path, account, username string, chan
 }
 
 func readRestoreTarget(ctx context.Context, tx *sql.Tx, path, account, username string, channel, message, owner int64) (RestoreTarget, error) {
+	return readRestoreRevision(ctx, tx, path, account, username, channel, message, owner, "")
+}
+
+func readRestoreRevision(ctx context.Context, tx *sql.Tx, path, account, username string, channel, message, owner int64, revision string) (RestoreTarget, error) {
 	var result RestoreTarget
 	if account == "" || username == "" || channel <= 0 || owner <= 0 || message <= 0 {
 		return result, ErrRestoreEvidence
@@ -74,6 +78,7 @@ func readRestoreTarget(ctx context.Context, tx *sql.Tx, path, account, username 
 		return result, err
 	}
 	plan := PlanOptions{CoverageOptions: CoverageOptions{ChannelID: channel, CoverageScope: CoverageScope{Account: account, OwnerID: owner}}}
+	var otherRevision bool
 	consider := func(item channelItem) error {
 		o, intact, err := boundObservation(ctx, lookup, plan, item)
 		if err != nil {
@@ -84,6 +89,10 @@ func readRestoreTarget(ctx context.Context, tx *sql.Tx, path, account, username 
 			return nil
 		}
 		candidate := RestoreTarget{SHA256: a.SHA256, Revision: item.Revision, Size: *a.Size}
+		if revision != "" && candidate.Revision != revision {
+			otherRevision = true
+			return nil
+		}
 		if result.Revision != "" && (result.Revision != candidate.Revision || result.SHA256 != candidate.SHA256 || result.Size != candidate.Size) {
 			return ErrRestoreEvidence
 		}
@@ -139,6 +148,9 @@ func readRestoreTarget(ctx context.Context, tx *sql.Tx, path, account, username 
 		}
 	}
 	if result.Revision == "" {
+		if otherRevision {
+			return result, ErrRestoreVersion
+		}
 		return result, ErrRestoreEvidence
 	}
 	var data []byte
@@ -217,8 +229,12 @@ func (t RestoreTarget) Match(message int64, fresh Observation, edit int64) error
 // read-only and refuses ambiguous, missing, or damaged evidence.
 func ReadVerifiedRevision(ctx context.Context, path, account, username string, channel, message, owner, edit int64, fresh Observation) ([]byte, error) {
 	var data []byte
-	err := transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
-		target, err := readRestoreTarget(ctx, tx, path, account, username, channel, message, owner)
+	item, err := historyItem(message, edit, fresh)
+	if err != nil {
+		return nil, err
+	}
+	err = transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
+		target, err := readRestoreRevision(ctx, tx, path, account, username, channel, message, owner, item.Revision)
 		if err != nil {
 			return err
 		}

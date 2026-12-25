@@ -266,3 +266,43 @@ func TestReadVerifiedRevision(t *testing.T) {
 		t.Fatalf("accepted damaged bytes: %v", err)
 	}
 }
+
+func TestReadVerifiedRevisionAmongVersions(t *testing.T) {
+	path, opts := planFileArchive(t)
+	first := storedPost(1, "document", "FIRST")
+	dates, err := opts.Window.parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.o.Date = dates.Bounds().Start
+	publishPlanPass(t, path, opts, first)
+	second := storedPost(1, "document", "SECOND")
+	second.o.Date = first.o.Date
+	second.o.Text = "edited"
+	second.edit = 1
+	publishPlanPassAfter(t, path, opts, 5, second)
+	for _, post := range []planPost{first, second} {
+		data, err := ReadVerifiedRevision(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, post.id, opts.OwnerID, post.edit, post.o)
+		if err != nil || string(data) != post.data {
+			t.Fatalf("revision %d: %q, %v", post.edit, data, err)
+		}
+	}
+	if _, err := ReadVerifiedRevision(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, first.id, opts.OwnerID, 2, first.o); !errors.Is(err, ErrRestoreVersion) {
+		t.Fatalf("unknown revision: %v", err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE blobs SET data=? WHERE data=?`, []byte("BROKEN"), []byte(first.data)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadVerifiedRevision(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, first.id, opts.OwnerID, first.edit, first.o); !errors.Is(err, ErrRestoreEvidence) {
+		t.Fatalf("damaged selected revision: %v", err)
+	}
+	data, err := ReadVerifiedRevision(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, second.id, opts.OwnerID, second.edit, second.o)
+	if err != nil || string(data) != second.data {
+		t.Fatalf("unrelated intact revision: %q, %v", data, err)
+	}
+}
