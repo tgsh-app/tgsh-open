@@ -119,6 +119,61 @@ func TestDiagnose(t *testing.T) {
 		r.Remaining = []archivecalendar.Interval{first, second}
 		check(t, r, session, nil, "unavailable", "archive_ahead_of_progress")
 	})
+	t.Run("reconcile covered day under lock", func(t *testing.T) {
+		r := rec
+		r.Completed = []archivecalendar.Interval{}
+		r.Remaining = []archivecalendar.Interval{{Start: first.Start, End: second.End}}
+		dir := filepath.Join(t.TempDir(), "plan")
+		if _, err := planfile.Create(dir, RecordName, r); err != nil {
+			t.Fatal(err)
+		}
+		if err := WithExclusive(t.Context(), dir, func() error {
+			wrong := session
+			wrong.Peer++
+			if changed, err := reconcile(t.Context(), dir, db, wrong, now, time.Minute); err == nil || changed {
+				t.Fatal("accepted wrong session")
+			}
+			root, err := planfile.Open(dir)
+			if err != nil {
+				return err
+			}
+			var existing Record
+			digest, err := planfile.Read(root, RecordName, &existing)
+			if err != nil {
+				root.Close()
+				return err
+			}
+			_, err = planfile.Write(root, ClaimName, Claim{Schema: Schema, AssignmentDigest: digest, Heartbeat: now.Add(-time.Hour)})
+			if err != nil {
+				root.Close()
+				return err
+			}
+			if changed, err := reconcile(t.Context(), dir, db, session, now, time.Minute); err == nil || changed {
+				root.Close()
+				t.Fatal("accepted stale claim")
+			}
+			if err := root.Remove(ClaimName); err != nil {
+				root.Close()
+				return err
+			}
+			root.Close()
+			changed, err := reconcile(t.Context(), dir, db, session, now, time.Minute)
+			if err != nil || !changed {
+				t.Fatalf("reconcile: %v %v", changed, err)
+			}
+			changed, err = reconcile(t.Context(), dir, db, session, now, time.Minute)
+			if err != nil || changed {
+				t.Fatalf("repeat: %v %v", changed, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := Diagnose(t.Context(), dir, db, session, now, time.Minute)
+		if got.Status != "resumable" || len(got.Record.Completed) != 1 || got.Record.Completed[0] != first || len(got.Record.Remaining) != 1 || got.Record.Remaining[0] != second {
+			t.Fatalf("unexpected progress: %+v", got)
+		}
+	})
 	t.Run("unconfirmed progress", func(t *testing.T) {
 		r := rec
 		r.Completed = []archivecalendar.Interval{second}
