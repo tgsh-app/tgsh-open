@@ -1,0 +1,34 @@
+# Saved archive assignment diagnosis
+
+`Diagnose` reads `assignment.json` from a private `planfile` directory and
+checks it against an independently verified current session and one read-only
+`archivedb.PlanHistory` snapshot. It returns the saved goal, state, session,
+completed and remaining windows, the archive plan, and a status and reason.
+The caller must protect this private output. No Telegram account or network is
+used by diagnosis.
+
+The versioned `Record` is the format shared with the continuation executor.
+`Goal.Types`, `Goal.Files`, `Completed`, and `Remaining` must be present even
+when empty. `Digests` binds the goal parameters and ordered file list to the
+session. Owner and peer are positive channel IDs; account and build are exact
+values. The caller supplies those values independently, including digests of
+its current parameters and files. Windows are half-open UTC seconds, aligned to
+local civil-day boundaries, and together partition the entire goal. Completed
+windows must be covered by archive evidence. Remaining windows must not overlap
+already covered history. File progress is accepted only when the archive's
+whole-goal catalogs are verified. Ambiguity is unavailable, not a repair.
+
+An optional private `claim.json` uses `Claim` and binds its heartbeat to the
+SHA-256 digest returned by `planfile.Write`/`Create` for the exact assignment
+record. A heartbeat less than the caller's positive timeout old is blocked;
+one older is stale. Future, malformed, or mismatched claims are unavailable.
+`running` coverage is never a claim. Use a trustworthy shared clock and a
+consistent timeout between executors.
+
+A diagnostic result is only a snapshot, never permission to execute: a claim,
+record, session, or archive can change immediately after the read. The executor
+must acquire an exclusive claim, fence stale claim holders, revalidate all inputs
+under its concurrency protocol, and maintain heartbeats before performing work.
+In particular, stale detection alone cannot stop a paused former holder from
+resuming. Creating/updating records and claims, atomic takeover, fencing,
+cancellation and actual continuation belong to the executor, not this package.
