@@ -125,6 +125,15 @@ func readRestoreRevision(ctx context.Context, tx *sql.Tx, path, account, usernam
 			return result, err
 		}
 		if name != username {
+			// A changed source name can hide the selected revision. In that
+			// case another valid revision is not proof that this one is new.
+			var present bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM channel_items WHERE pass_id=? AND message_id=?)`, pass.ID, message).Scan(&present); err != nil {
+				return result, err
+			}
+			if present {
+				return result, ErrRestoreEvidence
+			}
 			continue
 		}
 		items, valid, e := readManifest(ctx, tx, pass, binding)
