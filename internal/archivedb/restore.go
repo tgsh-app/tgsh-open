@@ -109,6 +109,16 @@ func readRestoreRevision(ctx context.Context, tx *sql.Tx, path, account, usernam
 		var name string
 		err = tx.QueryRowContext(ctx, `SELECT source_name FROM channel_manifests WHERE pass_id=? AND binding=?`, pass.ID, binding).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
+			// A published history item without its bound manifest cannot be
+			// distinguished from a damaged manifest for this revision.
+			// Never classify it as a new revision and download over it.
+			var present bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM channel_items WHERE pass_id=? AND message_id=?)`, pass.ID, message).Scan(&present); err != nil {
+				return result, err
+			}
+			if present {
+				return result, ErrRestoreEvidence
+			}
 			continue
 		}
 		if err != nil {
