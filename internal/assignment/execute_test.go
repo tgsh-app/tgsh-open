@@ -2,7 +2,10 @@ package assignment
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -159,5 +162,66 @@ func TestContinueStartsBeforeWholeGoalFileCatalogExists(t *testing.T) {
 	err := continueWith(t.Context(), dir, session, opts, io.Discard, run)
 	if !called || !errors.Is(err, context.Canceled) {
 		t.Fatalf("open goal did not start: called=%v, err=%v", called, err)
+	}
+}
+
+func TestContinueReconcilesPartialFileCatalog(t *testing.T) {
+	goal := Goal{From: "2026-01-01", To: "2026-01-02", Timezone: "UTC", Types: []string{"photo"}, Files: []string{}}
+	p, f := Digests(goal)
+	session := Session{Owner: 101, Account: "sample", Peer: 725, Build: "build1", ParametersDigest: p, FilesDigest: f}
+	tmp := t.TempDir()
+	db, dir := filepath.Join(tmp, "archive.sqlite"), filepath.Join(tmp, "plan")
+	if _, err := Create(dir, session, goal); err != nil {
+		t.Fatal(err)
+	}
+	dates, err := archivecalendar.Parse(goal.From, goal.From, goal.Timezone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := dates.Bounds()
+	scope := archivedb.CoverageOptions{ChannelID: session.Peer, CoverageScope: archivedb.CoverageScope{OwnerID: session.Owner, Account: session.Account}, Window: archivedb.Window{From: goal.From, To: goal.From, Timezone: goal.Timezone}}
+	a, err := archivedb.BeginFetchAt(t.Context(), db, scope, time.Unix(day.End, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := a.ChannelHistory(session.Peer, day.Start, day.End, func() time.Time { return time.Unix(day.End+1, 0) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(tmp, "export.json")
+	raw := []byte(`{"channel":"sample","channel_id":725,"from":"2026-01-01","to":"2026-01-01","timezone":"UTC","messages":[]}`)
+	if err := os.WriteFile(input, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(raw)
+	if _, err := h.Publish(t.Context(), input, fmt.Sprintf("%x", digest)); err != nil {
+		t.Fatal(err)
+	}
+	opts := archivefetch.Options{DB: db, Account: session.Account, Channel: "sample", From: goal.From, To: goal.To, Timezone: goal.Timezone}
+	called := false
+	run := func(context.Context, archivefetch.Options, io.Writer) (*archivefetch.UpdateResult, error) {
+		called = true
+		return nil, context.Canceled
+	}
+	if err := continueWith(t.Context(), dir, session, opts, io.Discard, run); !errors.Is(err, context.Canceled) || !called {
+		t.Fatalf("partial continuation: called=%v err=%v", called, err)
+	}
+	result := Diagnose(t.Context(), dir, db, session, time.Now(), time.Minute)
+	if result.Status != "resumable" || len(result.Record.Completed) != 1 || len(result.Record.Remaining) != 1 {
+		t.Fatalf("partial progress: %+v", result)
+	}
+	conn, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`DELETE FROM channel_manifests`); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	called = false
+	if err := continueWith(t.Context(), dir, session, opts, io.Discard, run); err == nil || called {
+		t.Fatalf("accepted damaged evidence: called=%v err=%v", called, err)
 	}
 }

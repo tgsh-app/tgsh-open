@@ -15,8 +15,8 @@ values. The caller supplies those values independently, including digests of
 its current parameters and files. Windows are half-open UTC seconds, aligned to
 local civil-day boundaries, and together partition the entire goal. Completed
 windows must be covered by archive evidence. Remaining windows must not overlap
-already covered history. File progress is accepted only when the archive's
-whole-goal catalogs are verified. Ambiguity is unavailable, not a repair.
+already covered history. File progress is accepted only when each completed civil day's
+scoped archive catalog is verified; later days may still be open. Ambiguity is unavailable, not a repair.
 
 An optional private `claim.json` uses `Claim` and binds its heartbeat to the
 SHA-256 digest returned by `planfile.Write`/`Create` for the exact assignment

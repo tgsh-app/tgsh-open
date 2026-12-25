@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tgsh-app/tgsh-open/internal/archivecalendar"
+	"github.com/tgsh-app/tgsh-open/internal/archivedb"
 	"github.com/tgsh-app/tgsh-open/internal/planfile"
 )
 
@@ -63,6 +64,9 @@ func reconcile(ctx context.Context, dir, db string, current Session, now time.Ti
 			}
 		}
 		if !wasRemaining {
+			if !verifiedDay(ctx, db, rec, day, now) {
+				return false, errors.New("archive files are not verified")
+			}
 			continue
 		}
 		covered := false
@@ -73,6 +77,9 @@ func reconcile(ctx context.Context, dir, db string, current Session, now time.Ti
 			}
 		}
 		if covered {
+			if !verifiedDay(ctx, db, rec, day, now) {
+				return false, errors.New("archive files are not verified")
+			}
 			completed = append(completed, w)
 			changed = true
 		} else {
@@ -82,11 +89,6 @@ func reconcile(ctx context.Context, dir, db string, current Session, now time.Ti
 	if !changed {
 		return false, nil
 	}
-	for _, f := range plan.Files {
-		if !f.ExpectedKnown || f.Missing+f.Damaged+f.Unavailable+f.Unverified != 0 {
-			return false, errors.New("archive files are not verified")
-		}
-	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -95,4 +97,24 @@ func reconcile(ctx context.Context, dir, db string, current Session, now time.Ti
 		return false, err
 	}
 	return true, nil
+}
+
+// verifiedDay checks the scoped archive evidence before advancing a civil day.
+func verifiedDay(ctx context.Context, db string, rec Record, day, now time.Time) bool {
+	date := day.Format("2006-01-02")
+	opts := archivedb.PlanOptions{CoverageOptions: archivedb.CoverageOptions{
+		ChannelID:     rec.Session.Peer,
+		CoverageScope: archivedb.CoverageScope{OwnerID: rec.Session.Owner, Account: rec.Session.Account},
+		Window:        archivedb.Window{From: date, To: date, Timezone: rec.Goal.Timezone},
+	}, Types: rec.Goal.Types, AsOf: now, Mode: "strict"}
+	plan := archivedb.PlanHistory(ctx, db, opts)
+	if plan.Details == nil || plan.Decision != "satisfied" {
+		return false
+	}
+	for _, f := range plan.Files {
+		if !f.ExpectedKnown || f.Missing+f.Damaged+f.Unavailable+f.Unverified != 0 {
+			return false
+		}
+	}
+	return true
 }

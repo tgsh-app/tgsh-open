@@ -165,12 +165,18 @@ func diagnose(ctx context.Context, dir, db string, current Session, now time.Tim
 			return fail("unavailable", "damaged_or_unavailable_files")
 		}
 	}
-	// File catalogs are scoped to the full goal. Until all are verified, we
-	// cannot assert that saved file progress matches the archive snapshot.
+	// Check only completed civil days: later days may not have a catalog yet.
 	if len(rec.Completed) > 0 {
-		for _, f := range plan.Files {
-			if !f.ExpectedKnown || f.Missing+f.Damaged+f.Unavailable+f.Unverified != 0 {
-				return fail("unavailable", "unconfirmed_files")
+		dates, err := archivecalendar.Parse(rec.Goal.From, rec.Goal.To, rec.Goal.Timezone)
+		if err != nil {
+			return fail("unavailable", "invalid_assignment")
+		}
+		for day := dates.First; !day.After(dates.Last); day = day.AddDate(0, 0, 1) {
+			window := dates.Day(day)
+			for _, completed := range rec.Completed {
+				if window.Start < window.End && completed.Start <= window.Start && completed.End >= window.End && !verifiedDay(ctx, db, rec, day, now) {
+					return fail("unavailable", "unconfirmed_files")
+				}
 			}
 		}
 	}
