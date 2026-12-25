@@ -109,32 +109,16 @@ func readRestoreRevision(ctx context.Context, tx *sql.Tx, path, account, usernam
 		var name string
 		err = tx.QueryRowContext(ctx, `SELECT source_name FROM channel_manifests WHERE pass_id=? AND binding=?`, pass.ID, binding).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
-			// A published history item without its bound manifest cannot be
-			// distinguished from a damaged manifest for this revision.
-			// Never classify it as a new revision and download over it.
-			var present bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM channel_items WHERE pass_id=? AND message_id=?)`, pass.ID, message).Scan(&present); err != nil {
-				return result, err
-			}
-			if present {
-				return result, ErrRestoreEvidence
-			}
-			continue
+			// An absent manifest cannot prove the absence of a revision: its
+			// item may also have been deleted. Refuse ambiguous evidence.
+			return result, ErrRestoreEvidence
 		}
 		if err != nil {
 			return result, err
 		}
 		if name != username {
-			// A changed source name can hide the selected revision. In that
-			// case another valid revision is not proof that this one is new.
-			var present bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM channel_items WHERE pass_id=? AND message_id=?)`, pass.ID, message).Scan(&present); err != nil {
-				return result, err
-			}
-			if present {
-				return result, ErrRestoreEvidence
-			}
-			continue
+			// A changed source and deleted item can hide the chosen revision.
+			return result, ErrRestoreEvidence
 		}
 		items, valid, e := readManifest(ctx, tx, pass, binding)
 		if e != nil {
