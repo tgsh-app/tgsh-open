@@ -306,3 +306,53 @@ func TestReadVerifiedRevisionAmongVersions(t *testing.T) {
 		t.Fatalf("unrelated intact revision: %q, %v", data, err)
 	}
 }
+
+func TestReadVerifiedRevisionRejectsCorruptSelectedEvidenceAmongVersions(t *testing.T) {
+	path, opts := planFileArchive(t)
+	first := storedPost(1, "document", "FIRST")
+	dates, err := opts.Window.parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.o.Date = dates.Bounds().Start
+	publishPlanPass(t, path, opts, first)
+	second := storedPost(1, "document", "SECOND")
+	second.o.Date, second.o.Text, second.edit = first.o.Date, "edited", 1
+	publishPlanPassAfter(t, path, opts, 5, second)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE message_observations SET text='corrupted' WHERE text=?`, first.o.Text); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadVerifiedRevision(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, first.id, opts.OwnerID, first.edit, first.o); !errors.Is(err, ErrRestoreEvidence) {
+		t.Fatalf("corrupt selected evidence must not be treated as a new revision: %v", err)
+	}
+}
+
+func TestReadVerifiedRevisionRejectsCorruptManifestAmongVersions(t *testing.T) {
+	path, opts := planFileArchive(t)
+	first := storedPost(1, "document", "FIRST")
+	dates, err := opts.Window.parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.o.Date = dates.Bounds().Start
+	publishPlanPass(t, path, opts, first)
+	second := storedPost(1, "document", "SECOND")
+	second.o.Date, second.o.Text, second.edit = first.o.Date, "edited", 1
+	publishPlanPassAfter(t, path, opts, 5, second)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE channel_items SET media_id='damaged' WHERE edit_date=0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadVerifiedRevision(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, first.id, opts.OwnerID, first.edit, first.o); err == nil || errors.Is(err, ErrRestoreVersion) {
+		t.Fatalf("corrupt manifest must not be treated as a new revision: %v", err)
+	}
+}

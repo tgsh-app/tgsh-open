@@ -78,7 +78,7 @@ func readRestoreRevision(ctx context.Context, tx *sql.Tx, path, account, usernam
 		return result, err
 	}
 	plan := PlanOptions{CoverageOptions: CoverageOptions{ChannelID: channel, CoverageScope: CoverageScope{Account: account, OwnerID: owner}}}
-	var otherRevision bool
+	var otherRevision, invalidSelected bool
 	consider := func(item channelItem) error {
 		o, intact, err := boundObservation(ctx, lookup, plan, item)
 		if err != nil {
@@ -86,6 +86,9 @@ func readRestoreRevision(ctx context.Context, tx *sql.Tx, path, account, usernam
 		}
 		a := o.Attachment
 		if !intact || a == nil || a.Status != stored || a.Size == nil || !validMediaTarget(message, a) || (a.Kind != "photo" && a.Kind != "document") || (a.Kind == "photo" && a.Rendition == "") || a.SHA256 == "" {
+			if revision != "" && item.Revision == revision {
+				invalidSelected = true
+			}
 			return nil
 		}
 		candidate := RestoreTarget{SHA256: a.SHA256, Revision: item.Revision, Size: *a.Size}
@@ -146,6 +149,9 @@ func readRestoreRevision(ctx context.Context, tx *sql.Tx, path, account, usernam
 				}
 			}
 		}
+	}
+	if invalidSelected {
+		return RestoreTarget{}, ErrRestoreEvidence
 	}
 	if result.Revision == "" {
 		if otherRevision {
