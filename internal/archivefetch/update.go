@@ -26,6 +26,8 @@ type UpdateUnavailableFiles struct {
 	UnsupportedFiles int `json:"unsupported_files,omitempty"`
 }
 
+var ErrChannelMismatch = errors.New("resolved channel does not match expected channel")
+
 // Update returns a report once coverage has been read and a plan is available,
 // including when a later window or the session fails.
 func Update(ctx context.Context, opts Options, diagnostics io.Writer) (*UpdateResult, error) {
@@ -33,6 +35,9 @@ func Update(ctx context.Context, opts Options, diagnostics io.Writer) (*UpdateRe
 }
 
 func update(ctx context.Context, opts Options, run runSession, diagnostics io.Writer) (*UpdateResult, error) {
+	if opts.ExpectedChannelID < 0 {
+		return nil, ErrChannelMismatch
+	}
 	var target dialogPeer
 	var username string
 	var err error
@@ -69,6 +74,9 @@ func update(ctx context.Context, opts Options, run runSession, diagnostics io.Wr
 				return err
 			}
 			id, name = target.archiveID(), target.String()
+		}
+		if opts.ExpectedChannelID != 0 && id != opts.ExpectedChannelID {
+			return ErrChannelMismatch
 		}
 		result, err = updateResolved(sessionCtx, ctx, api, peer, opts.DB, opts.coverage(id, ownerID), name, opts.now, diagnostics)
 		return err
