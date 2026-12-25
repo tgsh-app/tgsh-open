@@ -235,3 +235,26 @@ tgsh-open работает на вашем компьютере. Сетевые 
 - <a id="формат-и-лицензия"></a>[Формат и лицензия](docs/reference/README.ru.md#формат-и-лицензия)
 
 </details>
+
+### Продолжение сохранённого поручения архива
+
+`assignment` сохраняет цель локально в новом закрытом каталоге. Укажите заранее
+проверенные ID владельца и публичного канала, метку сессии, даты и часовой пояс;
+перед каждым действием повторяйте те же значения. Для файлов можно повторить
+`--type photo` и `--type document` в том же порядке. Этот сценарий не принимает
+отдельный список файлов. Пример с вымышленными ID:
+
+```sh
+tgsh-open assignment create --dir ./task --db ./archive.sqlite --account sample --expect-owner 101 --channel-id 725 --from 2026-01-01 --to 2026-01-02 --timezone UTC
+tgsh-open assignment inspect --dir ./task --db ./archive.sqlite --account sample --expect-owner 101 --channel-id 725 --from 2026-01-01 --to 2026-01-02 --timezone UTC
+tgsh-open assignment continue --dir ./task --db ./archive.sqlite --account sample --expect-owner 101 --channel-id 725 --from 2026-01-01 --to 2026-01-02 --timezone UTC --channel sample_channel --config ./gotd.yaml
+tgsh-open assignment cancel --dir ./task --db ./archive.sqlite --account sample --expect-owner 101 --channel-id 725 --from 2026-01-01 --to 2026-01-02 --timezone UTC
+```
+
+`inspect` показывает локальный снимок, а не проверяет текущую сессию Telegram.
+`continue` выполняет штатный `archive update`, сверяя владельца и разрешённый
+канал до записи. JSON содержит состояние до и после и доступный частичный
+отчёт обновления; при FloodWait выполнение останавливается с причиной и уже
+подтверждённый прогресс сохраняется. Повторный запуск пропускает подтверждённые
+дни. Отмена записывается локально. Каталог поручения и вывод содержат приватные
+метаданные; не перемещайте каталог во время работы исполнителя.

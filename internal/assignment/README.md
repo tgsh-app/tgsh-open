@@ -30,5 +30,7 @@ record, session, or archive can change immediately after the read. The executor
 must acquire an exclusive claim, fence stale claim holders, revalidate all inputs
 under its concurrency protocol, and maintain heartbeats before performing work.
 In particular, stale detection alone cannot stop a paused former holder from
-resuming. Creating/updating records and claims, atomic takeover, fencing,
-cancellation and actual continuation belong to the executor, not this package.
+resuming. The executor uses a directory lock held through continuation and cancellation;
+it refuses all legacy claims, including stale ones, rather than taking them over.
+The operator CLI supplies an independently specified goal and expected identity;
+archive update verifies the actual owner and channel before writing.

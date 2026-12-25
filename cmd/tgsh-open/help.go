@@ -45,7 +45,7 @@ Getting started
 
 Network and data
   collect, folders collect/edit, messages, membership and archive fetch/backfill/
-  update/update-folder connect to Telegram (update-folder --plan stays local).
+  update/update-folder and assignment continue connect to Telegram (update-folder --plan stays local).
   Local inventories, archive import/search/context/extract/export and PDF indexing
   work on files. Help, version, account list, doctor and profile commands stay local.
   Channel support is limited to the documented reads, archives and membership actions.
@@ -64,6 +64,7 @@ var commandHelp = []struct {
 }{
 	{"help", "  tgsh-open help [COMMAND [SUBCOMMAND]]", "Show the complete command list or the help for one group or command."},
 	{"--version", "  tgsh-open --version", "Print the release builder version as JSON, otherwise the Go module version, otherwise dev."},
+	{"assignment", "  tgsh-open assignment create|inspect|continue|cancel [FLAGS]", assignmentHelp},
 	{"account list", "  tgsh-open account list [--config FILE]", `List gotd/cli labels and check their user sessions using only local reads.
 With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
 JSON lists default first, followed by safe named labels in lexical order.

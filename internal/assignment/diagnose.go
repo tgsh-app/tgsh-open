@@ -80,6 +80,15 @@ func Diagnose(ctx context.Context, dir, db string, current Session, now time.Tim
 	return diagnose(ctx, dir, db, current, now, timeout, false)
 }
 
+// Inspect includes a completed record only after revalidating its archive evidence.
+func Inspect(ctx context.Context, dir, db string, current Session, now time.Time, timeout time.Duration) Result {
+	result := diagnose(ctx, dir, db, current, now, timeout, true)
+	if result.Status == "resumable" && result.Record != nil && result.Record.State == "completed" {
+		result.Status = "completed"
+	}
+	return result
+}
+
 func diagnose(ctx context.Context, dir, db string, current Session, now time.Time, timeout time.Duration, allowCompleted bool) Result {
 	bad := func(reason string) Result { return Result{Status: "unavailable", Reason: reason} }
 	if now.IsZero() || timeout <= 0 {

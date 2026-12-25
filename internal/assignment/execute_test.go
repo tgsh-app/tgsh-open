@@ -225,3 +225,62 @@ func TestContinueReconcilesPartialFileCatalog(t *testing.T) {
 		t.Fatalf("accepted damaged evidence: called=%v err=%v", called, err)
 	}
 }
+
+func TestContinueFloodWaitPreservesPublishedHistory(t *testing.T) {
+	goal := Goal{From: "2026-01-01", To: "2026-01-02", Timezone: "UTC", Types: []string{}, Files: []string{}}
+	p, f := Digests(goal)
+	session := Session{Owner: 101, Account: "sample", Peer: 725, Build: "build1", ParametersDigest: p, FilesDigest: f}
+	tmp := t.TempDir()
+	db := filepath.Join(tmp, "archive.sqlite")
+	dir := filepath.Join(tmp, "assignment")
+	if _, err := Create(dir, session, goal); err != nil {
+		t.Fatal(err)
+	}
+	dates, _ := archivecalendar.Parse(goal.From, goal.To, goal.Timezone)
+	first := dates.Day(dates.First)
+	scope := archivedb.CoverageOptions{ChannelID: session.Peer, CoverageScope: archivedb.CoverageScope{OwnerID: session.Owner, Account: session.Account}, Window: archivedb.Window{From: goal.From, To: goal.From, Timezone: goal.Timezone}}
+	// Initialize an unrelated scope so the first diagnosis has an archive snapshot.
+	initial := scope
+	initial.ChannelID = 999
+	if _, err := archivedb.BeginFetchAt(t.Context(), db, initial, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	opts := archivefetch.Options{DB: db, Account: session.Account, Channel: "sample", From: goal.From, To: goal.To, Timezone: goal.Timezone}
+	flood := errors.New("FLOOD_WAIT_42")
+	calls := 0
+	run := func(ctx context.Context, _ archivefetch.Options, _ io.Writer) (*archivefetch.UpdateResult, error) {
+		calls++
+		attempt, err := archivedb.BeginFetchAt(ctx, db, scope, time.Unix(first.End, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := filepath.Join(tmp, "export.json")
+		if err = os.WriteFile(input, []byte(`{"channel":"sample","channel_id":725,"from":"2026-01-01","to":"2026-01-01","timezone":"UTC","messages":[]}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = attempt.Publish(ctx, input); err != nil {
+			t.Fatal(err)
+		}
+		return &archivefetch.UpdateResult{}, flood
+	}
+	if err := continueWith(t.Context(), dir, session, opts, io.Discard, run); !errors.Is(err, flood) {
+		t.Fatalf("flood: %v", err)
+	}
+	result := Diagnose(t.Context(), dir, db, session, time.Now(), time.Minute)
+	if calls != 1 || result.Status != "resumable" || len(result.Record.Completed) != 1 || len(result.Record.Remaining) != 1 {
+		t.Fatalf("progress: calls=%d result=%+v", calls, result)
+	}
+	before, err := os.ReadFile(filepath.Join(dir, RecordName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := session
+	wrong.Owner++
+	if err = continueWith(t.Context(), dir, wrong, opts, io.Discard, run); err == nil || calls != 1 {
+		t.Fatal("wrong session executed")
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, RecordName))
+	if string(before) != string(after) {
+		t.Fatal("history changed after rejected attempt")
+	}
+}

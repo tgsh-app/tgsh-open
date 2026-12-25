@@ -13,8 +13,7 @@ import (
 	"github.com/tgsh-app/tgsh-open/internal/planfile"
 )
 
-// continueWith is an internal orchestration scaffold. It must not be exposed
-// until the archive update reuses verified attachment revisions on retries.
+// continueWith holds the lock across validation, update and reconciliation.
 type updateFunc func(context.Context, archivefetch.Options, io.Writer) (*archivefetch.UpdateResult, error)
 
 func continueWith(ctx context.Context, dir string, current Session, opts archivefetch.Options, diagnostics io.Writer, update updateFunc) error {
