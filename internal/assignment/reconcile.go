@@ -43,11 +43,6 @@ func reconcile(ctx context.Context, dir, db string, current Session, now time.Ti
 	if plan.Decision == "blocked" || plan.Decision == "verify" || plan.Decision == "wait" {
 		return false, errors.New("archive requires verification or waiting")
 	}
-	for _, f := range plan.Files {
-		if !f.ExpectedKnown || f.Missing+f.Damaged+f.Unavailable+f.Unverified != 0 {
-			return false, errors.New("archive files are not verified")
-		}
-	}
 	dates, err := archivecalendar.Parse(rec.Goal.From, rec.Goal.To, rec.Goal.Timezone)
 	if err != nil {
 		return false, err
@@ -86,6 +81,11 @@ func reconcile(ctx context.Context, dir, db string, current Session, now time.Ti
 	}
 	if !changed {
 		return false, nil
+	}
+	for _, f := range plan.Files {
+		if !f.ExpectedKnown || f.Missing+f.Damaged+f.Unavailable+f.Unverified != 0 {
+			return false, errors.New("archive files are not verified")
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err

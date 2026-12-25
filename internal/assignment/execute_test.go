@@ -104,5 +104,60 @@ func TestContinueLockAndSession(t *testing.T) {
 	if err := continueWith(t.Context(), dir, session, opts, io.Discard, run); err != nil || called {
 		t.Fatalf("replayed completed archive: %v", err)
 	}
+	if err := continueWith(t.Context(), dir, session, opts, io.Discard, run); err != nil || called {
+		t.Fatalf("repeated completed assignment: %v", err)
+	}
+	wrong = session
+	wrong.Build = "other"
+	if err := continueWith(t.Context(), dir, wrong, opts, io.Discard, run); err == nil || called {
+		t.Fatalf("completed assignment accepted a different session: %v", err)
+	}
+	root, err := planfile.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = planfile.Write(root, ClaimName, Claim{Schema: Schema})
+	root.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := continueWith(t.Context(), dir, session, opts, io.Discard, run); err == nil || called {
+		t.Fatalf("completed assignment ignored a claim: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, ClaimName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := continueWith(t.Context(), dir, session, opts, io.Discard, run); err == nil || called {
+		t.Fatalf("completed assignment accepted missing archive: %v", err)
+	}
 
+}
+
+func TestContinueStartsBeforeWholeGoalFileCatalogExists(t *testing.T) {
+	goal := Goal{From: "2026-01-01", To: "2026-01-02", Timezone: "UTC", Types: []string{"photo"}, Files: []string{}}
+	p, f := Digests(goal)
+	session := Session{Owner: 101, Account: "sample", Peer: 725, Build: "build1", ParametersDigest: p, FilesDigest: f}
+	tmp := t.TempDir()
+	db, dir := filepath.Join(tmp, "archive.sqlite"), filepath.Join(tmp, "plan")
+	if _, err := Create(dir, session, goal); err != nil {
+		t.Fatal(err)
+	}
+	// Initialize the database with an unrelated peer, leaving this goal open.
+	scope := archivedb.CoverageOptions{ChannelID: 999, CoverageScope: archivedb.CoverageScope{OwnerID: session.Owner, Account: session.Account}, Window: archivedb.Window{From: goal.From, To: goal.From, Timezone: goal.Timezone}}
+	if _, err := archivedb.BeginFetchAt(t.Context(), db, scope, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	opts := archivefetch.Options{DB: db, Account: session.Account, Channel: "sample", From: goal.From, To: goal.To, Timezone: goal.Timezone}
+	called := false
+	run := func(context.Context, archivefetch.Options, io.Writer) (*archivefetch.UpdateResult, error) {
+		called = true
+		return nil, context.Canceled
+	}
+	err := continueWith(t.Context(), dir, session, opts, io.Discard, run)
+	if !called || !errors.Is(err, context.Canceled) {
+		t.Fatalf("open goal did not start: called=%v, err=%v", called, err)
+	}
 }

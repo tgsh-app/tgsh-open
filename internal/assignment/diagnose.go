@@ -77,6 +77,10 @@ func Digests(g Goal) (parameters, files string) {
 // Diagnose is a snapshot, not an execution permit. Execution must acquire and
 // recheck the exclusive claim, session and archive before making changes.
 func Diagnose(ctx context.Context, dir, db string, current Session, now time.Time, timeout time.Duration) Result {
+	return diagnose(ctx, dir, db, current, now, timeout, false)
+}
+
+func diagnose(ctx context.Context, dir, db string, current Session, now time.Time, timeout time.Duration, allowCompleted bool) Result {
 	bad := func(reason string) Result { return Result{Status: "unavailable", Reason: reason} }
 	if now.IsZero() || timeout <= 0 {
 		return bad("invalid_clock")
@@ -111,7 +115,7 @@ func Diagnose(ctx context.Context, dir, db string, current Session, now time.Tim
 	if rec.State == "cancelled" {
 		return fail("cancelled", "")
 	}
-	if rec.State != "active" && rec.State != "failed" {
+	if rec.State != "active" && rec.State != "failed" && !(allowCompleted && rec.State == "completed" && len(rec.Remaining) == 0) {
 		return fail("unavailable", "assignment_completed")
 	}
 	var claim Claim

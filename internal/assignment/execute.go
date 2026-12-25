@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"time"
 
@@ -27,9 +28,14 @@ func continueWith(ctx context.Context, dir string, current Session, opts archive
 		}
 		var saved Record
 		_, err = planfile.Read(root, RecordName, &saved)
+		var claim Claim
+		_, claimErr := planfile.Read(root, ClaimName, &claim)
 		root.Close()
 		if err != nil {
 			return err
+		}
+		if claimErr == nil || !errors.Is(claimErr, os.ErrNotExist) {
+			return errors.New("assignment claim requires executor reconciliation")
 		}
 		if saved.Schema != Schema || !validRecord(saved) || saved.Session != current {
 			return errors.New("assignment session or record mismatch")
@@ -42,6 +48,22 @@ func continueWith(ctx context.Context, dir string, current Session, opts archive
 		}
 		if opts.ExpectedChannelID != 0 && opts.ExpectedChannelID != current.Peer {
 			return errors.New("archive channel does not match assignment")
+		}
+		// Recheck the archive before reporting success for a completed run.
+		if saved.State == "completed" {
+			if len(saved.Remaining) != 0 {
+				return errors.New("completed assignment has remaining windows")
+			}
+			result := diagnose(ctx, dir, opts.DB, current, time.Now(), time.Minute, true)
+			if result.Status != "resumable" || result.Archive == nil || result.Archive.Decision != "satisfied" {
+				return fmt.Errorf("completed assignment verification: %s/%s", result.Status, result.Reason)
+			}
+			for _, f := range result.Archive.Files {
+				if !f.ExpectedKnown || f.Missing+f.Damaged+f.Unavailable+f.Unverified != 0 {
+					return errors.New("completed assignment files are not verified")
+				}
+			}
+			return nil
 		}
 		now := time.Now()
 		// Reconciliation refuses claims, even stale claims: the old claim protocol
