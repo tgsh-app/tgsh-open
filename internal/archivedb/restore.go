@@ -104,6 +104,19 @@ func readRestoreRevision(ctx context.Context, tx *sql.Tx, path, account, usernam
 	}
 	for _, pass := range passes {
 		if pass.Account != account || pass.OwnerID != owner || pass.Origin != "live" || pass.Source != gotd || (pass.Outcome != "saved" && pass.Outcome != "complete") || pass.FinishedAt <= 0 || pass.FinishedAt < pass.StartedAt {
+			// A published manifest on an otherwise scoped pass cannot be
+			// discarded merely because its coverage metadata was damaged.
+			// In particular, that could hide the requested revision and make
+			// another version look like proof that it is new.
+			if pass.Account == account && pass.OwnerID == owner {
+				var exists bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM channel_manifests WHERE pass_id=?)`, pass.ID).Scan(&exists); err != nil {
+					return result, err
+				}
+				if exists {
+					return result, ErrRestoreEvidence
+				}
+			}
 			continue
 		}
 		var name string

@@ -463,3 +463,28 @@ func TestReadVerifiedRevisionRejectsChangedSourceAndDeletedItem(t *testing.T) {
 		t.Fatalf("changed source and deleted item must not be classified as a new revision: %v", err)
 	}
 }
+
+func TestReadVerifiedRevisionRejectsChangedPassFinish(t *testing.T) {
+	path, opts := planFileArchive(t)
+	first := storedPost(1, "document", "FIRST")
+	dates, err := opts.Window.parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.o.Date = dates.Bounds().Start
+	pass := publishPlanPass(t, path, opts, first)
+	second := storedPost(1, "document", "SECOND")
+	second.o.Date, second.o.Text, second.edit = first.o.Date, "edited", 1
+	publishPlanPassAfter(t, path, opts, 5, second)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE coverage_observations SET finished_at=0 WHERE id=?`, pass.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadVerifiedRevision(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, first.id, opts.OwnerID, first.edit, first.o); err == nil || errors.Is(err, ErrRestoreVersion) {
+		t.Fatalf("changed pass finish must not hide a revision: %v", err)
+	}
+}
