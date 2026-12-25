@@ -211,3 +211,33 @@ func (t RestoreTarget) Match(message int64, fresh Observation, edit int64) error
 	}
 	return nil
 }
+
+// ReadVerifiedRevision returns bytes only when a scoped, intact archive
+// manifest binds this exact source revision to a verified stored blob. It is
+// read-only and refuses ambiguous, missing, or damaged evidence.
+func ReadVerifiedRevision(ctx context.Context, path, account, username string, channel, message, owner, edit int64, fresh Observation) ([]byte, error) {
+	var data []byte
+	err := transaction(ctx, path, "ro", false, func(tx *sql.Tx) error {
+		target, err := readRestoreTarget(ctx, tx, path, account, username, channel, message, owner)
+		if err != nil {
+			return err
+		}
+		if err := target.Match(message, fresh, edit); err != nil {
+			return err
+		}
+		if target.State != "verified" {
+			return ErrRestoreEvidence
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT data FROM blobs WHERE sha256=?`, target.SHA256).Scan(&data); err != nil {
+			return err
+		}
+		if int64(len(data)) != target.Size || digest(data) != target.SHA256 {
+			return ErrRestoreEvidence
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}

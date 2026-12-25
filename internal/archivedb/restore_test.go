@@ -213,3 +213,56 @@ func TestRestoreBackfilledRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReadVerifiedRevision(t *testing.T) {
+	path, opts := planFileArchive(t)
+	post := storedPost(1, "document", "PRIVATE")
+	dates, err := opts.Window.parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	post.o.Date = dates.Bounds().Start
+	publishPlanPass(t, path, opts, post)
+	read := func(owner, edit int64, fresh Observation) ([]byte, error) {
+		return ReadVerifiedRevision(t.Context(), path, opts.Account, "PRIVATE", opts.ChannelID, post.id, owner, edit, fresh)
+	}
+	data, err := read(opts.OwnerID, 0, post.o)
+	if err != nil || string(data) != post.data {
+		t.Fatalf("verified revision: %q, %v", data, err)
+	}
+	if _, err := read(opts.OwnerID+1, 0, post.o); err == nil {
+		t.Fatal("accepted different owner")
+	}
+	if _, err := read(opts.OwnerID, 1, post.o); !errors.Is(err, ErrRestoreVersion) {
+		t.Fatalf("accepted different revision: %v", err)
+	}
+	fresh := post.o
+	a := *fresh.Attachment
+	size := *a.Size + 1
+	a.Size = &size
+	fresh.Attachment = &a
+	if _, err := read(opts.OwnerID, 0, fresh); !errors.Is(err, ErrRestoreVersion) {
+		t.Fatalf("accepted different size: %v", err)
+	}
+	fresh = post.o
+	a = *fresh.Attachment
+	a.MediaID = "different"
+	fresh.Attachment = &a
+	if _, err := read(opts.OwnerID, 0, fresh); !errors.Is(err, ErrRestoreVersion) {
+		t.Fatalf("accepted different media ID: %v", err)
+	}
+	if _, err := ReadVerifiedRevision(t.Context(), path, "other", "PRIVATE", opts.ChannelID, post.id, opts.OwnerID, 0, post.o); err == nil {
+		t.Fatal("accepted different account")
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE blobs SET data=?`, []byte("BROKEN!")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(opts.OwnerID, 0, post.o); !errors.Is(err, ErrRestoreEvidence) {
+		t.Fatalf("accepted damaged bytes: %v", err)
+	}
+}
