@@ -72,8 +72,10 @@ A full rerun qualifies when all five jobs and the artifact can be attributed to 
 
 After reviewing the draft ID, obtain separate explicit repository-owner approval to publish that release for the same tag and SHA. Store it separately. The `release_id` value must be a JSON integer.
 
+The value `123` is an example. Use the numeric draft ID from the owner’s approval.
+
 ```json
-{"scope":"publish","repo":"<owner>/tgsh-open","tag":"<reviewed tag>","sha":"<reviewed full SHA>","release_id":<reviewed draft ID>}
+{"scope":"publish","repo":"<owner>/tgsh-open","tag":"<reviewed tag>","sha":"<reviewed full SHA>","release_id":123}
 ```
 
 Replace the placeholder before using the approval file.
