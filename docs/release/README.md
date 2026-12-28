@@ -25,11 +25,11 @@ The builder checks executable format and architecture on Linux. The runner label
 
 ## Run candidate CI manually
 
-When the workflow is available in the repository's default branch, open **Actions → Release candidates → Run workflow** and select the ref to test. Enable Actions in a fork to run it there. The workflow uses read-only repository access and requires no configured secrets. Linux runs `go test -mod=readonly ./...` and builds all four archives at the dispatched commit with `build-linux-amd64.sh`. Go setup and fetching modules require network access on the hosted runner. The builder uses the populated cache offline. Both Go setup steps and the builder use the exact candidate toolchain version, Go 1.26.8, from `scripts/release/go-version`. The development minimum in `go.mod` remains Go 1.26.0; it does not select the candidate toolchain.
+Open **Actions → Release candidates → Run workflow** and select the reviewed ref. Leave both inputs blank for commit mode. For version mode supply both `release_tag` and the full `expected_sha` on the approved `ci/check-<tag>` branch. Jobs check the tag against the commit. The workflow has read-only repository access. Linux runs Go and Python tests, builds all four archives and checks the packaged CLI on synthetic data. Go setup and fetching modules require network access. The builder uses the populated cache offline with the exact Go version in `scripts/release/go-version`.
 
 The archive and checksum pairs transfer through a run-scoped Actions artifact with one-day retention. Anyone with sufficient access to the run may be able to download it during that period. Each native job checks its matching archive from that artifact and reports the OS version, architecture, candidate version and archive SHA-256 in its log. The artifact contains packages built from public source and synthetic examples. The smoke check uses an isolated profile, temporary files and synthetic input. Hosted runners retain network access.
 
-GitHub Releases remains closed pending a separate manual decision by the repository owner.
+CI never publishes. Public Git refs and publication each require separate owner approval. See the [release runbook](https://github.com/tgsh-app/tgsh-open/blob/main/docs/release/runbook.md) in the source for your revision.
 
 ## Verify the exact archive locally
 
