@@ -45,7 +45,8 @@ def timestamp(value):
     require(isinstance(value, str) and re.fullmatch(
         r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)", value
     ), "invalid timestamp")
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    fraction = ".%f" if "." in value else ""
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S" + fraction + "%z")
 
 
 def read_files(directory, names):
@@ -123,7 +124,8 @@ def release_metadata(raw, repo, tag, sha, refs, files, notes):
         timestamp(published_at)
     target = raw["target_commitish"]
     ref = target if target.startswith("refs/heads/") else f"refs/heads/{target}"
-    require(target == sha or (branch_ref(ref) and refs.get(ref) == sha), "release target SHA mismatch")
+    require(target == sha or (not SHA.fullmatch(target) and branch_ref(ref) and refs.get(ref) == sha),
+            "release target SHA mismatch")
     path = release_url_path(raw["html_url"], repo)
     release_tag = path.removeprefix("tag/")
     require(path.startswith("tag/") and (release_tag == tag or
@@ -181,9 +183,11 @@ def timing_record(path, repo, sha, technical, release):
     require(type(timing["schema_version"]) is int and timing["schema_version"] == 1
             and timing["repository"].lower() == repo.lower(), "timing schema or repository mismatch")
     publication = timing.get("publication")
+    published = None
     if publication is not None:
+        published = timestamp(publication["published_at"])
         require(release["published_at"] is not None
-                and timestamp(publication["published_at"]) == timestamp(release["published_at"]),
+                and published == timestamp(release["published_at"]),
                 "timing publication timestamp does not match the release")
     tech_sha = technical["sha"] if technical else None
     history = {}
@@ -206,9 +210,13 @@ def timing_record(path, repo, sha, technical, release):
                 and type(run["created_to_completion_seconds"]) in (int, float)
                 and since_creation == run["created_to_completion_seconds"], "inconsistent timing intervals")
         active = run["executed_job_seconds"]
-        require(type(active) in (int, float) and 0 <= active < float("inf"), "invalid executed job seconds")
-        if publication is not None:
-            require(end <= timestamp(publication["published_at"]), "timing attempt completed after publication")
+        require(isinstance(run["jobs"], list), "invalid timing jobs array")
+        activity = [job["active_seconds_this_attempt"] for job in run["jobs"]]
+        require(all(type(value) in (int, float) and 0 <= value < float("inf") for value in activity)
+                and type(active) in (int, float) and 0 <= active < float("inf") and active == sum(activity),
+                "inconsistent executed job seconds")
+        if published is not None:
+            require(end <= published, "timing attempt completed after publication")
         history[run_id] = (attempt, head, end)
         roles = [role for role, expected in (("source", sha), ("technical", tech_sha)) if head == expected]
         # Today both builds point to the same commit. A SHA match alone

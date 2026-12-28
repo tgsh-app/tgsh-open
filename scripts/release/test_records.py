@@ -194,6 +194,13 @@ class EvidenceTests(Fixture):
         if error is None:
             return self.read_output("RELEASE-EVIDENCE.json")
 
+    def test_report_rejects_double_counted_execution(self):
+        self.cache_attempt(run(101, 1, 0, 0), [job(1, "Build", 0, 1, 2)])
+        record = self.timing("--run", "101")
+        record["runs"][0]["executed_job_seconds"] *= 2
+        timing = dump(self.out / "bad-timing.json", record)
+        self.evidence("--refs", self.refs, "--timing", timing, error="inconsistent executed job seconds")
+
     def test_shared_sha_does_not_count_one_workflow_as_two(self):
         self.refs.write_text(self.refs.read_text().replace(TECH, SOURCE))
         for rid, branch in ((101, "main"), (102, TECH_REF.removeprefix("refs/heads/")), (103, None)):

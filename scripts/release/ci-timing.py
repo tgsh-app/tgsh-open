@@ -26,7 +26,8 @@ def require(condition, message):
 
 def timestamp(value):
     require(isinstance(value, str) and TIMESTAMP.fullmatch(value), "invalid timestamp")
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    fraction = ".%f" if "." in value else ""
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S" + fraction + "%z")
 
 
 def seconds(start, end):
@@ -57,7 +58,8 @@ def last_attempt(repo, run_id, offline):
         require(numbers, f"no cached attempts for run {run_id}")
         return max(numbers)
     run = gh_json(f"repos/{repo}/actions/runs/{run_id}")
-    require(run["id"] == run_id and positive_int(run["run_attempt"]), "latest run identity mismatch")
+    require(positive_int(run["id"]) and run["id"] == run_id and positive_int(run["run_attempt"]),
+            "latest run identity mismatch")
     return run["run_attempt"]
 
 
