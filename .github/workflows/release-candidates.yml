@@ -1,6 +1,16 @@
 name: Release candidates
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to build from ci/check-<tag> (leave both inputs blank for a commit build)
+        type: string
+        required: false
+      expected_sha:
+        description: Full lowercase commit SHA shared by the dispatch branch and release tag
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -18,27 +28,81 @@ jobs:
     timeout-minutes: 60
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      source-ref: ${{ steps.source.outputs.ref }}
+      source-sha: ${{ steps.source.outputs.sha }}
+      release-tag: ${{ steps.source.outputs.tag }}
+      candidate-version: ${{ steps.source.outputs.version }}
     steps:
+      - name: Validate release dispatch
+        id: source
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          export LC_ALL=C
+          fail() { printf '%s\n' "$1" >&2; exit 1; }
+          full_sha='^([0-9a-f]{40}|[0-9a-f]{64})$'
+          tag_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          [[ $GITHUB_SHA =~ $full_sha ]] || fail 'Invalid dispatch commit SHA.'
+          ref=$GITHUB_SHA
+          version=commit-$GITHUB_SHA
+          if [[ -n $RELEASE_TAG || -n $EXPECTED_SHA ]]; then
+            [[ -n $RELEASE_TAG && -n $EXPECTED_SHA ]] || fail 'Supply release_tag and expected_sha together.'
+            [[ ${#RELEASE_TAG} -le 128 && $RELEASE_TAG =~ $tag_pattern ]] || fail 'Invalid release tag.'
+            [[ $EXPECTED_SHA =~ $full_sha && $EXPECTED_SHA == "$GITHUB_SHA" ]] ||
+              fail 'Expected SHA must be the full dispatch commit SHA.'
+            [[ $GITHUB_REF == "refs/heads/ci/check-$RELEASE_TAG" ]] ||
+              fail 'Dispatch versioned builds from ci/check-<release_tag>.'
+            [[ $RELEASE_TAG != "v0.0.0-ci-$GITHUB_SHA" ]] || fail 'Release tag conflicts with the Windows baseline.'
+            ref=refs/tags/$RELEASE_TAG
+            version=$RELEASE_TAG
+          fi
+          printf 'ref=%s\nsha=%s\ntag=%s\nversion=%s\n' "$ref" "$GITHUB_SHA" "$RELEASE_TAG" "$version" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.source.outputs.ref }}
           persist-credentials: false
+      - name: Require the reviewed source and release tag
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          RELEASE_TAG: ${{ steps.source.outputs.tag }}
+        run: &require_reviewed_source |
+          set -euo pipefail
+          export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse --verify HEAD)" = "$SOURCE_SHA"
+          if [[ -n $RELEASE_TAG ]]; then
+            test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA"
+          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: scripts/release/go-version
           cache: false
       - name: Download Go modules
         run: go mod download
+      - name: Run Python release tests
+        run: python3 -B -m unittest discover -s scripts/release -p 'test_*.py'
       - name: Run Go tests
         env:
           GOPROXY: 'off'
           GOSUMDB: 'off'
-        run: go test -mod=readonly ./...
+        run: go test -mod=readonly -count=1 ./...
+      - name: Check injected FloodWait and repair scenarios
+        shell: bash
+        env:
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+        run: bash scripts/release/check-injected.sh
       - name: Build all four candidates offline
         shell: bash
+        env:
+          SOURCE_REF: ${{ steps.source.outputs.ref }}
         run: |
           mkdir -- "$RUNNER_TEMP/candidates"
           for target in linux-amd64 windows-amd64 darwin-arm64 darwin-amd64; do
-            scripts/release/build-linux-amd64.sh "$GITHUB_SHA" "$RUNNER_TEMP/candidates/$target" "$target"
+            scripts/release/build-linux-amd64.sh "$SOURCE_REF" "$RUNNER_TEMP/candidates/$target" "$target"
           done
       - name: Build Windows installer baseline offline
         shell: bash
@@ -48,6 +112,15 @@ jobs:
           baseline="v0.0.0-ci-$GITHUB_SHA"
           git -c tag.gpgSign=false tag -- "$baseline" "$GITHUB_SHA"
           scripts/release/build-linux-amd64.sh "$baseline" "$RUNNER_TEMP/candidates/windows-amd64-baseline" windows-amd64
+      - name: Check packaged CLI scenarios
+        shell: bash
+        env:
+          CANDIDATE_VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          archive="$RUNNER_TEMP/candidates/linux-amd64/tgsh-open-$CANDIDATE_VERSION-linux-amd64.tar.gz"
+          GO111MODULE=off GOPROXY=off GOSUMDB=off go run ./scripts/release/verify-binary.go \
+            -archive -package-only -expected-version "$CANDIDATE_VERSION" "$archive"
+          python3 -B scripts/release/accept-cli.py --archive --expected-version "$CANDIDATE_VERSION" "$archive"
       - name: Transfer candidates within this run
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -91,7 +164,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.build.outputs.source-ref }}
           persist-credentials: false
+      - name: Require the reviewed source and release tag
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ needs.build.outputs.source-sha }}
+          RELEASE_TAG: ${{ needs.build.outputs.release-tag }}
+        run: *require_reviewed_source
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: scripts/release/go-version
@@ -107,6 +187,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           EXTENSION: ${{ matrix.extension }}
+          CANDIDATE_VERSION: ${{ needs.build.outputs.candidate-version }}
         run: |
           printf 'Runner: %s %s\n' "$RUNNER_OS" "$RUNNER_ARCH"
           case "$TARGET:$RUNNER_OS:$RUNNER_ARCH" in
@@ -117,9 +198,8 @@ jobs:
               ;;
             *) printf 'Runner does not match %s\n' "$TARGET" >&2; exit 1 ;;
           esac
-          version="commit-$GITHUB_SHA"
-          go run ./scripts/release/verify-binary.go -archive -expected-version "$version" \
-            "candidates/$TARGET/tgsh-open-$version-$TARGET.$EXTENSION"
+          go run ./scripts/release/verify-binary.go -archive -expected-version "$CANDIDATE_VERSION" \
+            "candidates/$TARGET/tgsh-open-$CANDIDATE_VERSION-$TARGET.$EXTENSION"
       - name: Download modules for native Windows tests
         if: matrix.target == 'windows-amd64'
         shell: pwsh
@@ -147,6 +227,8 @@ jobs:
           GOMAXPROCS: '2'
           GOGC: '50'
           TGSH_WINDOWS_CANDIDATES: ${{ github.workspace }}/candidates
-          TGSH_WINDOWS_VERSION: commit-${{ github.sha }}
-          TGSH_WINDOWS_BASELINE_VERSION: v0.0.0-ci-${{ github.sha }}
+          TGSH_WINDOWS_VERSION: ${{ needs.build.outputs.candidate-version }}
+          TGSH_WINDOWS_BASELINE_VERSION: v0.0.0-ci-${{ needs.build.outputs.source-sha }}
+          TGSH_WINDOWS_RELEASE_TAG: ${{ needs.build.outputs.release-tag }}
+          TGSH_WINDOWS_EXPECTED_SHA: ${{ needs.build.outputs.source-sha }}
         run: ./scripts/ci/windows-native.ps1

@@ -13,13 +13,26 @@ if ($env:GO111MODULE -ne 'on' -or $env:GOPROXY -ne 'off' -or $env:GOSUMDB -ne 'o
     $env:GOENV -ne 'off' -or $env:GOTOOLCHAIN -ne 'local' -or $env:GOWORK -ne 'off') {
     throw 'Use module mode with a local Go toolchain and offline tests.'
 }
-if ($env:TGSH_WINDOWS_VERSION -cnotmatch '\Acommit-([0-9a-f]{40}|[0-9a-f]{64})\z') {
-    throw 'Require the full candidate commit version.'
+function Assert-CandidateVersions([string] $Version, [string] $Baseline, [string] $Tag, [string] $Commit) {
+    $shaPattern = '\A([0-9a-f]{40}|[0-9a-f]{64})\z'
+    $tagPattern = '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\z'
+    if (-not $Tag -and -not $Commit -and $Version.StartsWith('commit-', [StringComparison]::Ordinal)) {
+        $Commit = $Version.Substring('commit-'.Length)
+    }
+    if ($Commit -cnotmatch $shaPattern) { throw 'Require the full candidate commit SHA.' }
+    $expected = "commit-$Commit"
+    if ($Tag) {
+        if ($Tag.Length -gt 128 -or $Tag -cnotmatch $tagPattern) { throw 'Invalid approved release tag.' }
+        $expected = $Tag
+    }
+    if ($Version -cne $expected) { throw 'Unexpected candidate version.' }
+    if ($Baseline -cne "v0.0.0-ci-$Commit" -or $Baseline -ceq $Version) {
+        throw 'The Windows baseline must have a distinct version from the same commit.'
+    }
 }
-$commit = $env:TGSH_WINDOWS_VERSION.Substring('commit-'.Length)
-if ($env:TGSH_WINDOWS_BASELINE_VERSION -cne "v0.0.0-ci-$commit") {
-    throw 'The Windows baseline must come from the same commit.'
-}
+
+Assert-CandidateVersions $env:TGSH_WINDOWS_VERSION $env:TGSH_WINDOWS_BASELINE_VERSION `
+    $env:TGSH_WINDOWS_RELEASE_TAG $env:TGSH_WINDOWS_EXPECTED_SHA
 
 $required = @{
     'github.com/tgsh-app/tgsh-open/internal/gotdconfig' = @(

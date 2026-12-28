@@ -1,4 +1,24 @@
 # Invoked by windows-native.ps1; no downloads or Go builds are needed.
+$fixtureSha = 'a' * 40
+$fixtureBaseline = "v0.0.0-ci-$fixtureSha"
+$fixtureTag = 'v9.8.7-rc.1+test'
+Assert-CandidateVersions "commit-$fixtureSha" $fixtureBaseline '' $fixtureSha
+Assert-CandidateVersions "commit-$fixtureSha" $fixtureBaseline '' ''
+Assert-CandidateVersions $fixtureTag $fixtureBaseline $fixtureTag $fixtureSha
+foreach ($case in @(
+    @{ Version = $fixtureTag; Baseline = $fixtureBaseline; Tag = ''; Commit = $fixtureSha },
+    @{ Version = $fixtureTag; Baseline = $fixtureBaseline; Tag = $fixtureTag; Commit = '' },
+    @{ Version = $fixtureTag; Baseline = "v0.0.0-ci-$('b' * 40)"; Tag = $fixtureTag; Commit = $fixtureSha },
+    @{ Version = "commit-$fixtureSha"; Baseline = $fixtureBaseline; Tag = $fixtureTag; Commit = $fixtureSha },
+    @{ Version = $fixtureBaseline; Baseline = $fixtureBaseline; Tag = $fixtureBaseline; Commit = $fixtureSha },
+    @{ Version = "$fixtureTag`n"; Baseline = $fixtureBaseline; Tag = "$fixtureTag`n"; Commit = $fixtureSha }
+)) {
+    $rejected = $false
+    try { Assert-CandidateVersions @case }
+    catch { $rejected = $true }
+    if (-not $rejected) { throw 'Invalid Windows candidate versions were accepted.' }
+}
+
 # Use a local Windows executable as a synthetic Go installation so discovery
 # and Process.Start are both exercised, including paths containing spaces.
 $savedPath = $env:PATH
