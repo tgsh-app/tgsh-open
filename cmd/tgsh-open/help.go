@@ -45,7 +45,7 @@ Getting started
 
 Network and data
   collect, folders collect/edit, messages, membership and archive fetch/backfill/
-  update/update-folder connect to Telegram (update-folder --plan stays local).
+  update/update-folder and assignment continue connect to Telegram (update-folder --plan stays local).
   Archive plan is offline. Archive execute --online connects only for permitted work.
   Local inventories, archive import/search/context/extract/export and PDF indexing
   work on files. Help, version, account list, doctor and profile commands stay local.
@@ -65,6 +65,7 @@ var commandHelp = []struct {
 }{
 	{"help", "  tgsh-open help [COMMAND [SUBCOMMAND]]", "Show the complete command list or the help for one group or command."},
 	{"--version", "  tgsh-open --version", "Print the release builder version as JSON, otherwise the Go module version, otherwise dev."},
+	{"assignment", "  tgsh-open assignment create|inspect|continue|cancel [FLAGS]", assignmentHelp},
 	{"account list", "  tgsh-open account list [--config FILE]", `List gotd/cli labels and check their user sessions using only local reads.
 With no --config, look for gotd/gotd.cli.yaml in the user configuration directory.
 JSON lists default first, followed by safe named labels in lexical order.
@@ -201,6 +202,10 @@ An incomplete folder evaluation cannot prove an absent member is outside every f
                           --peer-type channel|chat|user --peer-id ID --from YYYY-MM-DD --to YYYY-MM-DD --timezone IANA
                           [--config FILE] [--proxy URL] [--timeout DURATION]`,
 		"Use collect to find a typed peer ID, or pass a public channel username. Typed fetch exits 3 for an unavailable dialog."},
+	{"archive recover", `  tgsh-open archive recover --db FILE --account LABEL --expect-owner ID
+                            --channel @USERNAME --channel-id ID --message ID [--message ID ...]
+                            [--config FILE] [--proxy URL] [--timeout DURATION]`,
+		"Restore only verified stored versions. JSON results contain before, action, after and reason.\nExit 0 only when all targets are verified; 1 on failure. Validation errors produce no report;\nper-target database or source failures retain the report. Repeat runs are safe."},
 	{"archive backfill", `  tgsh-open archive backfill --db FILE --account LABEL --expect-owner ID
                              --channel USERNAME --channel-id ID --message ID [--message ID ...]
                              [--config FILE] [--proxy URL] [--timeout DURATION]`,
@@ -331,7 +336,7 @@ func writeHelp(out io.Writer, topic string) (int, error) {
 	switch topic {
 	case "", "account connect", "doctor", "collect", "folders collect", "folders edit",
 		"messages recent", "messages send", "messages edit", "membership join", "membership join-invite",
-		"membership leave", "archive fetch", "archive update", "archive backfill", "archive update-folder":
+		"membership leave", "archive fetch", "archive update", "archive backfill", "archive recover", "archive update-folder":
 		help.WriteString("\nFor session selection, pass --account LABEL or --session-profile NAME, or use the current profile.\n")
 		help.WriteString("See tgsh-open profile use --help for selection rules.\n")
 	}

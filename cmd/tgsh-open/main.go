@@ -60,6 +60,8 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) (code i
 		return runMessages(ctx, args[1:], out, diagnostics)
 	case "membership":
 		return runMembership(ctx, args[1:], out)
+	case "assignment":
+		return runAssignment(ctx, args[1:], out, diagnostics)
 	case "archive":
 		return runArchive(ctx, args[1:], out, diagnostics)
 	}

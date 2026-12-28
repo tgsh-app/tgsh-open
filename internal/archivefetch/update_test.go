@@ -590,3 +590,19 @@ func checkUpdateWindows(t *testing.T, result *UpdateResult, planned, completed, 
 		}
 	}
 }
+
+func TestUpdateRejectsResolvedChannelMismatchBeforeArchiveAccess(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "archive.sqlite")
+	opts := Options{DB: db, Account: "sample", Channel: "sample", From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", ExpectedChannelID: channelID + 1}
+	run := updateTestSession(t, channelID, 101, func(_ context.Context, in bin.Encoder, _ bin.Decoder) error {
+		t.Fatalf("unexpected archive RPC %T", in)
+		return nil
+	})
+	result, err := update(t.Context(), opts, run, io.Discard)
+	if result != nil || !errors.Is(err, ErrChannelMismatch) {
+		t.Fatalf("wrong channel: result=%+v err=%v", result, err)
+	}
+	if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("archive touched: %v", err)
+	}
+}

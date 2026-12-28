@@ -560,6 +560,19 @@ Use the archived channel and message IDs and your Telegram user ID in the backfi
 
 The report lists each checked message in `files`. `stored` and `already_stored` include the verified SHA-256. An existing stored observation in the verified owner's scope lets the command return the file immediately. When the file was stored outside that scope, backfill reads the exact message and downloads the attachment before recording a sighting for that owner. Each file commits independently. An unresolved target, such as unsupported media, an unavailable source, or conflicting media, returns exit status 1. Backfill covers one primary attachment per archived public-channel message, up to 64 MiB. Select each album member by message ID. Alternate video qualities and cover thumbnails are outside this scope.
 
+### Recover stored attachments
+
+```sh
+./tgsh-open archive recover --db var/history.sqlite --account default --expect-owner 101 \
+  --channel @example --channel-id 725 --message 42 --message 43
+```
+
+This command repairs only a previously stored version supported by scoped manifest and observation evidence. It checks the source version, size and SHA-256 before an atomic blob write; it does not create a new observation. The session options `--config`, `--session-profile`, `--proxy` and `--timeout` work as for backfill. Each message is processed independently.
+
+The JSON `results` array has `before`, `action`, `after` and `reason` for each message. States are `verified`, `missing` or `damaged` (or `unknown` if the database cannot be read); present bytes include their observed `sha256` and `size`. Actions are `restore` and `none`. Reasons include `restored`, `already_restored`, `source_unavailable`, `version_mismatch`, `size_mismatch`, `hash_mismatch` and `rolled_back`; missing and damaged are reported in the states. A failed write leaves the previous observation and bytes in place. Repeating the command is safe: verified files return `already_restored` without a write.
+
+Exit 0 means every target is verified. Exit 1 means validation, database, session, source, write or output failure. Validation errors have no report; once targets are processed the report stays on stdout even if a target fails. An output write failure may truncate JSON. The CLI normally contacts Telegram; offline verification with a synthetic archive and substitute source requires no live Telegram: `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./cmd/tgsh-open -run ArchiveRecover -v -count=1`.
+
 ### Import and read local exports
 
 You can also import JSON and media from an individual Telegram Desktop public channel export or from a gotd exporter using the format below. Use the same SQLite archive to combine observations for the same numeric channel ID. The following commands use only local files.

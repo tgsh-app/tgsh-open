@@ -33,6 +33,10 @@ type BackfillFile struct {
 	Status         string `json:"status"`
 	PreviousStatus string `json:"previous_status,omitempty"`
 	SHA256         string `json:"sha256,omitempty"`
+	Before         string `json:"before,omitempty"`
+	Action         string `json:"action,omitempty"`
+	After          string `json:"after,omitempty"`
+	Reason         string `json:"reason,omitempty"`
 }
 
 func Backfill(ctx context.Context, opts BackfillOptions, diagnostics io.Writer) (*BackfillResult, error) {
@@ -121,7 +125,7 @@ func backfillFile(ctx context.Context, api *tg.Client, channel *tg.InputPeerChan
 	}()
 	target, err := archivedb.ReadAttachmentTargetForOwner(ctx, opts.DB, channel.ChannelID, id, owner)
 	if err != nil {
-		return file, err
+		return restoreFile(ctx, api, channel, opts, id, owner, err)
 	}
 	if planned != nil && (id != planned.Message || target.Status != "missing" && target.Status != "omitted") {
 		return file, archivedb.ErrAttachmentConflict

@@ -21,7 +21,10 @@ type Options struct {
 	DB, Account, Channel, From, To, Timezone string
 	Config, Proxy, ExpectedOwner             string
 	PeerType, PeerID                         string
-	clock                                    func() time.Time
+	// ExpectedChannelID binds an update to a previously verified channel.
+	// Zero leaves the existing update behavior unchanged.
+	ExpectedChannelID int64
+	clock             func() time.Time
 }
 
 func (opts Options) now() time.Time {
