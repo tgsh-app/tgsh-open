@@ -6,6 +6,8 @@ import hashlib
 import sys
 import tempfile
 import zipfile
+import zlib
+from http.client import HTTPException
 from pathlib import Path
 
 # Keeping the checkout clean also applies to the operator's own imports.
@@ -133,7 +135,8 @@ def operate(args):
                  release_id=args.release_id if publication else None)
 
     print(f"{verb}: {release.repo} {release.tag} {release.sha} ({release.branch})", flush=True)
-    if hasattr(args, "apply") and not args.apply:
+    preview = hasattr(args, "apply") and not args.apply
+    if preview or verb == "preflight":
         for name in ("release_id", "run_id", "attempt", "output"):
             value = getattr(args, name, None)
             if value is not None:
@@ -142,15 +145,10 @@ def operate(args):
             print(f"Notes SHA-256: {hashlib.sha256(body.encode('utf-8')).hexdigest()}")
         for name, asset in (assets or {}).items():
             print(f"{asset.digest}  {name}")
-        print("Preview only. Pass --apply to execute this command.")
-        return
-    if verb == "preflight":
+        if preview:
+            print("Preview only. Pass --apply to execute this command.")
+            return
         local_refs(release)
-        if body is not None:
-            print(f"Notes SHA-256: {hashlib.sha256(body.encode('utf-8')).hexdigest()}")
-        if assets:
-            for name, asset in assets.items():
-                print(f"{asset.digest}  {name}")
         print("Local preflight passed.")
         return
     if verb == "prepare-refs":
@@ -207,7 +205,7 @@ def main(argv=None):
     try:
         operate(args)
     except (GateError, OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile,
-            zipfile.LargeZipFile, KeyboardInterrupt) as error:
+            zipfile.LargeZipFile, zlib.error, HTTPException, KeyboardInterrupt) as error:
         print(f"Release gate failed: {error or type(error).__name__}", file=sys.stderr)
         if args.action in {"push-refs", "dispatch", "create-draft", "upload", "publish"} and args.apply:
             print("Re-read the remote state before retrying an interrupted operation.", file=sys.stderr)
