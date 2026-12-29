@@ -46,7 +46,7 @@ func CanonicalPath(path string) (string, error) {
 }
 
 func Create(path, name string, plan any) (string, error) {
-	if err := os.Mkdir(path, 0700); err != nil {
+	if err := mkdirPrivate(path); err != nil {
 		return "", fmt.Errorf("create new --plan directory: %w", err)
 	}
 	root, err := Open(path)
@@ -63,7 +63,7 @@ func Create(path, name string, plan any) (string, error) {
 		return "", err
 	}
 	defer parent.Close()
-	if err := parent.Sync(); err != nil {
+	if err := SyncDir(parent); err != nil {
 		return "", fmt.Errorf("sync plan parent directory: %w", err)
 	}
 	return digest, nil
@@ -74,17 +74,29 @@ func Open(path string) (*os.Root, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open --plan directory: %w", err)
 	}
-	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if !info.IsDir() || !privateMode(info) {
 		return nil, errors.New("--plan must be a private directory")
 	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
 	}
-	opened, err := root.Stat(".")
-	if err != nil || !os.SameFile(info, opened) || opened.Mode().Perm()&0077 != 0 {
+	dir, err := root.Open(".")
+	if err != nil {
 		root.Close()
 		return nil, errors.New("--plan directory changed while opening it")
+	}
+	opened, err := dir.Stat()
+	if err != nil || !os.SameFile(info, opened) || !privateMode(opened) {
+		dir.Close()
+		root.Close()
+		return nil, errors.New("--plan directory changed while opening it")
+	}
+	private := privateObject(dir)
+	dir.Close()
+	if !private {
+		root.Close()
+		return nil, errors.New("--plan must be a private directory")
 	}
 	return root, nil
 }
@@ -118,7 +130,7 @@ func Write(root *os.Root, name string, value any) (string, error) {
 		return "", err
 	}
 	defer dir.Close()
-	if err := dir.Sync(); err != nil {
+	if err := SyncDir(dir); err != nil {
 		return "", fmt.Errorf("sync plan directory: %w", err)
 	}
 	return planDigest(data), nil
@@ -129,7 +141,7 @@ func Read(root *os.Root, name string, value any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+	if !info.Mode().IsRegular() || !privateMode(info) {
 		return "", fmt.Errorf("%s must be a private regular file", name)
 	}
 	file, err := root.Open(name)
@@ -138,8 +150,11 @@ func Read(root *os.Root, name string, value any) (string, error) {
 	}
 	defer file.Close()
 	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || opened.Mode().Perm()&0077 != 0 {
+	if err != nil || !os.SameFile(info, opened) || !privateMode(opened) {
 		return "", fmt.Errorf("%s changed while opening it", name)
+	}
+	if !privateObject(file) {
+		return "", fmt.Errorf("%s must be a private regular file", name)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxPlanRecord+1))
 	if err != nil {

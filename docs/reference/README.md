@@ -30,6 +30,7 @@ Run `./tgsh-open --help` for all commands, `./tgsh-open archive --help` for a gr
 | Change participation | [`membership join`, `join-invite`](#join-one-channel-or-group), [`leave`](#leave-one-channel-or-group) |
 | Populate an archive | [`archive fetch`, `backfill`, `import`](#archive-public-channel-history-offline) |
 | Check and refresh history | [`archive coverage`](#check-which-dates-are-covered), [`plan`](#plan-one-channel-offline), [`update`](#update-an-existing-archive-after-a-pause), [`update-folder`](#update-archives-for-a-saved-folder) |
+| Save and continue an assignment | [`assignment create`, `inspect`, `continue`, `cancel`](#continue-a-saved-archive-assignment) |
 | Read local history and files | [`archive show`](#import-and-read-local-exports), [`search`, `context`, `extract`](#find-a-post-and-save-its-attachment), [`index-pdf`, `search-pdf`](#find-a-phrase-inside-a-saved-pdf) |
 | Export observations | [`archive export`, `export-incremental`](#read-archived-messages-from-a-local-knowledge-base) |
 
@@ -704,6 +705,28 @@ The command prints the plan to stderr before reading history and processes one m
 Each day commits atomically. `completed` lists the days confirmed by this run. The current local day can be read and stays in `remaining` until a successful fetch starts after it ends. Future dates also stay in `remaining` and make no history requests. A day with missing or unsupported attachments is saved and stays in `remaining`. When present, `unavailable_files` lists the counts by date. The command continues with later days and exits with status 2 when it finishes with days still pending. A typed update exits 3 when the dialog is absent or access is denied. An empty successful history read can confirm a closed day. Other errors and interruptions exit 1. `remaining` also includes any days whose commits failed or never started. Errors before planning produce no JSON report.
 
 FloodWait stops the run immediately. Rerun the same `archive update` command after the reported wait or after fixing an error. Once all days are confirmed, all three window arrays are empty. The repeat still verifies the owner and resolves the peer. It skips history reads, downloads and archive writes when all days are confirmed. Coverage reflects the history visible during a fetch. To check for later edits or posts that became visible after a day was confirmed, explicitly reread the dates with `archive fetch`.
+
+### Continue a saved archive assignment
+
+`assignment` saves one archive goal in a new private directory and then continues or cancels it under an exclusive lock. Supply the independently verified session label, owner ID, channel ID, inclusive local dates and IANA time zone in advance, and repeat the same values on every invocation. Repeat `--type photo` and `--type document` in the same order for files; individual file lists are unsupported. This example uses fictional IDs.
+
+```bash
+./tgsh-open assignment create --dir ./task --db var/history.sqlite --account default \
+  --expect-owner 101 --channel-id 725 --from 2026-04-14 --to 2026-04-15 --timezone Asia/Novosibirsk
+./tgsh-open assignment inspect --dir ./task --db var/history.sqlite --account default \
+  --expect-owner 101 --channel-id 725 --from 2026-04-14 --to 2026-04-15 --timezone Asia/Novosibirsk
+./tgsh-open assignment continue --dir ./task --db var/history.sqlite --account default \
+  --expect-owner 101 --channel-id 725 --from 2026-04-14 --to 2026-04-15 --timezone Asia/Novosibirsk \
+  --channel @PUBLIC_USERNAME --config ./gotd.yaml
+./tgsh-open assignment cancel --dir ./task --db var/history.sqlite --account default \
+  --expect-owner 101 --channel-id 725 --from 2026-04-14 --to 2026-04-15 --timezone Asia/Novosibirsk
+```
+
+- `create` saves the record in a new private directory and never reuses an existing one. `inspect` reads the local archive snapshot only and is not proof of the current Telegram session. `continue` requires `--channel` and runs the ordinary `archive update`, verifying the owner and the allowed channel before writing; its JSON report holds the state `before`, the partial `update` report and the state `after`. `cancel` records cancellation locally. Exit `0` produced a report; a refusal or error exits `1` with `reason`.
+- `continue` and `cancel` hold an exclusive lock of the assignment directory from the entry check through update, reconciliation and the final state write. A second executor is refused with `assignment blocked by competitor` and changes no record, directory or progress. A holder that crashes or is stopped releases the lock with its process, and the next executor continues from the saved record: confirmed days survive FloodWait, interruptions, retries and cancellation, and unsaved work is never reported as done.
+- A `claim.json` is never taken over, even with an expired heartbeat: continuation refuses it until the executor reconciles the claim, exactly as on Unix.
+- A renamed, replaced or copied assignment directory is refused with `assignment directory changed while locking`, and no write reaches a substituted path. Do not move or replace the directory while an executor works. On Windows the lock is an exclusive NTFS lock of the private `.assignment-lock` file inside the directory and needs a local NTFS volume; on Unix it is a kernel lock on the directory itself.
+- The directory and the report contain private assignment and archive metadata; protect the output.
 
 ### Update archives for a saved folder
 

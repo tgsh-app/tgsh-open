@@ -24,8 +24,15 @@ Continue requires --channel and uses archive update,
 which verifies the owner and channel before writing. Inspect is a local snapshot,
 not proof of the current Telegram session. Cancellation is local. Results contain
 private assignment and archive metadata; protect the output. A failed continuation
-retains its update report and saved progress, including on FloodWait. Do not move or
-replace the assignment directory while an executor holds its lock.`
+retains its update report and saved progress, including on FloodWait.
+Continue and cancel hold an exclusive lock of the assignment directory from the
+entry check through update, reconciliation and the final state write: a second
+executor is refused with assignment blocked by competitor and changes nothing,
+and a crashed holder releases the lock with its process. Legacy claims are never
+taken over, even with an expired heartbeat. A renamed, replaced or copied
+assignment directory is refused with assignment directory changed while locking.
+Windows needs a local NTFS volume for that lock. Do not move or replace the
+assignment directory while an executor holds its lock.`
 
 type assignmentTypes []string
 

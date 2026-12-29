@@ -32,5 +32,21 @@ under its concurrency protocol, and maintain heartbeats before performing work.
 In particular, stale detection alone cannot stop a paused former holder from
 resuming. The executor uses a directory lock held through continuation and cancellation;
 it refuses all legacy claims, including stale ones, rather than taking them over.
+The lock is taken before any entry check and released only after update,
+reconciliation and the final state write, so a second executor is refused with
+`ErrCompetitor` without touching the directory, the record or saved progress.
+On Unix it is a kernel lock on the assignment directory itself. On Windows the
+same protocol keeps opening that directory for its record reads and replaces, so
+the lock is an exclusive mandatory NTFS byte-range lock on the private
+`.assignment-lock` file inside the directory, held beside an open handle of the
+directory on a local NTFS volume: while a holder runs, the directory cannot be
+renamed, replaced or removed. The lock file records the identity of the
+directory it belongs to on first use. A renamed, replaced or copied assignment
+directory, or a path that stops naming the locked directory during execution, is
+refused with `assignment directory changed while locking`, so a path substitution
+cannot run beside the original or redirect its writes. A holder that crashes or
+is stopped loses the lock with its handle and the next executor continues from
+the saved record: confirmed progress survives, and unsaved work is never
+reported as done.
 The operator CLI supplies an independently specified goal and expected identity;
 archive update verifies the actual owner and channel before writing.

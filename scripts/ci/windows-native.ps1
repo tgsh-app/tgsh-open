@@ -35,6 +35,10 @@ Assert-CandidateVersions $env:TGSH_WINDOWS_VERSION $env:TGSH_WINDOWS_BASELINE_VE
     $env:TGSH_WINDOWS_RELEASE_TAG $env:TGSH_WINDOWS_EXPECTED_SHA
 
 $required = @{
+    'github.com/tgsh-app/tgsh-open/internal/assignment' = @(
+        'TestWindowsExclusiveTwoProcesses', 'TestWindowsExclusiveCrashRelease', 'TestWindowsExclusivePathReplacement',
+        'TestWindowsExclusiveContextCancel', 'TestWindowsExclusiveLegacyClaim', 'TestWindowsExclusiveUnixParity'
+    )
     'github.com/tgsh-app/tgsh-open/internal/gotdconfig' = @(
         'TestQRDestinationWindowsACL', 'TestQRLoginFailureDiscardsSession', 'TestQRLoginRejectsInvalidProxyBeforeDestination'
     )
@@ -44,6 +48,12 @@ $required = @{
 # Only fixed vocabulary and bounded numeric locations may leave captured output.
 function Get-NativeTestSummary([string] $Output, [string] $Diagnostics, [int] $ExitCode) {
     $files = @{
+        TestWindowsExclusiveTwoProcesses = 'lock_windows_test.go'
+        TestWindowsExclusiveCrashRelease = 'lock_windows_test.go'
+        TestWindowsExclusivePathReplacement = 'lock_windows_test.go'
+        TestWindowsExclusiveContextCancel = 'lock_windows_test.go'
+        TestWindowsExclusiveLegacyClaim = 'lock_windows_test.go'
+        TestWindowsExclusiveUnixParity = 'lock_windows_test.go'
         TestQRDestinationWindowsACL = 'qr_destination_windows_test.go'
         TestQRLoginFailureDiscardsSession = 'qr_login_test.go'
         TestQRLoginRejectsInvalidProxyBeforeDestination = 'qr_login_test.go'
@@ -215,7 +225,7 @@ try {
     $testTemp = $path
     $output = Invoke-GoCaptured @(
         'test', '-mod=readonly', '-p=2', '-count=1', '-timeout=15m', '-json', '-run', $pattern,
-        './internal/gotdconfig', './scripts/release'
+        './internal/assignment', './internal/gotdconfig', './scripts/release'
     ) -TestJson -TestTemp $testTemp
 } finally {
     if ($testTemp) {

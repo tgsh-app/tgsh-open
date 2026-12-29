@@ -66,6 +66,7 @@ try {
 
     $package = 'github.com/tgsh-app/tgsh-open/scripts/release'
     $qrPackage = 'github.com/tgsh-app/tgsh-open/internal/gotdconfig'
+    $assignmentPackage = 'github.com/tgsh-app/tgsh-open/internal/assignment'
     $events = @(
         @{ Package = $package; Action = 'start' },
         @{ Package = $package; Test = 'TestInstallRelease'; Action = 'pass' },
@@ -87,11 +88,13 @@ try {
         "Native Go result: package=$qrPackage test=TestQRDestinationWindowsACL status=SKIP",
         "Native Go result: package=$qrPackage test=TestQRLoginFailureDiscardsSession status=INCOMPLETE",
         "Native Go result: package=$qrPackage test=TestQRLoginRejectsInvalidProxyBeforeDestination status=NOT_RUN",
+        "Native Go result: package=$assignmentPackage test=TestWindowsExclusiveTwoProcesses status=NOT_RUN",
+        "Native Go result: package=$assignmentPackage test=TestWindowsExclusivePathReplacement status=NOT_RUN",
         'Native Go category=INSTALLER_EXIT'
     )) {
         if ($summary -cnotcontains $expected) { throw 'Missing safe summary record.' }
     }
-    if ($summary.Count -ne 9 -or ($summary -join "`n") -match 'hidden|untrusted|unknown|999') {
+    if ($summary.Count -ne 16 -or ($summary -join "`n") -match 'hidden|untrusted|unknown|999') {
         throw 'Summary exposed untrusted fields.'
     }
     $build = @(
@@ -123,7 +126,7 @@ try {
         } catch { $message = $_.Exception.Message }
         if ($command -ceq 'exit 7') {
             if ($message -cne 'Native Go command failed (output withheld).' -or
-                $records.Count -ne 8 -or $records[0] -cne 'Native Go summary: phase=build-or-startup exit=7') {
+                $records.Count -ne 15 -or $records[0] -cne 'Native Go summary: phase=build-or-startup exit=7') {
                 throw 'Nonzero capture lost its safe summary.'
             }
         } elseif ($message -cne 'Synthetic credential found in captured output (withheld).' -or $records.Count -ne 0) {

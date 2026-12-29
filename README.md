@@ -235,3 +235,40 @@ The [complete command reference](docs/reference/README.md) contains account mode
 - <a id="format-and-license"></a>[Format and license](docs/reference/README.md#format-and-license)
 
 </details>
+
+### Continue a saved archive assignment
+
+`assignment` saves one goal locally in a new private directory. Supply the
+independently verified owner and public channel IDs, the session label, the
+dates and the time zone in advance and repeat the same values on every
+invocation. For files you can repeat `--type photo` and `--type document` in the
+same order. This scenario accepts no separate file list. An example with
+invented IDs:
+
+```sh
+tgsh-open assignment create --dir ./task --db ./archive.sqlite --account sample --expect-owner 101 --channel-id 725 --from 2026-01-01 --to 2026-01-02 --timezone UTC
+tgsh-open assignment inspect --dir ./task --db ./archive.sqlite --account sample --expect-owner 101 --channel-id 725 --from 2026-01-01 --to 2026-01-02 --timezone UTC
+tgsh-open assignment continue --dir ./task --db ./archive.sqlite --account sample --expect-owner 101 --channel-id 725 --from 2026-01-01 --to 2026-01-02 --timezone UTC --channel sample_channel --config ./gotd.yaml
+tgsh-open assignment cancel --dir ./task --db ./archive.sqlite --account sample --expect-owner 101 --channel-id 725 --from 2026-01-01 --to 2026-01-02 --timezone UTC
+```
+
+`inspect` shows a local snapshot and does not verify the current Telegram
+session. `continue` runs the ordinary `archive update` after verifying the owner
+and the allowed channel before writing. The JSON holds the state before and
+after plus an available partial update report; on FloodWait the run stops with
+its reason and already confirmed progress is preserved. A repeat run skips
+confirmed days. Cancellation is recorded locally. The assignment directory and
+its output hold private metadata; do not move the directory while an executor
+works.
+
+`continue` and `cancel` hold an exclusive lock of the assignment directory from
+the entry check through update, reconciliation and the final state write: a
+second process is refused with `assignment blocked by competitor` and changes
+nothing, and a crashed holder releases the lock with its process so the next
+process continues safely from the saved progress. An old `claim.json` is never
+taken over, even with an expired heartbeat. A renamed, replaced or copied
+assignment directory is refused with `assignment directory changed while
+locking`, and no write reaches the substituted path. On Windows the lock is an
+exclusive NTFS lock of the private `.assignment-lock` file inside the directory
+and needs a local NTFS volume; on Unix it is a kernel lock on the directory
+itself.
