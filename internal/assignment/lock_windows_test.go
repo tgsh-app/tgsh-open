@@ -283,6 +283,22 @@ func TestWindowsExclusivePathReplacement(t *testing.T) {
 		runLockedContinue(t)
 		return
 	}
+	t.Run("hard-linked lock", func(t *testing.T) {
+		f := newLockFixture(t)
+		target := filepath.Join(f.dir, "unrelated")
+		if err := os.WriteFile(target, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(target, filepath.Join(f.dir, lockName)); err != nil {
+			t.Fatal(err)
+		}
+		if err := WithExclusive(t.Context(), f.dir, func() error { t.Fatal("entered using a hard link"); return nil }); err == nil {
+			t.Fatal("accepted hard-linked lock")
+		}
+		if data, err := os.ReadFile(target); err != nil || len(data) != 0 {
+			t.Fatal("unrelated file modified", err)
+		}
+	})
 	f := newLockFixture(t)
 	cmd, input, _ := startLockedChild(t, f)
 	defer func() { cmd.Process.Kill(); cmd.Wait() }()
@@ -320,7 +336,17 @@ func TestWindowsExclusivePathReplacement(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(decoy, RecordName), original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(decoy, lockName), lock, 0600); err != nil {
+	root, err := planfile.Open(decoy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	copyLock, err := planfile.CreateRecord(root, lockName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := copyLock.Write(lock)
+	if err := errors.Join(writeErr, copyLock.Close()); err != nil {
 		t.Fatal(err)
 	}
 	if err := Cancel(t.Context(), decoy, f.session); !errors.Is(err, errDirectoryChanged) {

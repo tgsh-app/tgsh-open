@@ -46,7 +46,7 @@ var (
 )
 
 // WithExclusive holds an exclusive NTFS lock for the entire callback,
-// including while the process is stopped or killed. The lock is a mandatory
+// including while the process is suspended. Process exit releases it. The lock is a mandatory
 // byte-range lock on a private lock file inside the assignment directory and
 // the directory handle stays open beside it, so the directory cannot be
 // renamed, replaced or removed while the callback runs. A second caller, in
@@ -126,14 +126,31 @@ func WithExclusive(ctx context.Context, dir string, execute func() error) error 
 // openLockFile opens the private lock file of the assignment directory. A
 // competitor only opens it and never changes it.
 func openLockFile(root *os.Root) (*os.File, error) {
-	if info, err := root.Lstat(lockName); err == nil {
-		if !info.Mode().IsRegular() {
-			return nil, errors.New("assignment lock must be a private regular file")
+	info, err := root.Lstat(lockName)
+	if errors.Is(err, os.ErrNotExist) {
+		f, createErr := planfile.CreateRecord(root, lockName)
+		if !errors.Is(createErr, os.ErrExist) {
+			return f, createErr
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+		// A concurrent first open created the file. Compete on that handle.
+		info, err = root.Lstat(lockName)
+	}
+	if err != nil {
 		return nil, err
 	}
-	return root.OpenFile(lockName, os.O_RDWR|os.O_CREATE, 0600)
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("assignment lock must be a regular file")
+	}
+	f, err := root.OpenFile(lockName, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || !planfile.PrivateLockFile(f) {
+		f.Close()
+		return nil, errors.New("assignment lock must be private and unaliased")
+	}
+	return f, nil
 }
 
 // directoryIdentity names the opened directory object itself, so two names of

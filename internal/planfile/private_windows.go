@@ -104,11 +104,19 @@ func CreateRecord(root *os.Root, name string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(dir.Fd()), ObjectName: object, Attributes: windows.OBJ_CASE_INSENSITIVE, SecurityDescriptor: sd}
+	attrs := windows.OBJECT_ATTRIBUTES{
+		RootDirectory:      windows.Handle(dir.Fd()),
+		ObjectName:         object,
+		Attributes:         windows.OBJ_CASE_INSENSITIVE,
+		SecurityDescriptor: sd,
+	}
 	attrs.Length = uint32(unsafe.Sizeof(attrs))
 	var h windows.Handle
 	var status windows.IO_STATUS_BLOCK
-	err = windows.NtCreateFile(&h, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, &attrs, &status, nil, windows.FILE_ATTRIBUTE_NORMAL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	err = windows.NtCreateFile(&h, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE,
+		&attrs, &status, nil, windows.FILE_ATTRIBUTE_NORMAL,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_CREATE,
+		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
 	if err != nil {
 		if nt, ok := err.(windows.NTStatus); ok {
 			return nil, nt.Errno()
@@ -122,6 +130,14 @@ func CreateRecord(root *os.Root, name string) (*os.File, error) {
 		return nil, errors.New("new record must be private")
 	}
 	return file, nil
+}
+
+// PrivateLockFile checks the opened object before the caller writes a
+// directory binding. A hard link could otherwise modify an unrelated file.
+func PrivateLockFile(file *os.File) bool {
+	var info windows.ByHandleFileInformation
+	return windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info) == nil &&
+		info.NumberOfLinks == 1 && privateObject(file)
 }
 
 // SyncDir flushes a directory after an entry change. The directory handle
