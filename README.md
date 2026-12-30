@@ -266,9 +266,8 @@ the entry check through update, reconciliation and the final state write: a
 second process is refused with `assignment blocked by competitor` and changes
 nothing, and a crashed holder releases the lock with its process so the next
 process continues safely from the saved progress. An old `claim.json` is never
-taken over, even with an expired heartbeat. A renamed, replaced or copied
-assignment directory is refused with `assignment directory changed while
-locking`, and no write reaches the substituted path. On Windows the lock is an
-exclusive NTFS lock of the private `.assignment-lock` file inside the directory
-and needs a local NTFS volume; on Unix it is a kernel lock on the directory
-itself.
+taken over, even with an expired heartbeat.
+On Unix the lock covers the directory itself. On Windows use a local NTFS
+volume. On first use, the lock stores the directory ID in `.assignment-lock`.
+A copy with that file in a different directory fails the identity check.
+Keep the lock file and leave the directory in place while the command runs.

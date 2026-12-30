@@ -41,12 +41,11 @@ the lock is an exclusive mandatory NTFS byte-range lock on the private
 `.assignment-lock` file inside the directory, held beside an open handle of the
 directory on a local NTFS volume: while a holder runs, the directory cannot be
 renamed, replaced or removed. The lock file records the identity of the
-directory it belongs to on first use. A renamed, replaced or copied assignment
-directory, or a path that stops naming the locked directory during execution, is
-refused with `assignment directory changed while locking`, so a path substitution
-cannot run beside the original or redirect its writes. A holder that crashes or
-is stopped loses the lock with its handle and the next executor continues from
-the saved record: confirmed progress survives, and unsaved work is never
-reported as done.
+directory it belongs to on first use.
+If a copy retains that file, the stored ID differs from the new directory ID
+and the operation fails. A rename on the same volume can preserve the ID.
+Keep the lock file in place. Do not move or replace the directory during use.
+A holder that crashes loses the lock when its handles close. The next executor
+continues from the saved record. Unsaved work is never reported as done.
 The operator CLI supplies an independently specified goal and expected identity;
 archive update verifies the actual owner and channel before writing.

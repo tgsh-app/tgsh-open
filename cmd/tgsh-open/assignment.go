@@ -29,10 +29,9 @@ Continue and cancel hold an exclusive lock of the assignment directory from the
 entry check through update, reconciliation and the final state write: a second
 executor is refused with assignment blocked by competitor and changes nothing,
 and a crashed holder releases the lock with its process. Legacy claims are never
-taken over, even with an expired heartbeat. A renamed, replaced or copied
-assignment directory is refused with assignment directory changed while locking.
-Windows needs a local NTFS volume for that lock. Do not move or replace the
-assignment directory while an executor holds its lock.`
+taken over, even with an expired heartbeat.
+On Windows use local NTFS. Keep .assignment-lock in place. It binds the assignment
+to its directory on first use. Do not move or replace a directory while in use.`
 
 type assignmentTypes []string
 
