@@ -67,6 +67,7 @@ try {
     $package = 'github.com/tgsh-app/tgsh-open/scripts/release'
     $qrPackage = 'github.com/tgsh-app/tgsh-open/internal/gotdconfig'
     $assignmentPackage = 'github.com/tgsh-app/tgsh-open/internal/assignment'
+    $planfilePackage = 'github.com/tgsh-app/tgsh-open/internal/planfile'
     $events = @(
         @{ Package = $package; Action = 'start' },
         @{ Package = $package; Test = 'TestInstallRelease'; Action = 'pass' },
@@ -90,11 +91,12 @@ try {
         "Native Go result: package=$qrPackage test=TestQRLoginRejectsInvalidProxyBeforeDestination status=NOT_RUN",
         "Native Go result: package=$assignmentPackage test=TestWindowsExclusiveTwoProcesses status=NOT_RUN",
         "Native Go result: package=$assignmentPackage test=TestWindowsExclusivePathReplacement status=NOT_RUN",
+        "Native Go result: package=$planfilePackage test=TestSyncDirReportsRealCreateFileFailure status=NOT_RUN",
         'Native Go category=INSTALLER_EXIT'
     )) {
         if ($summary -cnotcontains $expected) { throw 'Missing safe summary record.' }
     }
-    if ($summary.Count -ne 16 -or ($summary -join "`n") -match 'hidden|untrusted|unknown|999') {
+    if ($summary.Count -ne 21 -or ($summary -join "`n") -match 'hidden|untrusted|unknown|999') {
         throw 'Summary exposed untrusted fields.'
     }
     $build = @(

@@ -41,7 +41,11 @@ opened object: the plan directory is created with a protected DACL for the
 current user and both the directory and its records must grant access to that
 user alone. Unix and other platforms keep the mode bit checks unchanged.
 Directory flushes after a record publication use a writable handle on Windows,
-where the directory handle of `os.Root` cannot be flushed.
+where the directory handle of `os.Root` cannot be flushed. When that retry
+handle cannot be opened, `SyncDir` now reports the real `CreateFile` error
+instead of swallowing it: only the same two volume limitations the first flush
+reported stay tolerated, and every other failure, including a lost or renamed
+directory, is returned to the caller.
 
 ## Windows tests and CI
 
@@ -53,7 +57,14 @@ protocol semantics: `TestWindowsExclusiveTwoProcesses`,
 `TestWindowsExclusiveContextCancel`, `TestWindowsExclusiveLegacyClaim`,
 `TestWindowsExclusiveUnixParity`. The same names are in the fixed dictionary of
 `scripts/ci/windows-native.ps1` with its actual-execution check, and its
-existing output protection and checks are preserved.
+existing output protection and checks are preserved. The Windows-required set
+also includes four named `internal/planfile` tests that pin the Windows DACL
+contract and the `SyncDir` error behavior: `TestMkdirPrivateOwnerAndInheritance`
+and `TestMkdirPrivateRefusesOtherUsers` confirm the owner and inherited ACEs of
+the private directory and its records and refuse a shared DACL;
+`TestSyncDirToleratesVolumeLimits` keeps the tolerated volume limitations and
+`TestSyncDirReportsRealCreateFileFailure` is the negative case that failed
+before the `SyncDir` fix.
 
 ## Known limitations
 

@@ -204,8 +204,14 @@ func TestWindowsExclusiveTwoProcesses(t *testing.T) {
 	f := newLockFixture(t)
 	cmd, input, _ := startLockedChild(t, f)
 	defer func() { cmd.Process.Kill(); cmd.Wait() }()
-	before, names := recordBytes(t, f.dir), entryNames(t, f.dir)
+	// A different assignment shares no lock and enters while the hold lasts.
+	other := newLockFixture(t)
 	called := false
+	if err := WithExclusive(t.Context(), other.dir, func() error { called = true; return nil }); err != nil || !called {
+		t.Fatalf("another assignment was blocked: err=%v called=%v", err, called)
+	}
+	before, names := recordBytes(t, f.dir), entryNames(t, f.dir)
+	called = false
 	if err := WithExclusive(t.Context(), f.dir, func() error { called = true; return nil }); !errors.Is(err, ErrCompetitor) || called {
 		t.Fatalf("competitor: called=%v err=%v", called, err)
 	}

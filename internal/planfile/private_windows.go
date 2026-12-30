@@ -93,7 +93,14 @@ func SyncDir(dir *os.File) error {
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
 		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
-		return nil
+		// The same two volume limitations the first Sync reported also make
+		// the writable handle impossible: there is nothing to flush and the
+		// record files are already synced, so this stays tolerated. Every
+		// other failure, including a lost or replaced directory, is real.
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_INVALID_FUNCTION) {
+			return nil
+		}
+		return err
 	}
 	defer windows.CloseHandle(handle)
 	if err := windows.FlushFileBuffers(handle); err != nil &&

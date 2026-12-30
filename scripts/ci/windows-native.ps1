@@ -39,6 +39,10 @@ $required = @{
         'TestWindowsExclusiveTwoProcesses', 'TestWindowsExclusiveCrashRelease', 'TestWindowsExclusivePathReplacement',
         'TestWindowsExclusiveContextCancel', 'TestWindowsExclusiveLegacyClaim', 'TestWindowsExclusiveUnixParity'
     )
+    'github.com/tgsh-app/tgsh-open/internal/planfile' = @(
+        'TestSyncDirToleratesVolumeLimits', 'TestSyncDirReportsRealCreateFileFailure',
+        'TestMkdirPrivateOwnerAndInheritance', 'TestMkdirPrivateRefusesOtherUsers'
+    )
     'github.com/tgsh-app/tgsh-open/internal/gotdconfig' = @(
         'TestQRDestinationWindowsACL', 'TestQRLoginFailureDiscardsSession', 'TestQRLoginRejectsInvalidProxyBeforeDestination'
     )
@@ -54,6 +58,10 @@ function Get-NativeTestSummary([string] $Output, [string] $Diagnostics, [int] $E
         TestWindowsExclusiveContextCancel = 'lock_windows_test.go'
         TestWindowsExclusiveLegacyClaim = 'lock_windows_test.go'
         TestWindowsExclusiveUnixParity = 'lock_windows_test.go'
+        TestSyncDirToleratesVolumeLimits = 'private_windows_test.go'
+        TestSyncDirReportsRealCreateFileFailure = 'private_windows_test.go'
+        TestMkdirPrivateOwnerAndInheritance = 'private_windows_test.go'
+        TestMkdirPrivateRefusesOtherUsers = 'private_windows_test.go'
         TestQRDestinationWindowsACL = 'qr_destination_windows_test.go'
         TestQRLoginFailureDiscardsSession = 'qr_login_test.go'
         TestQRLoginRejectsInvalidProxyBeforeDestination = 'qr_login_test.go'
@@ -225,7 +233,7 @@ try {
     $testTemp = $path
     $output = Invoke-GoCaptured @(
         'test', '-mod=readonly', '-p=2', '-count=1', '-timeout=15m', '-json', '-run', $pattern,
-        './internal/assignment', './internal/gotdconfig', './scripts/release'
+        './internal/assignment', './internal/planfile', './internal/gotdconfig', './scripts/release'
     ) -TestJson -TestTemp $testTemp
 } finally {
     if ($testTemp) {
