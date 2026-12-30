@@ -1,4 +1,4 @@
-// Package planfile stores private operation records on a local Unix filesystem.
+// Package planfile stores private operation records on a local filesystem.
 package planfile
 
 import (
@@ -113,7 +113,7 @@ func Write(root *os.Root, name string, value any) (string, error) {
 		return "", errors.New("plan record exceeds the size limit")
 	}
 	temp := ".pending-" + rand.Text()
-	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := CreateRecord(root, temp)
 	if err != nil {
 		return "", err
 	}

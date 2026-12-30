@@ -124,7 +124,12 @@ func TestMkdirPrivateOwnerAndInheritance(t *testing.T) {
 		t.Fatal("privateObject refused the private directory")
 	}
 
-	record, err := os.Create(filepath.Join(path, "record"))
+	root, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	record, err := CreateRecord(root, "record")
 	if err != nil {
 		t.Fatal(err)
 	}

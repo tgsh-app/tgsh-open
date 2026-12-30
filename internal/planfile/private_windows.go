@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -21,7 +22,7 @@ func privateMode(os.FileInfo) bool { return true }
 // current user alone. The caller has already shown that the opened object is
 // the file its path names.
 func privateObject(file *os.File) bool {
-	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false
 	}
@@ -31,6 +32,10 @@ func privateObject(file *os.File) bool {
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
+		return false
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil || !owner.Equals(user.User.Sid) {
 		return false
 	}
 	for i := uint16(0); i < dacl.AceCount; i++ {
@@ -57,7 +62,10 @@ func mkdirPrivate(path string) error {
 	if err != nil {
 		return err
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+	// An elevated process can have the Administrators group as its default
+	// owner. Set the user explicitly, independently of the access list.
+	sid := user.User.Sid.String()
+	sd, err := windows.SecurityDescriptorFromString("O:" + sid + "D:PAI(A;OICI;FA;;;" + sid + ")")
 	if err != nil {
 		return err
 	}
@@ -70,6 +78,50 @@ func mkdirPrivate(path string) error {
 		return err
 	}
 	return windows.CreateDirectory(name, &attrs)
+}
+
+// CreateRecord creates a new file under the already opened root. Windows
+// inherits the directory ACL but takes the owner from the token by default.
+// Supply just the owner and let NTFS inherit the private access list.
+func CreateRecord(root *os.Root, name string) (*os.File, error) {
+	if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\:`) {
+		return nil, os.ErrInvalid
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	sd, err := windows.SecurityDescriptorFromString("O:" + user.User.Sid.String())
+	if err != nil {
+		return nil, err
+	}
+	object, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return nil, err
+	}
+	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(dir.Fd()), ObjectName: object, Attributes: windows.OBJ_CASE_INSENSITIVE, SecurityDescriptor: sd}
+	attrs.Length = uint32(unsafe.Sizeof(attrs))
+	var h windows.Handle
+	var status windows.IO_STATUS_BLOCK
+	err = windows.NtCreateFile(&h, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, &attrs, &status, nil, windows.FILE_ATTRIBUTE_NORMAL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	if err != nil {
+		if nt, ok := err.(windows.NTStatus); ok {
+			return nil, nt.Errno()
+		}
+		return nil, err
+	}
+	file := os.NewFile(uintptr(h), name)
+	if !privateObject(file) {
+		file.Close()
+		root.Remove(name)
+		return nil, errors.New("new record must be private")
+	}
+	return file, nil
 }
 
 // SyncDir flushes a directory after an entry change. The directory handle

@@ -37,7 +37,7 @@ func replaceRecord(root *os.Root, expected string, rec Record) error {
 		return errors.New("assignment record exceeds the size limit")
 	}
 	name := ".pending-" + rand.Text()
-	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := planfile.CreateRecord(root, name)
 	if err != nil {
 		return err
 	}
