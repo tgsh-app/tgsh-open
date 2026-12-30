@@ -128,7 +128,7 @@ try {
         } catch { $message = $_.Exception.Message }
         if ($command -ceq 'exit 7') {
             if ($message -cne 'Native Go command failed (output withheld).' -or
-                $records.Count -ne 15 -or $records[0] -cne 'Native Go summary: phase=build-or-startup exit=7') {
+                $records.Count -ne 20 -or $records[0] -cne 'Native Go summary: phase=build-or-startup exit=7') {
                 throw 'Nonzero capture lost its safe summary.'
             }
         } elseif ($message -cne 'Synthetic credential found in captured output (withheld).' -or $records.Count -ne 0) {

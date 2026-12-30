@@ -40,13 +40,23 @@ func TestSyncDirReportsRealCreateFileFailure(t *testing.T) {
 	if err := os.Mkdir(inner, 0700); err != nil {
 		t.Fatal(err)
 	}
-	handle, err := os.Open(inner)
+	// os.Open shares the directory away without FILE_SHARE_DELETE, so
+	// renaming the open directory would fail with ERROR_SHARING_VIOLATION
+	// before SyncDir runs (Go's os/os_windows_test.go TestOpenDirTOCTOU).
+	// Open it with FILE_SHARE_DELETE instead: MoveFileEx succeeds while the
+	// handle stays held, and the previous name no longer opens.
+	pathName, err := windows.UTF16PtrFromString(inner)
 	if err != nil {
 		t.Fatal(err)
 	}
+	handleValue, err := windows.CreateFile(pathName, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := os.NewFile(uintptr(handleValue), inner)
 	defer handle.Close()
-	// The read-only handle of os.Open shares the directory away, so a rename
-	// succeeds and the previous name no longer opens.
 	moved := filepath.Join(dir, "records-moved")
 	if err := os.Rename(inner, moved); err != nil {
 		t.Fatal(err)
